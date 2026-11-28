@@ -104,6 +104,8 @@ export class NeuralCosmosManager {
   private synapticLineMat: THREE.LineBasicMaterial;
   private emitterRingA: THREE.Mesh;
   private emitterRingB: THREE.Mesh;
+  private centerHoloPad: THREE.Mesh;
+  private holoBeamCone: THREE.Mesh;
   private hoveredNodeId: string | null = null;
   private selectedNodeId: string | null = null;
   private tempVec = new THREE.Vector3();
@@ -161,13 +163,45 @@ export class NeuralCosmosManager {
 
     this.emitterRingA = new THREE.Mesh(ringGeoA, ringMatA);
     this.emitterRingA.rotation.x = Math.PI / 2;
-    this.emitterRingA.position.y = 0.38;
+    this.emitterRingA.position.y = 0.34;
     this.group.add(this.emitterRingA);
 
     this.emitterRingB = new THREE.Mesh(ringGeoB, ringMatB);
     this.emitterRingB.rotation.x = Math.PI / 2 + 0.08;
     this.emitterRingB.position.y = 0.72;
     this.group.add(this.emitterRingB);
+
+    // Luminous Center Hologram Projection Pad sitting directly atop plinth (y = 0.168) under EON's feet
+    const holoPadGeo = new THREE.CircleGeometry(1.68, 64);
+    const holoPadMat = new THREE.MeshBasicMaterial({
+      map: floorTex,
+      color: new THREE.Color(0x67e8f9),
+      transparent: true,
+      opacity: 0.92,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+    });
+    const holoBeamGeo = new THREE.CylinderGeometry(1.08, 1.56, 1.45, 48, 1, true);
+    const holoBeamMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(0x22d3ee),
+      transparent: true,
+      opacity: 0.085,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.disposables.push(holoPadGeo, holoPadMat, holoBeamGeo, holoBeamMat);
+
+    this.centerHoloPad = new THREE.Mesh(holoPadGeo, holoPadMat);
+    this.centerHoloPad.rotation.x = -Math.PI / 2;
+    this.centerHoloPad.position.y = 0.168;
+    this.group.add(this.centerHoloPad);
+
+    this.holoBeamCone = new THREE.Mesh(holoBeamGeo, holoBeamMat);
+    this.holoBeamCone.position.y = 0.89;
+    this.group.add(this.holoBeamCone);
 
     // 2. Intersecting Volumetric Obsidian/Cyan/Ultraviolet Light Shafts (Plate 1)
     const shaftGeo = new THREE.CylinderGeometry(0.18, 2.35, 11.5, 24, 1, true);
@@ -426,8 +460,11 @@ export class NeuralCosmosManager {
     this.starField.rotation.y += dt * 0.008 * motion;
     this.emitterRingA.rotation.z += dt * (0.14 + energy * 0.45) * motion;
     this.emitterRingB.rotation.z -= dt * (0.09 + energy * 0.3) * motion;
+    this.centerHoloPad.rotation.z -= dt * (0.12 + energy * 0.25) * motion;
     (this.emitterRingA.material as THREE.MeshBasicMaterial).opacity = 0.58 * vis;
     (this.emitterRingB.material as THREE.MeshBasicMaterial).opacity = 0.42 * vis;
+    (this.centerHoloPad.material as THREE.MeshBasicMaterial).opacity = (0.78 + energy * 0.2) * vis;
+    (this.holoBeamCone.material as THREE.MeshBasicMaterial).opacity = (0.075 + energy * 0.045) * vis;
 
     // Synaptic lines breathe subtly with audio energy
     this.synapticLineMat.opacity =

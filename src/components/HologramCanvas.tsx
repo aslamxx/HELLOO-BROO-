@@ -326,27 +326,38 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
     renderer.domElement.style.touchAction = 'none';
     container.appendChild(renderer.domElement);
 
-    // Subtle procedural PBR environment for smoked glass iridescence & clearcoat speculars
-    let envRT: THREE.WebGLRenderTarget | null = null;
-    if (!isSoftwareGl) {
-      const pmrem = new THREE.PMREMGenerator(renderer);
-      const roomEnv = new RoomEnvironment();
-      envRT = pmrem.fromScene(roomEnv, 0.04);
-      scene.environment = envRT.texture;
-      scene.environmentIntensity = 0.62;
-      roomEnv.dispose();
-      pmrem.dispose();
-    }
+    // Procedural studio PBR environment for porcelain clearcoat & rose-gold chrome reflections (all devices)
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    const roomEnv = new RoomEnvironment();
+    const envRT: THREE.WebGLRenderTarget = pmrem.fromScene(roomEnv, 0.04);
+    scene.environment = envRT.texture;
+    scene.environmentIntensity = 0.85;
+    roomEnv.dispose();
+    pmrem.dispose();
 
-    // Obsidian-Cyan-Magenta 3-Point Holographic Studio Rig synced to Smart Room bulbs
-    const hemiLight = new THREE.HemisphereLight(0x38bdf8, 0x160e2e, 0.65);
-    const keyLight = new THREE.PointLight(0x22d3ee, 2.6, 18, 1.5);
+    // Balanced Studio Portrait + Obsidian-Cyan-Magenta Holographic Rig synced to Smart Room bulbs
+    const hemiLight = new THREE.HemisphereLight(0xf6efe6, 0x1a1432, 0.85);
+    const portraitKey = new THREE.DirectionalLight(0xfff4e8, 1.85);
+    portraitKey.position.set(1.8, 5.2, 4.6);
+    const portraitBackFill = new THREE.DirectionalLight(0xffe6d8, 0.72);
+    portraitBackFill.position.set(-2.4, 3.8, -4.2);
+    const holoUpLight = new THREE.PointLight(0x22d3ee, 2.4, 9, 1.5);
+    holoUpLight.position.set(0, 0.52, 0.95);
+    const keyLight = new THREE.PointLight(0x22d3ee, 2.0, 18, 1.5);
     keyLight.position.set(-2.8, 4.2, 3.6);
-    const magentaRimLight = new THREE.PointLight(0xe040a0, 2.2, 16, 1.6);
+    const magentaRimLight = new THREE.PointLight(0xe040a0, 1.85, 16, 1.6);
     magentaRimLight.position.set(3.2, 3.1, -2.1);
-    const crownFillLight = new THREE.PointLight(0x8b5cf6, 1.9, 16, 1.6);
+    const crownFillLight = new THREE.PointLight(0x8b5cf6, 1.65, 16, 1.6);
     crownFillLight.position.set(0, 5.4, -1.8);
-    scene.add(hemiLight, keyLight, magentaRimLight, crownFillLight);
+    scene.add(
+      hemiLight,
+      portraitKey,
+      portraitBackFill,
+      holoUpLight,
+      keyLight,
+      magentaRimLight,
+      crownFillLight
+    );
 
     // EON Procedural Synthetic Holographic Avatar
     const avatarHandle = createEonProceduralAvatar(isSoftwareGl);

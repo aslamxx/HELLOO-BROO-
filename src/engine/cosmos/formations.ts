@@ -13,7 +13,7 @@ export const SPATIAL_NODES: SpatialNode[] = [
     summary:
       'Primary holographic intelligence nexus synthesizing live voice acoustics, multi-turn reasoning, and spatial state.',
     dataType: 'factual',
-    position: [0, 3.85, -0.55],
+    position: [0, 4.42, -0.55],
     radius: 0.42,
     colorHex: '#22D3EE',
     connections: ['synaptic-memory', 'adaptive-cortex', 'acoustic-bus', 'grounding-array'],
@@ -175,7 +175,7 @@ export function buildFormationPositions(
   count: number
 ): Float32Array {
   const arr = new Float32Array(count * 3);
-  const centerY = 2.38;
+  const centerY = 2.08;
 
   for (let i = 0; i < count; i++) {
     const r1 = pseudoRand(i * 1.13 + 0.7);
