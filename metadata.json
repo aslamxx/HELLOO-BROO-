@@ -1,6 +1,6 @@
 {
-  "name": "",
-  "description": "",
-  "requestFramePermissions": [],
+  "name": "HELLO BRO",
+  "description": "Collaborative voice-reactive 3D holographic particle art studio, neon cyberpunk Smart Room controller, and Gen Z voice-adaptive agent with Google Calendar and Google Tasks.",
+  "requestFramePermissions": ["microphone", "geolocation"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

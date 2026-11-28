@@ -1,0 +1,150 @@
+import type {
+  HologramPreset,
+  Participant,
+  ParticleRipple,
+  RoomSyncState,
+  SmartRoomState,
+} from '../types/hellobro';
+
+export interface RoomSocketCallbacks {
+  onInit: (selfId: string, state: RoomSyncState) => void;
+  onPresenceUpdate: (participants: Participant[]) => void;
+  onPresetUpdate: (preset: HologramPreset) => void;
+  onDeviceUpdate: (smartRoom: SmartRoomState) => void;
+  onRippleSpawn: (ripple: ParticleRipple) => void;
+  onConnectionChange: (connected: boolean) => void;
+}
+
+export class RoomSocketClient {
+  private ws: WebSocket | null = null;
+  private reconnectTimer: number | null = null;
+  private roomId = 'neon-studio';
+  private presetId?: string;
+  private handle = 'Creator';
+  private shouldReconnect = true;
+  private callbacks: RoomSocketCallbacks;
+
+  constructor(callbacks: RoomSocketCallbacks) {
+    this.callbacks = callbacks;
+  }
+
+  connect(roomId: string, handle: string, presetId?: string) {
+    this.roomId = roomId;
+    this.handle = handle;
+    this.presetId = presetId;
+    this.shouldReconnect = true;
+    this.openSocket();
+  }
+
+  private openSocket() {
+    if (this.reconnectTimer !== null) {
+      window.clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    if (this.ws) {
+      this.ws.onclose = null;
+      this.ws.close();
+      this.ws = null;
+    }
+
+    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const params = new URLSearchParams({
+      room: this.roomId,
+      handle: this.handle,
+    });
+    if (this.presetId) {
+      params.set('preset', this.presetId);
+    }
+
+    const ws = new WebSocket(`${protocol}//${window.location.host}/ws/room?${params.toString()}`);
+    this.ws = ws;
+
+    ws.onopen = () => {
+      this.callbacks.onConnectionChange(true);
+    };
+
+    ws.onmessage = (event) => {
+      try {
+        const msg = JSON.parse(String(event.data)) as {
+          type: string;
+          selfId?: string;
+          state?: RoomSyncState;
+          participants?: Participant[];
+          preset?: HologramPreset;
+          smartRoom?: SmartRoomState;
+          ripple?: ParticleRipple;
+        };
+
+        if (msg.type === 'room:init' && msg.state && msg.selfId) {
+          this.callbacks.onInit(msg.selfId, msg.state);
+        } else if (msg.type === 'presence:update' && msg.participants) {
+          this.callbacks.onPresenceUpdate(msg.participants);
+        } else if (msg.type === 'preset:update' && msg.preset) {
+          this.callbacks.onPresetUpdate(msg.preset);
+        } else if (msg.type === 'room:device_update' && msg.smartRoom) {
+          this.callbacks.onDeviceUpdate(msg.smartRoom);
+        } else if (msg.type === 'ripple:spawn' && msg.ripple) {
+          this.callbacks.onRippleSpawn(msg.ripple);
+        }
+      } catch {
+        // ignore invalid frames
+      }
+    };
+
+    ws.onclose = () => {
+      this.callbacks.onConnectionChange(false);
+      if (this.shouldReconnect) {
+        this.reconnectTimer = window.setTimeout(() => this.openSocket(), 2200);
+      }
+    };
+
+    ws.onerror = () => {
+      this.callbacks.onConnectionChange(false);
+    };
+  }
+
+  emitPreset(preset: HologramPreset) {
+    if (this.ws?.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify({ type: 'preset:update', preset }));
+    }
+  }
+
+  emitSmartRoom(smartRoom: SmartRoomState) {
+    if (this.ws?.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify({ type: 'room:device_update', smartRoom }));
+    }
+  }
+
+  emitRipple(ripple: {
+    id: string;
+    x: number;
+    y: number;
+    z: number;
+    colorHex: string;
+    intensity: number;
+  }) {
+    if (this.ws?.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify({ type: 'ripple:spawn', ripple }));
+    }
+  }
+
+  updateHandle(handle: string) {
+    this.handle = handle;
+    if (this.ws?.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify({ type: 'handle:update', handle }));
+    }
+  }
+
+  disconnect() {
+    this.shouldReconnect = false;
+    if (this.reconnectTimer !== null) {
+      window.clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    if (this.ws) {
+      this.ws.onclose = null;
+      this.ws.close();
+      this.ws = null;
+    }
+  }
+}
