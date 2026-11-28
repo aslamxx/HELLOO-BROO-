@@ -1,11 +1,12 @@
-import type { VoiceSessionStatus } from '../types/hellobro';
+import type { AudioSpectrumFrame, EonVoiceName, VoiceSessionStatus } from '../types/eon';
+import { MultiBandFftAnalyzer } from './audio/fftAnalyzer';
 
 export interface LiveVoiceCallbacks {
   onStatusChange: (status: VoiceSessionStatus, detail?: string) => void;
   onInputTranscript: (text: string) => void;
   onOutputTranscript: (text: string) => void;
   onToolCall: (call: { id?: string; name: string; args: Record<string, unknown> }) => void;
-  onAudioLevels: (levels: { mic: number; agent: number }) => void;
+  onAudioSpectrum: (frame: AudioSpectrumFrame) => void;
 }
 
 function float32ToBase64Pcm16(float32: Float32Array): string {
@@ -40,21 +41,65 @@ function base64Pcm16ToFloat32(base64: string): Float32Array<ArrayBuffer> {
   return out;
 }
 
+function base64ToArrayBuffer(base64: string): ArrayBuffer {
+  const binary = atob(base64);
+  const buffer = new ArrayBuffer(binary.length);
+  const bytes = new Uint8Array(buffer);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return buffer;
+}
+
+function createSafeAudioContext(preferredSampleRate?: number): AudioContext {
+  const AudioCtx =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!AudioCtx) {
+    throw new Error('Web Audio API is not supported in this browser.');
+  }
+  if (preferredSampleRate) {
+    try {
+      return new AudioCtx({ sampleRate: preferredSampleRate });
+    } catch {
+      // Safari / mobile browsers may reject non-native hardware sample rates
+    }
+  }
+  return new AudioCtx();
+}
+
 export class LiveVoiceClient {
   private ws: WebSocket | null = null;
   private inputCtx: AudioContext | null = null;
   private outputCtx: AudioContext | null = null;
-  private mediaStream: MediaStream | null = null;
-  private processor: ScriptProcessorNode | null = null;
+  private outputGain: GainNode | null = null;
+  private inputAnalyser: AnalyserNode | null = null;
   private outputAnalyser: AnalyserNode | null = null;
+  private inputFft: MultiBandFftAnalyzer | null = null;
+  private outputFft: MultiBandFftAnalyzer | null = null;
+  private mediaStream: MediaStream | null = null;
+  private workletNode: AudioWorkletNode | null = null;
+  private fallbackProcessor: ScriptProcessorNode | null = null;
+  private silentSinkGain: GainNode | null = null;
   private activeSources = new Set<AudioBufferSourceNode>();
   private nextStartTime = 0;
   private levelRaf = 0;
-  private micLevel = 0;
-  private outputBins = new Uint8Array(32);
   private callbacks: LiveVoiceCallbacks;
   private muted = false;
   private liveReady = false;
+  private volume = 0.92;
+  private spectrumFrame: AudioSpectrumFrame = {
+    mic: 0,
+    micBass: 0,
+    micMid: 0,
+    micTreble: 0,
+    agent: 0,
+    agentBass: 0,
+    agentMid: 0,
+    agentTreble: 0,
+    sibilance: 0,
+    bins: new Array<number>(16).fill(0),
+  };
 
   constructor(callbacks: LiveVoiceCallbacks) {
     this.callbacks = callbacks;
@@ -64,23 +109,114 @@ export class LiveVoiceClient {
     this.muted = muted;
   }
 
-  async connect(roomId: string, voiceName = 'Puck'): Promise<void> {
+  setVolume(volume: number) {
+    this.volume = Math.max(0, Math.min(1, volume));
+    if (this.outputGain && this.outputCtx) {
+      this.outputGain.gain.setTargetAtTime(this.volume, this.outputCtx.currentTime, 0.04);
+    }
+  }
+
+  private ensureOutputPipeline(): AudioContext {
+    if (!this.outputCtx) {
+      this.outputCtx = createSafeAudioContext(24000);
+      this.outputGain = this.outputCtx.createGain();
+      this.outputGain.gain.value = this.volume;
+      this.outputAnalyser = this.outputCtx.createAnalyser();
+      this.outputGain.connect(this.outputAnalyser);
+      this.outputAnalyser.connect(this.outputCtx.destination);
+      this.outputFft = new MultiBandFftAnalyzer(this.outputAnalyser, this.outputCtx.sampleRate, 16);
+      this.nextStartTime = this.outputCtx.currentTime;
+    }
+    if (this.outputCtx.state === 'suspended') {
+      void this.outputCtx.resume().catch(() => {});
+    }
+    return this.outputCtx;
+  }
+
+  /**
+   * Call synchronously inside a user tap/click handler BEFORE async network calls
+   * so iOS Safari and mobile Chrome unlock speech playback cleanly.
+   */
+  async unlockOutputAudio(): Promise<boolean> {
+    try {
+      const ctx = this.ensureOutputPipeline();
+      if (ctx.state === 'suspended') {
+        await ctx.resume();
+      }
+      return ctx.state === 'running';
+    } catch {
+      return false;
+    }
+  }
+
+  async playTtsWav(base64Wav: string): Promise<boolean> {
+    const ctx = this.ensureOutputPipeline();
+    if (!this.outputGain) return false;
+
+    if (ctx.state === 'suspended') {
+      try {
+        await ctx.resume();
+      } catch {
+        // Mobile autoplay restricted until user gesture
+      }
+    }
+    if (ctx.state !== 'running') {
+      if (!this.ws) {
+        this.callbacks.onStatusChange('idle');
+      }
+      return false;
+    }
+
+    this.stopOutputPlayback();
+
+    const arrayBuffer = base64ToArrayBuffer(base64Wav);
+    const audioBuffer = await ctx.decodeAudioData(arrayBuffer.slice(0));
+    const source = ctx.createBufferSource();
+    source.buffer = audioBuffer;
+    source.connect(this.outputGain);
+
+    this.ensureLevelLoopRunning();
+    this.activeSources.add(source);
+    source.onended = () => {
+      this.activeSources.delete(source);
+      try {
+        source.disconnect();
+      } catch {
+        // ignore
+      }
+      if (this.activeSources.size === 0 && !this.ws) {
+        this.callbacks.onStatusChange('idle');
+      }
+    };
+
+    this.callbacks.onStatusChange('speaking', 'EON speaking...');
+    source.start(ctx.currentTime + 0.01);
+    return true;
+  }
+
+  async connect(
+    roomId: string,
+    voiceName: EonVoiceName = 'Kore',
+    micDeviceId?: string
+  ): Promise<void> {
     this.disconnect();
-    this.callbacks.onStatusChange('connecting', 'Requesting microphone & linking HELLO BRO...');
+    this.callbacks.onStatusChange('connecting', 'Linking microphone & awakening EON...');
 
     try {
+      const audioConstraints: MediaTrackConstraints = {
+        channelCount: 1,
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+        ...(micDeviceId ? { deviceId: { exact: micDeviceId } } : {}),
+      };
       this.mediaStream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          channelCount: 1,
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-        },
+        audio: audioConstraints,
       });
     } catch {
       this.callbacks.onStatusChange(
         'error',
-        'Microphone access was denied. Allow mic permission in Chrome/Edge to talk to HELLO BRO.'
+        'Microphone access was denied. Allow mic permission to speak with EON.'
       );
       return;
     }
@@ -90,47 +226,71 @@ export class LiveVoiceClient {
       roomId
     )}&voice=${encodeURIComponent(voiceName)}`;
 
-    this.inputCtx = new AudioContext({ sampleRate: 16000 });
-    this.outputCtx = new AudioContext({ sampleRate: 24000 });
-    this.outputAnalyser = this.outputCtx.createAnalyser();
-    this.outputAnalyser.fftSize = 64;
-    this.outputAnalyser.connect(this.outputCtx.destination);
-    this.nextStartTime = this.outputCtx.currentTime;
+    this.inputCtx = createSafeAudioContext(16000);
+    await this.unlockOutputAudio();
 
     const ws = new WebSocket(wsUrl);
     this.ws = ws;
 
-    ws.onopen = () => {
+    ws.onopen = async () => {
       if (!this.inputCtx || !this.mediaStream) return;
       if (this.inputCtx.state === 'suspended') {
-        void this.inputCtx.resume();
+        await this.inputCtx.resume();
       }
+
       const source = this.inputCtx.createMediaStreamSource(this.mediaStream);
-      const processor = this.inputCtx.createScriptProcessor(4096, 1, 1);
-      this.processor = processor;
+      this.inputAnalyser = this.inputCtx.createAnalyser();
+      this.inputFft = new MultiBandFftAnalyzer(this.inputAnalyser, this.inputCtx.sampleRate, 16);
+      source.connect(this.inputAnalyser);
 
-      processor.onaudioprocess = (event) => {
-        const input = event.inputBuffer.getChannelData(0);
-        if (this.muted) {
-          this.micLevel = 0;
-          return;
-        }
-        let sum = 0;
-        for (let i = 0; i < input.length; i++) {
-          sum += input[i] * input[i];
-        }
-        const rms = Math.sqrt(sum / input.length);
-        this.micLevel = Math.min(1, rms * 5.2);
-
-        if (this.liveReady && this.ws && this.ws.readyState === WebSocket.OPEN) {
-          const base64 = float32ToBase64Pcm16(input);
+      const handlePcmChunk = (chunk: Float32Array) => {
+        if (this.muted || !this.liveReady) return;
+        if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+          const base64 = float32ToBase64Pcm16(chunk);
           this.ws.send(JSON.stringify({ audio: base64 }));
         }
       };
 
-      source.connect(processor);
-      processor.connect(this.inputCtx.destination);
-      this.startLevelLoop();
+      // Prefer off-main-thread AudioWorkletNode with ScriptProcessorNode fallback
+      let workletAttached = false;
+      if (this.inputCtx.audioWorklet) {
+        try {
+          await this.inputCtx.audioWorklet.addModule('/worklets/pcmCaptureProcessor.js');
+          if (!this.inputCtx || this.ws !== ws) return;
+          const worklet = new AudioWorkletNode(this.inputCtx, 'eon-pcm-capture');
+          worklet.port.onmessage = (event: MessageEvent<Float32Array>) => {
+            if (event.data instanceof Float32Array) {
+              handlePcmChunk(event.data);
+            }
+          };
+          const silentGain = this.inputCtx.createGain();
+          silentGain.gain.value = 0;
+          source.connect(worklet);
+          worklet.connect(silentGain);
+          silentGain.connect(this.inputCtx.destination);
+          this.workletNode = worklet;
+          this.silentSinkGain = silentGain;
+          workletAttached = true;
+        } catch {
+          workletAttached = false;
+        }
+      }
+
+      if (!workletAttached && this.inputCtx) {
+        const processor = this.inputCtx.createScriptProcessor(4096, 1, 1);
+        processor.onaudioprocess = (event) => {
+          handlePcmChunk(event.inputBuffer.getChannelData(0));
+        };
+        const silentGain = this.inputCtx.createGain();
+        silentGain.gain.value = 0;
+        source.connect(processor);
+        processor.connect(silentGain);
+        silentGain.connect(this.inputCtx.destination);
+        this.fallbackProcessor = processor;
+        this.silentSinkGain = silentGain;
+      }
+
+      this.ensureLevelLoopRunning();
     };
 
     ws.onmessage = (event) => {
@@ -145,7 +305,7 @@ export class LiveVoiceClient {
 
         if (msg.type === 'ready') {
           this.liveReady = true;
-          this.callbacks.onStatusChange('listening', 'Say "Hello Bro" — live voice active');
+          this.callbacks.onStatusChange('listening', 'Say "Hello Eon" — live voice active');
         } else if (msg.type === 'audio' && msg.audio) {
           this.callbacks.onStatusChange('speaking');
           this.schedulePcmPlayback(msg.audio);
@@ -161,7 +321,7 @@ export class LiveVoiceClient {
         } else if (msg.type === 'tool_call' && msg.call) {
           this.callbacks.onToolCall(msg.call);
         } else if (msg.type === 'error') {
-          this.callbacks.onStatusChange('error', msg.error || 'Voice stream interrupted');
+          this.callbacks.onStatusChange('error', msg.error || 'Voice stream interrupted.');
         }
       } catch {
         // ignore parse errors
@@ -173,8 +333,10 @@ export class LiveVoiceClient {
     };
 
     ws.onclose = () => {
-      this.cleanupAudioOnly();
-      this.callbacks.onStatusChange('idle');
+      this.cleanupInputOnly();
+      if (this.activeSources.size === 0) {
+        this.callbacks.onStatusChange('idle');
+      }
     };
   }
 
@@ -185,21 +347,20 @@ export class LiveVoiceClient {
   }
 
   private schedulePcmPlayback(base64Audio: string) {
-    if (!this.outputCtx || !this.outputAnalyser) return;
-    if (this.outputCtx.state === 'suspended') {
-      void this.outputCtx.resume();
-    }
+    const ctx = this.ensureOutputPipeline();
+    if (!this.outputGain) return;
+
     const float32 = base64Pcm16ToFloat32(base64Audio);
     if (float32.length === 0) return;
 
-    const audioBuffer = this.outputCtx.createBuffer(1, float32.length, 24000);
+    const audioBuffer = ctx.createBuffer(1, float32.length, 24000);
     audioBuffer.copyToChannel(float32, 0);
 
-    const source = this.outputCtx.createBufferSource();
+    const source = ctx.createBufferSource();
     source.buffer = audioBuffer;
-    source.connect(this.outputAnalyser);
+    source.connect(this.outputGain);
 
-    const now = this.outputCtx.currentTime;
+    const now = ctx.currentTime;
     const startAt = Math.max(now + 0.01, this.nextStartTime);
     source.start(startAt);
     this.nextStartTime = startAt + audioBuffer.duration;
@@ -210,7 +371,7 @@ export class LiveVoiceClient {
     };
   }
 
-  private stopOutputPlayback() {
+  stopOutputPlayback() {
     for (const src of this.activeSources) {
       try {
         src.stop();
@@ -224,33 +385,61 @@ export class LiveVoiceClient {
     }
   }
 
-  private startLevelLoop() {
+  private ensureLevelLoopRunning() {
+    if (this.levelRaf) return;
     const tick = () => {
-      let agentLevel = 0;
-      if (this.outputAnalyser && this.activeSources.size > 0) {
-        this.outputAnalyser.getByteFrequencyData(this.outputBins);
-        let sum = 0;
-        for (let i = 0; i < this.outputBins.length; i++) {
-          sum += this.outputBins[i];
-        }
-        agentLevel = Math.min(1, sum / (this.outputBins.length * 165));
+      const micActive = Boolean(this.inputFft && this.mediaStream && !this.muted);
+      const agentActive = Boolean(this.outputFft && this.activeSources.size > 0);
+
+      const micBands = this.inputFft ? this.inputFft.sample(micActive) : null;
+      const agentBands = this.outputFft ? this.outputFft.sample(agentActive) : null;
+
+      this.spectrumFrame.mic = micBands ? micBands.overall : 0;
+      this.spectrumFrame.micBass = micBands ? micBands.bass : 0;
+      this.spectrumFrame.micMid = micBands ? micBands.mid : 0;
+      this.spectrumFrame.micTreble = micBands ? micBands.treble : 0;
+
+      this.spectrumFrame.agent = agentBands ? agentBands.overall : 0;
+      this.spectrumFrame.agentBass = agentBands ? agentBands.bass : 0;
+      this.spectrumFrame.agentMid = agentBands ? agentBands.mid : 0;
+      this.spectrumFrame.agentTreble = agentBands ? agentBands.treble : 0;
+      this.spectrumFrame.sibilance = agentBands ? agentBands.sibilance : 0;
+
+      const dominantBins =
+        agentActive && agentBands
+          ? agentBands.bins
+          : micActive && micBands
+            ? micBands.bins
+            : null;
+      for (let i = 0; i < 16; i++) {
+        this.spectrumFrame.bins[i] = dominantBins ? dominantBins[i] : 0;
       }
-      this.callbacks.onAudioLevels({ mic: this.micLevel, agent: agentLevel });
-      this.levelRaf = requestAnimationFrame(tick);
+
+      this.callbacks.onAudioSpectrum(this.spectrumFrame);
+
+      if (this.ws || this.activeSources.size > 0) {
+        this.levelRaf = requestAnimationFrame(tick);
+      } else {
+        this.levelRaf = 0;
+      }
     };
     this.levelRaf = requestAnimationFrame(tick);
   }
 
-  private cleanupAudioOnly() {
-    if (this.levelRaf) {
-      cancelAnimationFrame(this.levelRaf);
-      this.levelRaf = 0;
+  private cleanupInputOnly() {
+    if (this.workletNode) {
+      this.workletNode.port.onmessage = null;
+      this.workletNode.disconnect();
+      this.workletNode = null;
     }
-    this.stopOutputPlayback();
-    if (this.processor) {
-      this.processor.disconnect();
-      this.processor.onaudioprocess = null;
-      this.processor = null;
+    if (this.fallbackProcessor) {
+      this.fallbackProcessor.disconnect();
+      this.fallbackProcessor.onaudioprocess = null;
+      this.fallbackProcessor = null;
+    }
+    if (this.silentSinkGain) {
+      this.silentSinkGain.disconnect();
+      this.silentSinkGain = null;
     }
     if (this.mediaStream) {
       this.mediaStream.getTracks().forEach((t) => t.stop());
@@ -260,14 +449,9 @@ export class LiveVoiceClient {
       void this.inputCtx.close();
       this.inputCtx = null;
     }
-    if (this.outputCtx) {
-      void this.outputCtx.close();
-      this.outputCtx = null;
-    }
-    this.outputAnalyser = null;
-    this.micLevel = 0;
+    this.inputAnalyser = null;
+    this.inputFft = null;
     this.liveReady = false;
-    this.callbacks.onAudioLevels({ mic: 0, agent: 0 });
   }
 
   disconnect() {
@@ -283,7 +467,34 @@ export class LiveVoiceClient {
         // ignore
       }
     }
-    this.cleanupAudioOnly();
+    this.stopOutputPlayback();
+    this.cleanupInputOnly();
+    if (this.levelRaf) {
+      cancelAnimationFrame(this.levelRaf);
+      this.levelRaf = 0;
+    }
+    this.spectrumFrame.mic = 0;
+    this.spectrumFrame.micBass = 0;
+    this.spectrumFrame.micMid = 0;
+    this.spectrumFrame.micTreble = 0;
+    this.spectrumFrame.agent = 0;
+    this.spectrumFrame.agentBass = 0;
+    this.spectrumFrame.agentMid = 0;
+    this.spectrumFrame.agentTreble = 0;
+    this.spectrumFrame.sibilance = 0;
+    this.spectrumFrame.bins.fill(0);
+    this.callbacks.onAudioSpectrum(this.spectrumFrame);
     this.callbacks.onStatusChange('idle');
+  }
+
+  dispose() {
+    this.disconnect();
+    if (this.outputCtx) {
+      void this.outputCtx.close();
+      this.outputCtx = null;
+    }
+    this.outputGain = null;
+    this.outputAnalyser = null;
+    this.outputFft = null;
   }
 }

@@ -7,7 +7,7 @@ import {
   User,
 } from 'firebase/auth';
 import firebaseConfig from '../../firebase-applet-config.json';
-import type { CalendarEventItem, TaskItem } from '../types/hellobro';
+import type { CalendarEventItem, TaskItem } from '../types/eon';
 
 export const SCOPES = [
   'https://www.googleapis.com/auth/calendar.events',
@@ -169,6 +169,50 @@ export async function createGoogleCalendarEvent(input: {
     htmlLink: created.htmlLink,
     start: created.start?.dateTime || input.startIso,
     end: created.end?.dateTime || input.endIso,
+    source: 'google',
+  };
+}
+
+export async function updateGoogleCalendarEvent(
+  eventId: string,
+  input: {
+    summary: string;
+    description?: string;
+    location?: string;
+    startIso: string;
+    endIso: string;
+  }
+): Promise<CalendarEventItem> {
+  const updated = await googleFetch<{
+    id: string;
+    summary?: string;
+    description?: string;
+    location?: string;
+    htmlLink?: string;
+    start?: { dateTime?: string };
+    end?: { dateTime?: string };
+  }>(
+    `https://www.googleapis.com/calendar/v3/calendars/primary/events/${encodeURIComponent(eventId)}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify({
+        summary: input.summary,
+        description: input.description ?? '',
+        location: input.location ?? '',
+        start: { dateTime: new Date(input.startIso).toISOString() },
+        end: { dateTime: new Date(input.endIso).toISOString() },
+      }),
+    }
+  );
+
+  return {
+    id: updated.id,
+    summary: updated.summary || input.summary,
+    description: updated.description,
+    location: updated.location,
+    htmlLink: updated.htmlLink,
+    start: updated.start?.dateTime || input.startIso,
+    end: updated.end?.dateTime || input.endIso,
     source: 'google',
   };
 }

@@ -4,7 +4,8 @@ import type {
   ParticleRipple,
   RoomSyncState,
   SmartRoomState,
-} from '../types/hellobro';
+} from '../types/eon';
+import type { PeerBeaconUpdate } from '../engine/cosmos/peerBeaconsManager';
 
 export interface RoomSocketCallbacks {
   onInit: (selfId: string, state: RoomSyncState) => void;
@@ -12,17 +13,19 @@ export interface RoomSocketCallbacks {
   onPresetUpdate: (preset: HologramPreset) => void;
   onDeviceUpdate: (smartRoom: SmartRoomState) => void;
   onRippleSpawn: (ripple: ParticleRipple) => void;
+  onPeerBeacon?: (beacon: PeerBeaconUpdate) => void;
   onConnectionChange: (connected: boolean) => void;
 }
 
 export class RoomSocketClient {
   private ws: WebSocket | null = null;
   private reconnectTimer: number | null = null;
-  private roomId = 'neon-studio';
+  private roomId = 'neural-cosmos';
   private presetId?: string;
-  private handle = 'Creator';
+  private handle = 'Explorer';
   private shouldReconnect = true;
   private callbacks: RoomSocketCallbacks;
+  private lastCursorEmitAt = 0;
 
   constructor(callbacks: RoomSocketCallbacks) {
     this.callbacks = callbacks;
@@ -73,6 +76,7 @@ export class RoomSocketClient {
           preset?: HologramPreset;
           smartRoom?: SmartRoomState;
           ripple?: ParticleRipple;
+          beacon?: PeerBeaconUpdate;
         };
 
         if (msg.type === 'room:init' && msg.state && msg.selfId) {
@@ -85,6 +89,8 @@ export class RoomSocketClient {
           this.callbacks.onDeviceUpdate(msg.smartRoom);
         } else if (msg.type === 'ripple:spawn' && msg.ripple) {
           this.callbacks.onRippleSpawn(msg.ripple);
+        } else if (msg.type === 'cursor:move' && msg.beacon) {
+          this.callbacks.onPeerBeacon?.(msg.beacon);
         }
       } catch {
         // ignore invalid frames
@@ -125,6 +131,15 @@ export class RoomSocketClient {
   }) {
     if (this.ws?.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify({ type: 'ripple:spawn', ripple }));
+    }
+  }
+
+  emitCursor(x: number, y: number, z: number) {
+    const now = performance.now();
+    if (now - this.lastCursorEmitAt < 120) return;
+    if (this.ws?.readyState === WebSocket.OPEN) {
+      this.lastCursorEmitAt = now;
+      this.ws.send(JSON.stringify({ type: 'cursor:move', cursor: { x, y, z } }));
     }
   }
 

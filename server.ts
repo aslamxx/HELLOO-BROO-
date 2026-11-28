@@ -5,30 +5,32 @@ import path from 'path';
 import { WebSocketServer, WebSocket } from 'ws';
 import { LiveServerMessage, Modality, ThinkingLevel } from '@google/genai';
 import {
-  buildHelloBroSystemInstruction,
+  buildHelloEonSystemInstruction,
   createGeminiClient,
-  HELLO_BRO_TOOLS,
+  generateContentWithFallback,
+  HELLO_EON_TOOLS,
   runAdaptiveHighThinking,
   runMapsGrounding,
   runSearchGrounding,
+  synthesizeEonSpeech,
   transcribeAudioClip,
 } from './server/gemini.ts';
 import { store } from './server/store.ts';
 import type {
   AdaptivePreference,
   CalendarEventItem,
-  HologramFormation,
+  EonVoiceName,
   HologramPreset,
   LearnedRoutine,
   Participant,
   SmartRoomState,
   TaskItem,
-} from './src/types/hellobro.ts';
+} from './src/types/eon.ts';
 
 const PORT = Number(process.env.PORT || 3000);
 const isProd = process.env.NODE_ENV === 'production';
 
-const PARTICIPANT_COLORS = ['#B8FF00', '#FF2A85', '#9D4EDD', '#22D3EE', '#F59E0B'];
+const PARTICIPANT_COLORS = ['#22D3EE', '#8B5CF6', '#E040A0', '#B4F82A', '#38BDF8'];
 
 async function startServer() {
   const app = express();
@@ -36,7 +38,7 @@ async function startServer() {
 
   // --- Health ---
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, service: 'HELLO BRO' });
+    res.json({ ok: true, service: 'HELLO EON' });
   });
 
   // --- Presets API ---
@@ -54,12 +56,13 @@ async function startServer() {
       const saved = store.savePreset({
         id: body.id,
         name: String(body.name).slice(0, 48),
-        creator: String(body.creator || 'Creator').slice(0, 32),
+        creator: String(body.creator || 'Explorer').slice(0, 32),
         formation: body.formation,
-        ultravioletWeight: Number(body.ultravioletWeight ?? 0.85),
-        magentaWeight: Number(body.magentaWeight ?? 0.6),
-        limeWeight: Number(body.limeWeight ?? 0.45),
-        turbulence: Number(body.turbulence ?? 0.4),
+        cyanWeight: Number(body.cyanWeight ?? 0.9),
+        ultravioletWeight: Number(body.ultravioletWeight ?? 0.8),
+        magentaWeight: Number(body.magentaWeight ?? 0.45),
+        limeWeight: Number(body.limeWeight ?? 0.25),
+        turbulence: Number(body.turbulence ?? 0.36),
         audioGain: Number(body.audioGain ?? 1.3),
         speed: Number(body.speed ?? 1.0),
         cameraPreset: body.cameraPreset || 'hero',
@@ -68,7 +71,7 @@ async function startServer() {
       store.logHabit(`Saved preset "${saved.name}"`, 'hologram', `Formation: ${saved.formation}`);
       res.status(201).json({ preset: saved });
     } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to save preset' });
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to save preset.' });
     }
   });
 
@@ -144,6 +147,27 @@ async function startServer() {
     res.json({ deleted });
   });
 
+  // --- EON Speech Synthesis (gemini-3.8-flash-lite-tts, Kore default) ---
+  app.post('/api/tts', async (req, res) => {
+    try {
+      const { text, voiceName = 'Kore' } = req.body as {
+        text?: string;
+        voiceName?: EonVoiceName;
+      };
+      if (!text?.trim()) {
+        res.status(400).json({ error: 'Text is required for speech synthesis.' });
+        return;
+      }
+      const clip = await synthesizeEonSpeech(text.trim().slice(0, 800), voiceName);
+      res.json(clip);
+    } catch (err) {
+      console.error('TTS API error:', err);
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'EON speech synthesis failed.',
+      });
+    }
+  });
+
   // --- Gemini Multi-Turn Chat & Low-Latency Command Endpoint ---
   app.post('/api/chat', async (req, res) => {
     const startedAt = Date.now();
@@ -167,7 +191,7 @@ async function startServer() {
 
       const ai = createGeminiClient();
       const memory = store.getMemory();
-      const systemInstruction = buildHelloBroSystemInstruction({
+      const systemInstruction = buildHelloEonSystemInstruction({
         smartRoom,
         activePreset,
         preferences: memory.preferences,
@@ -188,13 +212,13 @@ async function startServer() {
         parts: [{ text: m.text }],
       }));
 
-      const firstResponse = await ai.models.generateContent({
+      const firstResponse = await generateContentWithFallback(ai, {
         model,
         contents,
         config: {
           systemInstruction,
           ...(thinkingConfig ? { thinkingConfig } : {}),
-          tools: [{ functionDeclarations: HELLO_BRO_TOOLS }],
+          tools: [{ functionDeclarations: HELLO_EON_TOOLS }],
         },
       });
 
@@ -231,8 +255,8 @@ async function startServer() {
                 status: 'ok',
                 note:
                   call.name === 'propose_task' || call.name === 'propose_calendar_event'
-                    ? 'Staged confirmation modal for user approval.'
-                    : 'Executed immediately on HELLO BRO room and hologram.',
+                    ? 'Confirmation modal staged for user approval.'
+                    : 'Executed across HELLO EON room and Neural Cosmos.',
               },
             },
           };
@@ -245,7 +269,7 @@ async function startServer() {
           { role: 'user', parts: responseParts },
         ];
 
-        const secondResponse = await ai.models.generateContent({
+        const secondResponse = await generateContentWithFallback(ai, {
           model,
           contents: followUpContents,
           config: {
@@ -255,9 +279,7 @@ async function startServer() {
         });
 
         res.json({
-          text:
-            secondResponse.text?.trim() ||
-            'Bet, locked that in for you.',
+          text: secondResponse.text?.trim() || 'Understood. Your environment has been updated.',
           toolCalls: toolResults,
           model,
           latencyMs: Date.now() - startedAt,
@@ -266,7 +288,7 @@ async function startServer() {
       }
 
       res.json({
-        text: firstResponse.text?.trim() || 'Say less—hit me with what you need.',
+        text: firstResponse.text?.trim() || "I'm here. What shall we explore?",
         toolCalls: [],
         model,
         latencyMs: Date.now() - startedAt,
@@ -274,7 +296,7 @@ async function startServer() {
     } catch (err) {
       console.error('Chat API error:', err);
       res.status(500).json({
-        error: err instanceof Error ? err.message : 'Failed to generate HELLO BRO response.',
+        error: err instanceof Error ? err.message : 'Failed to generate EON response.',
       });
     }
   });
@@ -413,9 +435,11 @@ async function startServer() {
 
   roomWss.on('connection', (ws, req) => {
     const reqUrl = new URL(req.url || '/ws/room', `http://${req.headers.host || 'localhost'}`);
-    const roomIdParam = reqUrl.searchParams.get('room') || 'neon-studio';
+    const roomIdParam = reqUrl.searchParams.get('room') || 'neural-cosmos';
     const presetParam = reqUrl.searchParams.get('preset') || undefined;
-    const handleParam = (reqUrl.searchParams.get('handle') || `Creator-${Math.floor(100 + Math.random() * 899)}`).slice(0, 24);
+    const handleParam = (
+      reqUrl.searchParams.get('handle') || `Explorer-${Math.floor(100 + Math.random() * 899)}`
+    ).slice(0, 24);
 
     const room = store.getOrCreateRoom(roomIdParam, presetParam);
     const participantId = `u-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
@@ -432,7 +456,6 @@ async function startServer() {
     }
     roomSockets.get(room.roomId)!.add(ws);
 
-    // Send initial authoritative room snapshot
     ws.send(
       JSON.stringify({
         type: 'room:init',
@@ -441,7 +464,6 @@ async function startServer() {
       })
     );
 
-    // Notify peers of presence join
     broadcastToRoom(
       room.roomId,
       {
@@ -465,32 +487,73 @@ async function startServer() {
             colorHex: string;
             intensity: number;
           };
+          cursor?: {
+            x: number;
+            y: number;
+            z: number;
+          };
           handle?: string;
         };
 
         if (msg.type === 'preset:update' && msg.preset) {
           room.activePreset = { ...msg.preset };
-          broadcastToRoom(room.roomId, {
-            type: 'preset:update',
-            preset: room.activePreset,
-            senderId: participantId,
-          }, ws);
+          broadcastToRoom(
+            room.roomId,
+            {
+              type: 'preset:update',
+              preset: room.activePreset,
+              senderId: participantId,
+            },
+            ws
+          );
         } else if (msg.type === 'room:device_update' && msg.smartRoom) {
           room.smartRoom = msg.smartRoom;
-          broadcastToRoom(room.roomId, {
-            type: 'room:device_update',
-            smartRoom: room.smartRoom,
-            senderId: participantId,
-          }, ws);
-        } else if (msg.type === 'ripple:spawn' && msg.ripple) {
-          broadcastToRoom(room.roomId, {
-            type: 'ripple:spawn',
-            ripple: {
-              ...msg.ripple,
-              senderHandle: participant.handle,
-              createdAt: Date.now(),
+          broadcastToRoom(
+            room.roomId,
+            {
+              type: 'room:device_update',
+              smartRoom: room.smartRoom,
+              senderId: participantId,
             },
-          }, ws);
+            ws
+          );
+        } else if (msg.type === 'ripple:spawn' && msg.ripple) {
+          broadcastToRoom(
+            room.roomId,
+            {
+              type: 'ripple:spawn',
+              ripple: {
+                ...msg.ripple,
+                senderHandle: participant.handle,
+                createdAt: Date.now(),
+              },
+            },
+            ws
+          );
+        } else if (
+          msg.type === 'cursor:move' &&
+          msg.cursor &&
+          Number.isFinite(msg.cursor.x) &&
+          Number.isFinite(msg.cursor.y) &&
+          Number.isFinite(msg.cursor.z)
+        ) {
+          const clampCoord = (v: number) => Math.max(-14, Math.min(14, Number(v)));
+          broadcastToRoom(
+            room.roomId,
+            {
+              type: 'cursor:move',
+              beacon: {
+                peerId: participantId,
+                handle: participant.handle,
+                accentColor: participant.accentColor,
+                x: clampCoord(msg.cursor.x),
+                y: clampCoord(msg.cursor.y),
+                z: clampCoord(msg.cursor.z),
+                updatedAt: Date.now(),
+              },
+            },
+            ws
+          );
         } else if (msg.type === 'handle:update' && msg.handle) {
           participant.handle = msg.handle.slice(0, 24);
           broadcastToRoom(room.roomId, {
@@ -522,10 +585,10 @@ async function startServer() {
   // --- Gemini Live API WebSocket Bridge (/ws/live) ---
   liveWss.on('connection', async (clientWs, req) => {
     const reqUrl = new URL(req.url || '/ws/live', `http://${req.headers.host || 'localhost'}`);
-    const roomId = reqUrl.searchParams.get('room') || 'neon-studio';
-    const voiceName = reqUrl.searchParams.get('voice') || 'Puck';
-    const allowedVoices = new Set(['Puck', 'Charon', 'Kore', 'Fenrir', 'Zephyr']);
-    const safeVoice = allowedVoices.has(voiceName) ? voiceName : 'Puck';
+    const roomId = reqUrl.searchParams.get('room') || 'neural-cosmos';
+    const voiceName = reqUrl.searchParams.get('voice') || 'Kore';
+    const allowedVoices = new Set(['Kore', 'Zephyr', 'Puck', 'Charon', 'Fenrir']);
+    const safeVoice = allowedVoices.has(voiceName) ? voiceName : 'Kore';
 
     let session: Awaited<ReturnType<ReturnType<typeof createGeminiClient>['live']['connect']>> | null = null;
     let isClosing = false;
@@ -555,7 +618,7 @@ async function startServer() {
       const room = store.getOrCreateRoom(roomId);
       const memory = store.getMemory();
 
-      const systemInstruction = buildHelloBroSystemInstruction({
+      const systemInstruction = buildHelloEonSystemInstruction({
         smartRoom: room.smartRoom,
         activePreset: room.activePreset,
         preferences: memory.preferences,
@@ -574,7 +637,7 @@ async function startServer() {
           },
           inputAudioTranscription: {},
           outputAudioTranscription: {},
-          tools: [{ functionDeclarations: HELLO_BRO_TOOLS }],
+          tools: [{ functionDeclarations: HELLO_EON_TOOLS }],
           systemInstruction,
         },
         callbacks: {
@@ -646,8 +709,8 @@ async function startServer() {
                   response: {
                     result:
                       call.name === 'propose_task' || call.name === 'propose_calendar_event'
-                        ? 'Confirmation card displayed to user for approval.'
-                        : 'Done and synced across the room.',
+                        ? 'Confirmation modal displayed for user approval.'
+                        : 'Applied across HELLO EON room and Neural Cosmos.',
                   },
                 };
               });
@@ -696,7 +759,7 @@ async function startServer() {
             error:
               err instanceof Error
                 ? err.message
-                : 'Could not initialize HELLO BRO Live Voice.',
+                : 'Could not initialize EON Live Voice.',
           })
         );
         clientWs.close();
@@ -744,7 +807,7 @@ async function startServer() {
   });
 
   server.listen(PORT, '0.0.0.0', () => {
-    console.log(`HELLO BRO server running on http://0.0.0.0:${PORT}`);
+    console.log(`HELLO EON server running on http://0.0.0.0:${PORT}`);
   });
 }
 

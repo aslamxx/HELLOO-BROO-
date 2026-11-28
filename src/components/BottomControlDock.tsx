@@ -1,25 +1,37 @@
-import React, { useRef, useState } from 'react';
+import React, { useState } from 'react';
 import {
   Camera,
   Check,
   ChevronDown,
   ChevronUp,
   Copy,
+  Layers,
+  Lock,
   MessageSquare,
   Mic,
+  Music,
+  RotateCcw,
   Save,
   Send,
   Share2,
   Square,
+  Unlock,
   Users,
   Zap,
 } from 'lucide-react';
 import type {
+  AmbientTrackId,
   CameraPreset,
+  EonVisualMode,
   HologramFormation,
   HologramPreset,
   Participant,
-} from '../types/hellobro';
+} from '../types/eon';
+import type { MusicDuckMode } from '../services/audio/ambientMusicController';
+import type { CosmicEventType } from '../engine/cosmos/cosmicEventDirector';
+import { useVoiceRecorder } from '../hooks/useVoiceRecorder';
+import { MusicEnvironmentPopover } from './MusicEnvironmentPopover';
+import { VisualModeBar } from './VisualModeBar';
 
 interface BottomControlDockProps {
   activePreset: HologramPreset;
@@ -28,6 +40,17 @@ interface BottomControlDockProps {
   participants: Participant[];
   roomConnected: boolean;
   collapsed: boolean;
+  cameraLocked: boolean;
+  idleOrbit: boolean;
+  activeVisualMode: EonVisualMode;
+  lastCosmicEvent: string | null;
+  ambientTrack: AmbientTrackId;
+  musicEnabled: boolean;
+  musicMuted: boolean;
+  musicVolume: number;
+  voiceVolume: number;
+  musicDuckMode: MusicDuckMode;
+  musicAutoplayBlocked: boolean;
   onToggleCollapse: () => void;
   onSelectPreset: (preset: HologramPreset) => void;
   onPatchPreset: (patch: Partial<HologramPreset>) => void;
@@ -36,11 +59,24 @@ interface BottomControlDockProps {
   onFastCommand: (commandText: string) => Promise<void>;
   onTranscribedText: (transcript: string) => void;
   onToggleChat: () => void;
+  onToggleCameraLock: () => void;
+  onToggleIdleOrbit: () => void;
+  onResetCamera: () => void;
+  onSelectVisualMode: (mode: EonVisualMode) => void;
+  onTriggerCosmicEvent: (type?: CosmicEventType) => void;
+  onSelectAmbientTrack: (trackId: AmbientTrackId) => void;
+  onToggleMusicPlay: () => void;
+  onToggleMusicMute: () => void;
+  onChangeMusicVolume: (v: number) => void;
+  onChangeVoiceVolume: (v: number) => void;
+  onChangeMusicDuckMode: (mode: MusicDuckMode) => void;
+  onUnlockMusicAudio: () => void;
   chatOpen: boolean;
   fastBusy: boolean;
 }
 
 const FORMATIONS: Array<{ id: HologramFormation; label: string }> = [
+  { id: 'eon_constellation', label: 'Cosmos' },
   { id: 'nebula', label: 'Nebula' },
   { id: 'torus', label: 'Torus' },
   { id: 'helix', label: 'Helix' },
@@ -49,10 +85,10 @@ const FORMATIONS: Array<{ id: HologramFormation; label: string }> = [
 ];
 
 const CAMERAS: Array<{ id: CameraPreset; label: string }> = [
-  { id: 'hero', label: 'Hero' },
-  { id: 'closeup', label: 'Close' },
-  { id: 'top', label: 'Top' },
-  { id: 'orbit', label: 'Orbit' },
+  { id: 'overview', label: 'Universe' },
+  { id: 'hero', label: 'Avatar' },
+  { id: 'closeup', label: 'Micro' },
+  { id: 'top', label: 'Zenith' },
 ];
 
 export const BottomControlDock: React.FC<BottomControlDockProps> = ({
@@ -62,6 +98,17 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
   participants,
   roomConnected,
   collapsed,
+  cameraLocked,
+  idleOrbit,
+  activeVisualMode,
+  lastCosmicEvent,
+  ambientTrack,
+  musicEnabled,
+  musicMuted,
+  musicVolume,
+  voiceVolume,
+  musicDuckMode,
+  musicAutoplayBlocked,
   onToggleCollapse,
   onSelectPreset,
   onPatchPreset,
@@ -70,22 +117,39 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
   onFastCommand,
   onTranscribedText,
   onToggleChat,
+  onToggleCameraLock,
+  onToggleIdleOrbit,
+  onResetCamera,
+  onSelectVisualMode,
+  onTriggerCosmicEvent,
+  onSelectAmbientTrack,
+  onToggleMusicPlay,
+  onToggleMusicMute,
+  onChangeMusicVolume,
+  onChangeVoiceVolume,
+  onChangeMusicDuckMode,
+  onUnlockMusicAudio,
   chatOpen,
   fastBusy,
 }) => {
   const [quickInput, setQuickInput] = useState('');
-  const [shareOpen, setShareOpen] = useState(false);
+  const [activePopover, setActivePopover] = useState<'none' | 'share' | 'music' | 'modes'>('none');
   const [presetNameInput, setPresetNameInput] = useState('');
   const [roomInput, setRoomInput] = useState(roomId);
   const [copiedLink, setCopiedLink] = useState(false);
   const [savingPreset, setSavingPreset] = useState(false);
 
-  // Voice Note Audio Transcription (gemini-3.5-transcribe)
-  const [recording, setRecording] = useState(false);
-  const [transcribing, setTranscribing] = useState(false);
-  const [transcribeError, setTranscribeError] = useState<string | null>(null);
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const audioChunksRef = useRef<Blob[]>([]);
+  const togglePopover = (target: 'share' | 'music' | 'modes') => {
+    setActivePopover((curr) => (curr === target ? 'none' : target));
+  };
+
+  const { recording, transcribing, error: transcribeError, toggleRecording } =
+    useVoiceRecorder({
+      onTranscript: (transcript) => {
+        setQuickInput(transcript);
+        onTranscribedText(transcript);
+      },
+    });
 
   const handleQuickSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -122,88 +186,58 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
     }
   };
 
-  const toggleVoiceNoteRecording = async () => {
-    setTranscribeError(null);
-    if (recording) {
-      mediaRecorderRef.current?.stop();
-      setRecording(false);
-      return;
-    }
-
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const mimeType = MediaRecorder.isTypeSupported('audio/webm') ? 'audio/webm' : 'audio/mp4';
-      const recorder = new MediaRecorder(stream, { mimeType });
-      audioChunksRef.current = [];
-      mediaRecorderRef.current = recorder;
-
-      recorder.ondataavailable = (ev) => {
-        if (ev.data.size > 0) audioChunksRef.current.push(ev.data);
-      };
-
-      recorder.onstop = async () => {
-        stream.getTracks().forEach((t) => t.stop());
-        const blob = new Blob(audioChunksRef.current, { type: mimeType });
-        if (blob.size < 200) return;
-
-        setTranscribing(true);
-        try {
-          const base64 = await new Promise<string>((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onloadend = () => {
-              const res = String(reader.result || '');
-              resolve(res.split(',')[1] || '');
-            };
-            reader.onerror = () => reject(new Error('Failed to encode audio clip'));
-            reader.readAsDataURL(blob);
-          });
-
-          const resp = await fetch('/api/transcribe', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ audioBase64: base64, mimeType }),
-          });
-          const data = (await resp.json()) as { transcript?: string; error?: string };
-          if (!resp.ok) throw new Error(data.error || 'Transcription failed');
-          if (data.transcript) {
-            setQuickInput(data.transcript);
-            onTranscribedText(data.transcript);
-          }
-        } catch (err) {
-          setTranscribeError(err instanceof Error ? err.message : 'Transcription error');
-        } finally {
-          setTranscribing(false);
-        }
-      };
-
-      recorder.start();
-      setRecording(true);
-    } catch {
-      setTranscribeError('Allow microphone permission to record voice notes.');
-    }
-  };
-
   return (
-    <div className="pointer-events-none absolute bottom-4 inset-x-0 z-20 flex flex-col items-center px-3">
+    <div className="pointer-events-none absolute bottom-3 sm:bottom-4 inset-x-0 z-20 flex flex-col items-center px-2.5 sm:px-3">
+      {/* Ambient Soundscapes Popover */}
+      <MusicEnvironmentPopover
+        open={activePopover === 'music' && !collapsed}
+        activeTrack={ambientTrack}
+        musicEnabled={musicEnabled}
+        musicMuted={musicMuted}
+        musicVolume={musicVolume}
+        voiceVolume={voiceVolume}
+        duckMode={musicDuckMode}
+        autoplayBlocked={musicAutoplayBlocked}
+        onSelectTrack={onSelectAmbientTrack}
+        onTogglePlay={onToggleMusicPlay}
+        onToggleMute={onToggleMusicMute}
+        onChangeMusicVolume={onChangeMusicVolume}
+        onChangeVoiceVolume={onChangeVoiceVolume}
+        onChangeDuckMode={onChangeMusicDuckMode}
+        onUnlockAudio={onUnlockMusicAudio}
+        onClose={() => setActivePopover('none')}
+      />
+
+      {/* Content-Aware Visual Modes & Dynamic Cosmic Events Popover */}
+      <VisualModeBar
+        open={activePopover === 'modes' && !collapsed}
+        activeMode={activeVisualMode}
+        lastCosmicEvent={lastCosmicEvent}
+        onSelectMode={onSelectVisualMode}
+        onTriggerCosmicEvent={onTriggerCosmicEvent}
+        onClose={() => setActivePopover('none')}
+      />
+
       {/* Share & Room Preset Popover */}
-      {shareOpen && !collapsed && (
-        <div className="pointer-events-auto mb-2.5 w-full max-w-[680px] rounded-xl bg-[#100E1B] border border-[#9D4EDD]/35 p-4 shadow-2xl space-y-4">
+      {activePopover === 'share' && !collapsed && (
+        <div className="pointer-events-auto mb-2.5 w-full max-w-[700px] rounded-xl bg-[#0C0E18] border border-[#22D3EE]/30 p-4 shadow-2xl space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h3 className="font-display text-sm font-semibold text-[#F4F3FA]">
-                Collaborative Room & Shareable Presets
+              <h3 className="font-display text-sm font-semibold text-[#F2F5FA]">
+                Collaborative Neural Space & Shareable Presets
               </h3>
-              <p className="text-xs text-[#9A94B8]">
-                Room {roomId} · {participants.length} online · {roomConnected ? 'Synced' : 'Reconnecting'}
+              <p className="text-xs text-[#8E9BB2]">
+                Space {roomId} · {participants.length} online ·{' '}
+                {roomConnected ? 'Synced' : 'Reconnecting'}
               </p>
             </div>
             <button
               type="button"
               onClick={handleCopyShareLink}
-              className="px-3 py-1.5 rounded-md bg-[#B8FF00] text-[#07060D] text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              className="px-3 py-1.5 rounded-md bg-[#22D3EE] text-[#05060B] text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 hover:bg-[#67E8F9] transition-colors"
             >
               {copiedLink ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-              {copiedLink ? 'Link Copied' : 'Copy Room Preset Link'}
+              {copiedLink ? 'Link Copied' : 'Copy Space Preset Link'}
             </button>
           </div>
 
@@ -220,14 +254,14 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
                 type="text"
                 value={roomInput}
                 onChange={(e) => setRoomInput(e.target.value)}
-                placeholder="Room code (e.g. cyber-lounge)"
-                className="flex-1 min-w-0 h-9 px-3 rounded-md bg-[#181529] border border-[#9D4EDD]/25 text-xs text-[#F4F3FA] focus:outline-none focus:border-[#B8FF00]"
+                placeholder="Space code (e.g. neural-cosmos)"
+                className="flex-1 min-w-0 h-9 px-3 rounded-md bg-[#141827] border border-[#22D3EE]/25 text-xs text-[#F2F5FA] focus:outline-none focus:border-[#22D3EE]"
               />
               <button
                 type="submit"
-                className="h-9 px-3 rounded-md bg-[#181529] hover:bg-[#231F3A] border border-[#9D4EDD]/30 text-xs font-medium text-[#F4F3FA] whitespace-nowrap shrink-0"
+                className="h-9 px-3 rounded-md bg-[#141827] hover:bg-[#1E243B] border border-[#22D3EE]/30 text-xs font-medium text-[#F2F5FA] whitespace-nowrap shrink-0"
               >
-                Join Room
+                Join Space
               </button>
             </form>
 
@@ -237,13 +271,13 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
                 type="text"
                 value={presetNameInput}
                 onChange={(e) => setPresetNameInput(e.target.value)}
-                placeholder="Save current preset name..."
-                className="flex-1 min-w-0 h-9 px-3 rounded-md bg-[#181529] border border-[#9D4EDD]/25 text-xs text-[#F4F3FA] focus:outline-none focus:border-[#B8FF00]"
+                placeholder="Save current universe preset..."
+                className="flex-1 min-w-0 h-9 px-3 rounded-md bg-[#141827] border border-[#22D3EE]/25 text-xs text-[#F2F5FA] focus:outline-none focus:border-[#22D3EE]"
               />
               <button
                 type="submit"
                 disabled={savingPreset || !presetNameInput.trim()}
-                className="h-9 px-3 rounded-md bg-[#9D4EDD] hover:bg-[#8B3FD4] disabled:opacity-50 text-xs font-semibold text-white flex items-center gap-1 whitespace-nowrap shrink-0"
+                className="h-9 px-3 rounded-md bg-[#8B5CF6] hover:bg-[#7C3AED] disabled:opacity-50 text-xs font-semibold text-white flex items-center gap-1 whitespace-nowrap shrink-0"
               >
                 <Save className="w-3.5 h-3.5" />
                 Save
@@ -260,8 +294,8 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
                 onClick={() => onSelectPreset(p)}
                 className={`px-3 py-1.5 rounded-md text-xs font-medium border transition-colors whitespace-nowrap shrink-0 ${
                   activePreset.id === p.id
-                    ? 'bg-[#251E42] border-[#B8FF00] text-[#F4F3FA]'
-                    : 'bg-[#181529] border-[#9D4EDD]/20 text-[#9A94B8] hover:text-[#F4F3FA]'
+                    ? 'bg-[#172038] border-[#22D3EE] text-[#F2F5FA]'
+                    : 'bg-[#141827] border-white/10 text-[#8E9BB2] hover:text-[#F2F5FA]'
                 }`}
               >
                 {p.name}
@@ -270,11 +304,11 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
           </div>
 
           {/* Fine Particle Tuning */}
-          <div className="grid grid-cols-3 gap-3 pt-1 border-t border-[#9D4EDD]/15 text-xs">
+          <div className="grid grid-cols-3 gap-3 pt-1 border-t border-white/10 text-xs">
             <label className="space-y-1">
-              <div className="flex justify-between text-[#9A94B8]">
+              <div className="flex justify-between text-[#8E9BB2]">
                 <span>Turbulence</span>
-                <span className="font-mono-tabular text-[#F4F3FA]">
+                <span className="font-mono-tabular text-[#22D3EE]">
                   {Math.round(activePreset.turbulence * 100)}%
                 </span>
               </div>
@@ -289,9 +323,9 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
               />
             </label>
             <label className="space-y-1">
-              <div className="flex justify-between text-[#9A94B8]">
+              <div className="flex justify-between text-[#8E9BB2]">
                 <span>Voice Gain</span>
-                <span className="font-mono-tabular text-[#F4F3FA]">
+                <span className="font-mono-tabular text-[#22D3EE]">
                   {activePreset.audioGain.toFixed(1)}x
                 </span>
               </div>
@@ -306,9 +340,9 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
               />
             </label>
             <label className="space-y-1">
-              <div className="flex justify-between text-[#9A94B8]">
+              <div className="flex justify-between text-[#8E9BB2]">
                 <span>Flow Speed</span>
-                <span className="font-mono-tabular text-[#F4F3FA]">
+                <span className="font-mono-tabular text-[#22D3EE]">
                   {activePreset.speed.toFixed(1)}x
                 </span>
               </div>
@@ -330,7 +364,7 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
       <button
         type="button"
         onClick={onToggleCollapse}
-        className="pointer-events-auto mb-1.5 px-3 py-1 rounded-md bg-[#100E1B] border border-[#9D4EDD]/30 text-[11px] font-medium text-[#9A94B8] hover:text-[#F4F3FA] flex items-center gap-1.5 transition-colors"
+        className="pointer-events-auto mb-1.5 px-3 py-1 rounded-md bg-[#0C0E18] border border-[#22D3EE]/25 text-[11px] font-medium text-[#8E9BB2] hover:text-[#F2F5FA] flex items-center gap-1.5 transition-colors"
       >
         {collapsed ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
         {collapsed ? 'Show Controls' : 'Hide Controls'}
@@ -338,11 +372,11 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
 
       {/* Main Unified Bottom Dock (solid surface, zero backdrop-filter over WebGL) */}
       {!collapsed && (
-        <div className="pointer-events-auto w-full max-w-[820px] rounded-xl bg-[#100E1B] border border-[#9D4EDD]/30 px-3.5 py-2.5 shadow-2xl space-y-2.5">
-          {/* Row 1: Formations, Camera, Room Share, Chat Toggle */}
+        <div className="pointer-events-auto w-full max-w-[920px] rounded-xl bg-[#0C0E18] border border-[#22D3EE]/25 px-3.5 py-2.5 shadow-2xl space-y-2.5">
+          {/* Row 1: Formations, Hybrid Camera Controls, Room Share, Chat Toggle */}
           <div className="flex flex-wrap items-center justify-between gap-2">
             {/* Formation Switcher */}
-            <div className="flex items-center gap-1 bg-[#181529] p-1 rounded-lg border border-[#9D4EDD]/20">
+            <div className="flex items-center gap-1 bg-[#141827] p-1 rounded-lg border border-white/10 overflow-x-auto max-w-full">
               {FORMATIONS.map((f) => (
                 <button
                   key={f.id}
@@ -350,8 +384,8 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
                   onClick={() => onPatchPreset({ formation: f.id })}
                   className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
                     activePreset.formation === f.id
-                      ? 'bg-[#9D4EDD] text-white'
-                      : 'text-[#9A94B8] hover:text-[#F4F3FA]'
+                      ? 'bg-[#22D3EE]/20 text-[#22D3EE] border border-[#22D3EE]/40'
+                      : 'text-[#8E9BB2] hover:text-[#F2F5FA] border border-transparent'
                   }`}
                 >
                   {f.label}
@@ -359,9 +393,9 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
               ))}
             </div>
 
-            {/* Camera Angle Switcher */}
-            <div className="hidden sm:flex items-center gap-1 bg-[#181529] p-1 rounded-lg border border-[#9D4EDD]/20">
-              <Camera className="w-3.5 h-3.5 text-[#9A94B8] ml-1.5 mr-0.5" />
+            {/* Hybrid Camera Controls */}
+            <div className="hidden md:flex items-center gap-1 bg-[#141827] p-1 rounded-lg border border-white/10">
+              <Camera className="w-3.5 h-3.5 text-[#8E9BB2] ml-1.5 mr-0.5" />
               {CAMERAS.map((c) => (
                 <button
                   key={c.id}
@@ -369,30 +403,94 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
                   onClick={() => onPatchPreset({ cameraPreset: c.id })}
                   className={`px-2 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
                     activePreset.cameraPreset === c.id
-                      ? 'bg-[#282147] text-[#B8FF00]'
-                      : 'text-[#9A94B8] hover:text-[#F4F3FA]'
+                      ? 'bg-[#8B5CF6]/25 text-[#22D3EE]'
+                      : 'text-[#8E9BB2] hover:text-[#F2F5FA]'
                   }`}
                 >
                   {c.label}
                 </button>
               ))}
-            </div>
-
-            {/* Room Share & Chat Actions */}
-            <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => setShareOpen((v) => !v)}
-                className={`h-8 px-3 rounded-lg text-xs font-medium border flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
-                  shareOpen
-                    ? 'bg-[#251E42] border-[#B8FF00] text-[#F4F3FA]'
-                    : 'bg-[#181529] border-[#9D4EDD]/25 text-[#F4F3FA] hover:border-[#9D4EDD]'
+                onClick={onToggleIdleOrbit}
+                title="Toggle Cinematic Idle Orbit"
+                className={`px-2 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                  idleOrbit
+                    ? 'bg-[#22D3EE]/20 text-[#22D3EE]'
+                    : 'text-[#8E9BB2] hover:text-[#F2F5FA]'
                 }`}
               >
-                <Users className="w-3.5 h-3.5 text-[#B8FF00]" />
+                Orbit
+              </button>
+              <button
+                type="button"
+                onClick={onToggleCameraLock}
+                title={cameraLocked ? 'Unlock Camera' : 'Lock Camera'}
+                aria-label={cameraLocked ? 'Unlock Camera' : 'Lock Camera'}
+                className={`p-1 rounded-md transition-colors ${
+                  cameraLocked
+                    ? 'bg-[#E040A0]/25 text-[#E040A0]'
+                    : 'text-[#8E9BB2] hover:text-[#F2F5FA]'
+                }`}
+              >
+                {cameraLocked ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
+              </button>
+              <button
+                type="button"
+                onClick={onResetCamera}
+                title="Reset Camera View"
+                aria-label="Reset Camera View"
+                className="p-1 rounded-md text-[#8E9BB2] hover:text-[#22D3EE] transition-colors"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            {/* Soundscapes, Modes, Room Share & Chat Actions */}
+            <div className="flex items-center gap-1.5 overflow-x-auto max-w-full">
+              <button
+                type="button"
+                onClick={() => togglePopover('music')}
+                title="Ambient Environment Soundscapes"
+                className={`h-8 px-2.5 rounded-lg text-xs font-medium border flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
+                  activePopover === 'music'
+                    ? 'bg-[#172038] border-[#22D3EE] text-[#22D3EE]'
+                    : musicEnabled && !musicMuted
+                      ? 'bg-[#141827] border-[#22D3EE]/35 text-[#F2F5FA] hover:border-[#22D3EE]'
+                      : 'bg-[#141827] border-white/12 text-[#8E9BB2] hover:text-[#F2F5FA]'
+                }`}
+              >
+                <Music className="w-3.5 h-3.5 text-[#22D3EE]" />
+                <span className="hidden sm:inline">Music</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => togglePopover('modes')}
+                title="Content-Aware Visual Modes & Cosmic Events"
+                className={`h-8 px-2.5 rounded-lg text-xs font-medium border flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
+                  activePopover === 'modes'
+                    ? 'bg-[#172038] border-[#8B5CF6] text-[#DDD6FE]'
+                    : 'bg-[#141827] border-white/12 text-[#F2F5FA] hover:border-[#8B5CF6]/60'
+                }`}
+              >
+                <Layers className="w-3.5 h-3.5 text-[#8B5CF6]" />
+                <span className="hidden sm:inline">Modes</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => togglePopover('share')}
+                className={`h-8 px-2.5 sm:px-3 rounded-lg text-xs font-medium border flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
+                  activePopover === 'share'
+                    ? 'bg-[#172038] border-[#22D3EE] text-[#F2F5FA]'
+                    : 'bg-[#141827] border-white/12 text-[#F2F5FA] hover:border-[#22D3EE]/50'
+                }`}
+              >
+                <Users className="w-3.5 h-3.5 text-[#22D3EE]" />
                 <span className="font-mono-tabular">{participants.length}</span>
-                <Share2 className="w-3 h-3 text-[#9A94B8]" />
-                <span>Presets</span>
+                <Share2 className="w-3 h-3 text-[#8E9BB2] hidden sm:inline" />
+                <span className="hidden sm:inline">Presets</span>
               </button>
 
               <button
@@ -400,8 +498,8 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
                 onClick={onToggleChat}
                 className={`h-8 px-3 rounded-lg text-xs font-semibold border flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
                   chatOpen
-                    ? 'bg-[#FF2A85] border-[#FF2A85] text-white'
-                    : 'bg-[#181529] border-[#9D4EDD]/25 text-[#F4F3FA] hover:border-[#FF2A85]'
+                    ? 'bg-[#8B5CF6] border-[#8B5CF6] text-white'
+                    : 'bg-[#141827] border-white/12 text-[#F2F5FA] hover:border-[#8B5CF6]'
                 }`}
               >
                 <MessageSquare className="w-3.5 h-3.5" />
@@ -414,34 +512,38 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
           <form onSubmit={handleQuickSubmit} className="flex items-center gap-2">
             <button
               type="button"
-              onClick={toggleVoiceNoteRecording}
+              onClick={toggleRecording}
               disabled={transcribing}
               title="Record & Transcribe Voice Note"
               className={`h-9 px-3 rounded-lg text-xs font-medium border flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
                 recording
-                  ? 'bg-[#FF2A85] border-[#FF2A85] text-white'
-                  : 'bg-[#181529] border-[#9D4EDD]/25 text-[#F4F3FA] hover:border-[#B8FF00]'
+                  ? 'bg-[#E040A0] border-[#E040A0] text-white'
+                  : 'bg-[#141827] border-white/12 text-[#F2F5FA] hover:border-[#22D3EE]'
               }`}
             >
-              {recording ? <Square className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5 text-[#B8FF00]" />}
+              {recording ? (
+                <Square className="w-3.5 h-3.5" />
+              ) : (
+                <Mic className="w-3.5 h-3.5 text-[#22D3EE]" />
+              )}
               {recording ? 'Stop Rec' : transcribing ? 'Transcribing...' : 'Transcribe'}
             </button>
 
             <div className="relative flex-1 min-w-0">
-              <Zap className="w-3.5 h-3.5 text-[#B8FF00] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Zap className="w-3.5 h-3.5 text-[#22D3EE] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
                 value={quickInput}
                 onChange={(e) => setQuickInput(e.target.value)}
-                placeholder='Quick command HELLO BRO (e.g. "Switch to Helix, set AC to 20, add task finish slides")...'
-                className="w-full h-9 pl-8 pr-3 rounded-lg bg-[#181529] border border-[#9D4EDD]/25 text-xs text-[#F4F3FA] placeholder:text-[#9A94B8]/70 focus:outline-none focus:border-[#B8FF00]"
+                placeholder='Command EON (e.g. "Switch to Cosmos, set AC to 21, schedule deep focus block")...'
+                className="w-full h-9 pl-8 pr-3 rounded-lg bg-[#141827] border border-white/12 text-xs text-[#F2F5FA] placeholder:text-[#8E9BB2]/70 focus:outline-none focus:border-[#22D3EE]"
               />
             </div>
 
             <button
               type="submit"
               disabled={fastBusy || !quickInput.trim()}
-              className="h-9 px-4 rounded-lg bg-[#B8FF00] hover:bg-[#ccff33] disabled:opacity-50 text-[#07060D] text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+              className="h-9 px-4 rounded-lg bg-[#22D3EE] hover:bg-[#67E8F9] disabled:opacity-50 text-[#05060B] text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
             >
               <Send className="w-3.5 h-3.5" />
               {fastBusy ? 'Running...' : 'Send'}
@@ -449,7 +551,7 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
           </form>
 
           {transcribeError && (
-            <p className="text-xs text-[#FF2A85]">{transcribeError}</p>
+            <p className="text-xs text-[#E040A0]">{transcribeError}</p>
           )}
         </div>
       )}

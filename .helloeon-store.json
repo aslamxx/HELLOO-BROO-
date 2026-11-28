@@ -1,0 +1,707 @@
+{
+  "presets": [
+    {
+      "id": "eon-neural-cosmos",
+      "name": "Neural Cosmos",
+      "creator": "EON",
+      "formation": "eon_constellation",
+      "cyanWeight": 1,
+      "ultravioletWeight": 0.86,
+      "magentaWeight": 0.42,
+      "limeWeight": 0.25,
+      "turbulence": 0.36,
+      "audioGain": 1.35,
+      "speed": 0.95,
+      "cameraPreset": "hero",
+      "bulbColorHex": "#22D3EE",
+      "createdAt": "2026-11-28T00:00:00.000Z"
+    },
+    {
+      "id": "ultraviolet-pulse",
+      "name": "Ultraviolet Pulse",
+      "creator": "EON",
+      "formation": "nebula",
+      "ultravioletWeight": 0.9,
+      "magentaWeight": 0.65,
+      "limeWeight": 0.45,
+      "turbulence": 0.45,
+      "audioGain": 1.35,
+      "speed": 1,
+      "cameraPreset": "hero",
+      "bulbColorHex": "#9D4EDD",
+      "createdAt": "2026-11-27T08:00:00.000Z",
+      "cyanWeight": 0.85
+    },
+    {
+      "id": "acid-helix",
+      "name": "Acid Helix",
+      "creator": "EON",
+      "formation": "helix",
+      "ultravioletWeight": 0.55,
+      "magentaWeight": 0.35,
+      "limeWeight": 1,
+      "turbulence": 0.32,
+      "audioGain": 1.5,
+      "speed": 1.25,
+      "cameraPreset": "hero",
+      "bulbColorHex": "#B8FF00",
+      "createdAt": "2026-11-27T08:05:00.000Z",
+      "cyanWeight": 0.85
+    },
+    {
+      "id": "magenta-vortex",
+      "name": "Magenta Vortex",
+      "creator": "EON",
+      "formation": "vortex",
+      "ultravioletWeight": 0.6,
+      "magentaWeight": 1,
+      "limeWeight": 0.3,
+      "turbulence": 0.72,
+      "audioGain": 1.65,
+      "speed": 1.4,
+      "cameraPreset": "top",
+      "bulbColorHex": "#FF2A85",
+      "createdAt": "2026-11-27T08:10:00.000Z",
+      "cyanWeight": 0.85
+    },
+    {
+      "id": "neural-torus",
+      "name": "Neural Torus",
+      "creator": "EON",
+      "formation": "torus",
+      "ultravioletWeight": 0.85,
+      "magentaWeight": 0.75,
+      "limeWeight": 0.65,
+      "turbulence": 0.28,
+      "audioGain": 1.2,
+      "speed": 0.9,
+      "cameraPreset": "closeup",
+      "bulbColorHex": "#9D4EDD",
+      "createdAt": "2026-11-27T08:15:00.000Z",
+      "cyanWeight": 0.85
+    },
+    {
+      "id": "pulse-matrix",
+      "name": "Pulse Matrix",
+      "creator": "EON",
+      "formation": "matrix",
+      "ultravioletWeight": 0.7,
+      "magentaWeight": 0.45,
+      "limeWeight": 0.95,
+      "turbulence": 0.18,
+      "audioGain": 1.4,
+      "speed": 0.85,
+      "cameraPreset": "orbit",
+      "bulbColorHex": "#22D3EE",
+      "createdAt": "2026-11-27T08:20:00.000Z",
+      "cyanWeight": 0.85
+    }
+  ],
+  "preferences": [
+    {
+      "id": "pref-1",
+      "key": "Deep Work AC Temp",
+      "value": "21°C Cool mode",
+      "category": "room",
+      "confidence": 0.88,
+      "updatedAt": "2026-11-27T18:00:00.000Z"
+    },
+    {
+      "id": "pref-2",
+      "key": "Voice Presence",
+      "value": "Calm, warm, deep cinematic feminine register (Kore)",
+      "category": "voice",
+      "confidence": 0.95,
+      "updatedAt": "2026-11-27T18:00:00.000Z"
+    },
+    {
+      "id": "pref-3",
+      "key": "Peak Creative Hours",
+      "value": "8:00 PM – 11:30 PM",
+      "category": "schedule",
+      "confidence": 0.82,
+      "updatedAt": "2026-11-27T18:00:00.000Z"
+    }
+  ],
+  "habits": [
+    {
+      "id": "habit-mx0akvl2-0zc",
+      "action": "Saved preference: _audit_probe",
+      "category": "voice",
+      "detail": "ok",
+      "hourOfDay": 10,
+      "timestamp": "2026-11-28T10:53:17.414Z"
+    },
+    {
+      "id": "habit-mx0ahjuh-uxl",
+      "action": "Saved preference: _audit_probe",
+      "category": "voice",
+      "detail": "ok",
+      "hourOfDay": 10,
+      "timestamp": "2026-11-28T10:50:42.233Z"
+    },
+    {
+      "id": "habit-mx0afxg4-6bi",
+      "action": "AC mode eco",
+      "category": "room",
+      "detail": "22°C eco",
+      "hourOfDay": 10,
+      "timestamp": "2026-11-28T10:49:26.548Z"
+    },
+    {
+      "id": "habit-mx0a8n1l-d28",
+      "action": "Ran routine: Morning Reset",
+      "category": "routine",
+      "detail": "Geyser on for 25 mins, Acid Lime energy lights at 90%, Acid Helix formation.",
+      "hourOfDay": 10,
+      "timestamp": "2026-11-28T10:43:46.473Z"
+    },
+    {
+      "id": "habit-mx0a89ed-w2j",
+      "action": "Set lights to Ultraviolet",
+      "category": "room",
+      "detail": "Ultraviolet · 100%",
+      "hourOfDay": 10,
+      "timestamp": "2026-11-28T10:43:28.789Z"
+    },
+    {
+      "id": "habit-mx0a88z6-mv7",
+      "action": "Turned geyser on",
+      "category": "room",
+      "detail": "Geyser On · Desk On",
+      "hourOfDay": 10,
+      "timestamp": "2026-11-28T10:43:28.242Z"
+    },
+    {
+      "id": "habit-mx0a88uu-8ak",
+      "action": "Turned geyser on",
+      "category": "room",
+      "detail": "Geyser On · Desk On",
+      "hourOfDay": 10,
+      "timestamp": "2026-11-28T10:43:28.086Z"
+    },
+    {
+      "id": "habit-mx0a88et-sdb",
+      "action": "Set lights to Electric Cyan",
+      "category": "room",
+      "detail": "Electric Cyan · 100%",
+      "hourOfDay": 10,
+      "timestamp": "2026-11-28T10:43:27.509Z"
+    },
+    {
+      "id": "habit-mx0a87zo-5j4",
+      "action": "Turned geyser off",
+      "category": "room",
+      "detail": "Geyser Off · Desk On",
+      "hourOfDay": 10,
+      "timestamp": "2026-11-28T10:43:26.964Z"
+    },
+    {
+      "id": "habit-mx0a87p6-2v7",
+      "action": "Turned geyser off",
+      "category": "room",
+      "detail": "Geyser Off · Desk On",
+      "hourOfDay": 10,
+      "timestamp": "2026-11-28T10:43:26.586Z"
+    },
+    {
+      "id": "habit-mx0a85ra-5ys",
+      "action": "Set lights to Controlled Magenta",
+      "category": "room",
+      "detail": "Controlled Magenta · 100%",
+      "hourOfDay": 10,
+      "timestamp": "2026-11-28T10:43:24.070Z"
+    },
+    {
+      "id": "habit-mx0a84ze-r3g",
+      "action": "Set lights to Neon Lime",
+      "category": "room",
+      "detail": "Neon Lime · 100%",
+      "hourOfDay": 10,
+      "timestamp": "2026-11-28T10:43:23.066Z"
+    },
+    {
+      "id": "habit-mx0a84pi-mqh",
+      "action": "Set lights to Warm Amber",
+      "category": "room",
+      "detail": "Warm Amber · 100%",
+      "hourOfDay": 10,
+      "timestamp": "2026-11-28T10:43:22.710Z"
+    },
+    {
+      "id": "habit-mx0a7zsy-ym9",
+      "action": "Turned geyser on",
+      "category": "room",
+      "detail": "Geyser On · Desk On",
+      "hourOfDay": 10,
+      "timestamp": "2026-11-28T10:43:16.354Z"
+    },
+    {
+      "id": "habit-mx0a7wr0-i9m",
+      "action": "Set lights to Electric Cyan",
+      "category": "room",
+      "detail": "Electric Cyan · 100%",
+      "hourOfDay": 10,
+      "timestamp": "2026-11-28T10:43:12.396Z"
+    },
+    {
+      "id": "habit-mx0a6us3-1uk",
+      "action": "AC mode eco",
+      "category": "room",
+      "detail": "30°C eco",
+      "hourOfDay": 10,
+      "timestamp": "2026-11-28T10:42:23.187Z"
+    },
+    {
+      "id": "habit-mx0a6sw1-8ur",
+      "action": "Set AC to 30°C",
+      "category": "room",
+      "detail": "30°C cool",
+      "hourOfDay": 10,
+      "timestamp": "2026-11-28T10:42:20.737Z"
+    },
+    {
+      "id": "habit-mx0a6sv6-lcn",
+      "action": "Set AC to 30°C",
+      "category": "room",
+      "detail": "30°C cool",
+      "hourOfDay": 10,
+      "timestamp": "2026-11-28T10:42:20.706Z"
+    },
+    {
+      "id": "habit-mx0a6smc-ksj",
+      "action": "Set AC to 30°C",
+      "category": "room",
+      "detail": "30°C cool",
+      "hourOfDay": 10,
+      "timestamp": "2026-11-28T10:42:20.388Z"
+    },
+    {
+      "id": "habit-mx0a6sma-zj0",
+      "action": "Set AC to 30°C",
+      "category": "room",
+      "detail": "30°C cool",
+      "hourOfDay": 10,
+      "timestamp": "2026-11-28T10:42:20.386Z"
+    },
+    {
+      "id": "habit-mx0a6sm8-nxj",
+      "action": "Set AC to 30°C",
+      "category": "room",
+      "detail": "30°C cool",
+      "hourOfDay": 10,
+      "timestamp": "2026-11-28T10:42:20.384Z"
+    },
+    {
+      "id": "habit-mx0a6s0b-ueg",
+      "action": "Set AC to 30°C",
+      "category": "room",
+      "detail": "30°C cool",
+      "hourOfDay": 10,
+      "timestamp": "2026-11-28T10:42:19.595Z"
+    },
+    {
+      "id": "habit-mx0a6s0a-ckv",
+      "action": "Set AC to 30°C",
+      "category": "room",
+      "detail": "30°C cool",
+      "hourOfDay": 10,
+      "timestamp": "2026-11-28T10:42:19.594Z"
+    },
+    {
+      "id": "habit-mx0a6s08-d9d",
+      "action": "Set AC to 30°C",
+      "category": "room",
+      "detail": "30°C cool",
+      "hourOfDay": 10,
+      "timestamp": "2026-11-28T10:42:19.592Z"
+    },
+    {
+      "id": "habit-mx0a6rna-l8k",
+      "action": "Set AC to 30°C",
+      "category": "room",
+      "detail": "30°C cool",
+      "hourOfDay": 10,
+      "timestamp": "2026-11-28T10:42:19.126Z"
+    },
+    {
+      "id": "habit-mx0a6rn1-itd",
+      "action": "Set AC to 29°C",
+      "category": "room",
+      "detail": "29°C cool",
+      "hourOfDay": 10,
+      "timestamp": "2026-11-28T10:42:19.117Z"
+    },
+    {
+      "id": "habit-mx0a6rmx-b2x",
+      "action": "Set AC to 28°C",
+      "category": "room",
+      "detail": "28°C cool",
+      "hourOfDay": 10,
+      "timestamp": "2026-11-28T10:42:19.113Z"
+    },
+    {
+      "id": "habit-mx0a6re8-plm",
+      "action": "Set AC to 26°C",
+      "category": "room",
+      "detail": "26°C cool",
+      "hourOfDay": 10,
+      "timestamp": "2026-11-28T10:42:18.800Z"
+    },
+    {
+      "id": "habit-mx0a6re5-zj2",
+      "action": "Set AC to 27°C",
+      "category": "room",
+      "detail": "27°C cool",
+      "hourOfDay": 10,
+      "timestamp": "2026-11-28T10:42:18.797Z"
+    },
+    {
+      "id": "habit-mx0a6r2p-jbt",
+      "action": "Set AC to 25°C",
+      "category": "room",
+      "detail": "25°C cool",
+      "hourOfDay": 10,
+      "timestamp": "2026-11-28T10:42:18.385Z"
+    },
+    {
+      "id": "habit-mx0a6qwu-5jq",
+      "action": "Set AC to 24°C",
+      "category": "room",
+      "detail": "24°C cool",
+      "hourOfDay": 10,
+      "timestamp": "2026-11-28T10:42:18.174Z"
+    },
+    {
+      "id": "habit-mx0a6qwd-7ki",
+      "action": "Set AC to 23°C",
+      "category": "room",
+      "detail": "23°C cool",
+      "hourOfDay": 10,
+      "timestamp": "2026-11-28T10:42:18.157Z"
+    },
+    {
+      "id": "habit-mx0a6qwa-fnf",
+      "action": "Set AC to 22°C",
+      "category": "room",
+      "detail": "22°C cool",
+      "hourOfDay": 10,
+      "timestamp": "2026-11-28T10:42:18.154Z"
+    },
+    {
+      "id": "habit-mx0a6nzt-mox",
+      "action": "Set lights to Ultraviolet",
+      "category": "room",
+      "detail": "Ultraviolet · 100%",
+      "hourOfDay": 10,
+      "timestamp": "2026-11-28T10:42:14.393Z"
+    },
+    {
+      "id": "habit-mx0a6nm8-lof",
+      "action": "Set lights to Electric Cyan",
+      "category": "room",
+      "detail": "Electric Cyan · 100%",
+      "hourOfDay": 10,
+      "timestamp": "2026-11-28T10:42:13.904Z"
+    },
+    {
+      "id": "habit-mx0a6mvm-c38",
+      "action": "Set lights to Controlled Magenta",
+      "category": "room",
+      "detail": "Controlled Magenta · 100%",
+      "hourOfDay": 10,
+      "timestamp": "2026-11-28T10:42:12.946Z"
+    },
+    {
+      "id": "habit-mx0a6mki-d79",
+      "action": "Set lights to Neon Lime",
+      "category": "room",
+      "detail": "Neon Lime · 100%",
+      "hourOfDay": 10,
+      "timestamp": "2026-11-28T10:42:12.546Z"
+    },
+    {
+      "id": "habit-mx0a6mar-rdv",
+      "action": "Set lights to Warm Amber",
+      "category": "room",
+      "detail": "Warm Amber · 100%",
+      "hourOfDay": 10,
+      "timestamp": "2026-11-28T10:42:12.195Z"
+    },
+    {
+      "id": "habit-mx0a6l7n-rc5",
+      "action": "Turned lights on",
+      "category": "room",
+      "detail": "Ultraviolet · 100%",
+      "hourOfDay": 10,
+      "timestamp": "2026-11-28T10:42:10.787Z"
+    },
+    {
+      "id": "habit-mx0a6jqj-kvk",
+      "action": "Turned lights off",
+      "category": "room",
+      "detail": "Off",
+      "hourOfDay": 10,
+      "timestamp": "2026-11-28T10:42:08.875Z"
+    },
+    {
+      "id": "habit-mx0a6ixh-xhk",
+      "action": "Adjusted bulb brightness",
+      "category": "room",
+      "detail": "Ultraviolet · 100%",
+      "hourOfDay": 10,
+      "timestamp": "2026-11-28T10:42:07.829Z"
+    },
+    {
+      "id": "habit-mx0a6ixg-r2p",
+      "action": "Adjusted bulb brightness",
+      "category": "room",
+      "detail": "Ultraviolet · 96%",
+      "hourOfDay": 10,
+      "timestamp": "2026-11-28T10:42:07.828Z"
+    },
+    {
+      "id": "habit-mx0a6iml-mop",
+      "action": "Adjusted bulb brightness",
+      "category": "room",
+      "detail": "Ultraviolet · 92%",
+      "hourOfDay": 10,
+      "timestamp": "2026-11-28T10:42:07.437Z"
+    },
+    {
+      "id": "habit-mx0a6imk-l9n",
+      "action": "Adjusted bulb brightness",
+      "category": "room",
+      "detail": "Ultraviolet · 89%",
+      "hourOfDay": 10,
+      "timestamp": "2026-11-28T10:42:07.436Z"
+    },
+    {
+      "id": "habit-mx0a6imj-14y",
+      "action": "Adjusted bulb brightness",
+      "category": "room",
+      "detail": "Ultraviolet · 85%",
+      "hourOfDay": 10,
+      "timestamp": "2026-11-28T10:42:07.435Z"
+    },
+    {
+      "id": "habit-mx0a6imh-3tn",
+      "action": "Adjusted bulb brightness",
+      "category": "room",
+      "detail": "Ultraviolet · 79%",
+      "hourOfDay": 10,
+      "timestamp": "2026-11-28T10:42:07.433Z"
+    },
+    {
+      "id": "habit-mx0a6img-b38",
+      "action": "Adjusted bulb brightness",
+      "category": "room",
+      "detail": "Ultraviolet · 75%",
+      "hourOfDay": 10,
+      "timestamp": "2026-11-28T10:42:07.432Z"
+    },
+    {
+      "id": "habit-mx0a6ime-p00",
+      "action": "Adjusted bulb brightness",
+      "category": "room",
+      "detail": "Ultraviolet · 70%",
+      "hourOfDay": 10,
+      "timestamp": "2026-11-28T10:42:07.430Z"
+    },
+    {
+      "id": "habit-mx0a6imd-4b2",
+      "action": "Adjusted bulb brightness",
+      "category": "room",
+      "detail": "Ultraviolet · 66%",
+      "hourOfDay": 10,
+      "timestamp": "2026-11-28T10:42:07.429Z"
+    },
+    {
+      "id": "habit-mx0a6im8-93g",
+      "action": "Adjusted bulb brightness",
+      "category": "room",
+      "detail": "Ultraviolet · 63%",
+      "hourOfDay": 10,
+      "timestamp": "2026-11-28T10:42:07.424Z"
+    },
+    {
+      "id": "habit-mx0a6hkn-kb3",
+      "action": "Projector input HDMI 1",
+      "category": "room",
+      "detail": "HDMI 1",
+      "hourOfDay": 10,
+      "timestamp": "2026-11-28T10:42:06.071Z"
+    },
+    {
+      "id": "habit-mx0a6g11-hwy",
+      "action": "Projector input Cast",
+      "category": "room",
+      "detail": "Cast",
+      "hourOfDay": 10,
+      "timestamp": "2026-11-28T10:42:04.069Z"
+    },
+    {
+      "id": "habit-mx0a6f88-7k7",
+      "action": "Projector input HDMI 1",
+      "category": "room",
+      "detail": "HDMI 1",
+      "hourOfDay": 10,
+      "timestamp": "2026-11-28T10:42:03.032Z"
+    },
+    {
+      "id": "habit-mx0a68xk-b4t",
+      "action": "Ran routine: Lock In Mode",
+      "category": "routine",
+      "detail": "AC 21°C Cool, Desk Rig on, Ultraviolet lights at 65%, Neural Torus core.",
+      "hourOfDay": 10,
+      "timestamp": "2026-11-28T10:41:54.872Z"
+    },
+    {
+      "id": "habit-mx0a63xp-bur",
+      "action": "Turned desk rig on",
+      "category": "room",
+      "detail": "Geyser On · Desk On",
+      "hourOfDay": 10,
+      "timestamp": "2026-11-28T10:41:48.397Z"
+    },
+    {
+      "id": "habit-mx0a60wl-g8t",
+      "action": "Turned geyser on",
+      "category": "room",
+      "detail": "Geyser On · Desk Off",
+      "hourOfDay": 10,
+      "timestamp": "2026-11-28T10:41:44.469Z"
+    },
+    {
+      "id": "habit-mx0a5viv-gq0",
+      "action": "Turned desk rig off",
+      "category": "room",
+      "detail": "Geyser Off · Desk Off",
+      "hourOfDay": 10,
+      "timestamp": "2026-11-28T10:41:37.495Z"
+    },
+    {
+      "id": "habit-mx0a5kh4-07j",
+      "action": "Turned lights off",
+      "category": "room",
+      "detail": "Off",
+      "hourOfDay": 10,
+      "timestamp": "2026-11-28T10:41:23.176Z"
+    },
+    {
+      "id": "habit-mx0a5jrr-o1s",
+      "action": "Set lights to Neon Lime",
+      "category": "room",
+      "detail": "Neon Lime · 100%",
+      "hourOfDay": 10,
+      "timestamp": "2026-11-28T10:41:22.263Z"
+    },
+    {
+      "id": "habit-mx0a5itk-m2o",
+      "action": "Set lights to Electric Cyan",
+      "category": "room",
+      "detail": "Electric Cyan · 100%",
+      "hourOfDay": 10,
+      "timestamp": "2026-11-28T10:41:21.032Z"
+    }
+  ],
+  "routines": [
+    {
+      "id": "routine-lock-in",
+      "name": "Lock In Mode",
+      "triggerPhrase": "Hello Eon, lock in",
+      "description": "AC 21°C Cool, Desk Rig on, Ultraviolet lights at 65%, Neural Torus core.",
+      "presetId": "neural-torus",
+      "devicePatch": {
+        "ac": {
+          "on": true,
+          "tempC": 21,
+          "mode": "cool"
+        },
+        "projector": {
+          "on": false,
+          "source": "HDMI 1",
+          "ambientSync": false
+        },
+        "bulbs": {
+          "on": true,
+          "brightness": 65,
+          "colorHex": "#9D4EDD",
+          "sceneName": "Ultraviolet"
+        },
+        "plugs": {
+          "geyserOn": false,
+          "deskRigOn": true,
+          "autoOffMins": 90
+        }
+      },
+      "focusNote": "Queue high-priority tasks and silence distractions for 90 minutes.",
+      "isAiSuggested": false,
+      "runCount": 7,
+      "lastRunAt": "2026-11-28T10:41:54.872Z"
+    },
+    {
+      "id": "routine-movie",
+      "name": "Movie Night",
+      "triggerPhrase": "Hello Eon, cinema vibe",
+      "description": "Projector on Cast with ambient sync, dim Magenta glow at 22%, AC 22°C Eco.",
+      "presetId": "magenta-vortex",
+      "devicePatch": {
+        "ac": {
+          "on": true,
+          "tempC": 22,
+          "mode": "eco"
+        },
+        "projector": {
+          "on": true,
+          "source": "Cast",
+          "ambientSync": true
+        },
+        "bulbs": {
+          "on": true,
+          "brightness": 22,
+          "colorHex": "#FF2A85",
+          "sceneName": "Magenta"
+        }
+      },
+      "focusNote": "Wrap up pending tasks and switch room to low-glare cinema lighting.",
+      "isAiSuggested": false,
+      "runCount": 3,
+      "lastRunAt": "2026-11-28T08:43:04.550Z"
+    },
+    {
+      "id": "routine-morning",
+      "name": "Morning Reset",
+      "triggerPhrase": "Hello Eon, wake up the room",
+      "description": "Geyser on for 25 mins, Acid Lime energy lights at 90%, Acid Helix formation.",
+      "presetId": "acid-helix",
+      "devicePatch": {
+        "ac": {
+          "on": false,
+          "tempC": 24,
+          "mode": "eco"
+        },
+        "projector": {
+          "on": false,
+          "source": "HDMI 1",
+          "ambientSync": false
+        },
+        "bulbs": {
+          "on": true,
+          "brightness": 90,
+          "colorHex": "#B8FF00",
+          "sceneName": "Acid Lime"
+        },
+        "plugs": {
+          "geyserOn": true,
+          "deskRigOn": true,
+          "autoOffMins": 25
+        }
+      },
+      "focusNote": "Review today’s Google Calendar blocks and top 3 Google Tasks.",
+      "isAiSuggested": true,
+      "runCount": 5,
+      "lastRunAt": "2026-11-28T10:43:46.473Z"
+    }
+  ]
+}

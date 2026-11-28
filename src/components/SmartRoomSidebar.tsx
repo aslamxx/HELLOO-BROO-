@@ -9,7 +9,7 @@ import {
   Thermometer,
   Zap,
 } from 'lucide-react';
-import type { LearnedRoutine, SmartRoomState } from '../types/hellobro';
+import type { LearnedRoutine, SmartRoomState } from '../types/eon';
 
 interface SmartRoomSidebarProps {
   smartRoom: SmartRoomState;
@@ -21,10 +21,10 @@ interface SmartRoomSidebarProps {
 }
 
 const BULB_SCENES = [
-  { name: 'Ultraviolet', hex: '#9D4EDD' },
-  { name: 'Magenta', hex: '#FF2A85' },
-  { name: 'Acid Lime', hex: '#B8FF00' },
-  { name: 'Ice Cyan', hex: '#22D3EE' },
+  { name: 'Electric Cyan', hex: '#22D3EE' },
+  { name: 'Ultraviolet', hex: '#8B5CF6' },
+  { name: 'Controlled Magenta', hex: '#E040A0' },
+  { name: 'Neon Lime', hex: '#B4F82A' },
   { name: 'Warm Amber', hex: '#F59E0B' },
 ];
 
@@ -37,7 +37,13 @@ export const SmartRoomSidebar: React.FC<SmartRoomSidebarProps> = ({
   onCloseMobile,
 }) => {
   const activeWatts =
-    (smartRoom.ac.on ? (smartRoom.ac.mode === 'turbo' ? 1450 : smartRoom.ac.mode === 'eco' ? 780 : 1120) : 0) +
+    (smartRoom.ac.on
+      ? smartRoom.ac.mode === 'turbo'
+        ? 1450
+        : smartRoom.ac.mode === 'eco'
+          ? 780
+          : 1120
+      : 0) +
     (smartRoom.projector.on ? 240 : 0) +
     (smartRoom.bulbs.on ? Math.round(14 + (smartRoom.bulbs.brightness / 100) * 28) : 0) +
     (smartRoom.plugs.geyserOn ? 2000 : 0) +
@@ -48,7 +54,11 @@ export const SmartRoomSidebar: React.FC<SmartRoomSidebarProps> = ({
       ...smartRoom,
       ac: { ...smartRoom.ac, ...patch },
     };
-    onUpdateSmartRoom(next, label, `${next.ac.on ? `${next.ac.tempC}°C ${next.ac.mode}` : 'Off'}`);
+    onUpdateSmartRoom(
+      next,
+      label,
+      `${next.ac.on ? `${next.ac.tempC}°C ${next.ac.mode}` : 'Off'}`
+    );
   };
 
   const updateProjector = (patch: Partial<SmartRoomState['projector']>, label: string) => {
@@ -88,15 +98,15 @@ export const SmartRoomSidebar: React.FC<SmartRoomSidebarProps> = ({
       aria-label="Smart Room Controls"
       className={`${
         mobileOpen ? 'fixed inset-y-0 right-0 z-40 flex' : 'hidden lg:flex'
-      } w-[308px] shrink-0 flex-col bg-[#100E1B] border-l border-[#9D4EDD]/25 h-full select-none`}
+      } w-[308px] shrink-0 flex-col bg-[#0C0E18] border-l border-[#22D3EE]/20 h-full select-none`}
     >
       {/* Sidebar Header */}
-      <div className="px-4 py-3.5 border-b border-[#9D4EDD]/20 flex items-center justify-between">
+      <div className="px-4 py-3.5 border-b border-white/10 flex items-center justify-between">
         <div>
-          <h2 className="font-display text-sm font-semibold text-[#F4F3FA] tracking-wide">
+          <h2 className="font-display text-sm font-semibold text-[#F2F5FA] tracking-wide">
             Smart Room Deck
           </h2>
-          <p className="text-xs text-[#9A94B8] mt-0.5 font-mono-tabular">
+          <p className="text-xs text-[#8E9BB2] mt-0.5 font-mono-tabular">
             BroadLink IR · Wi-Fi · {activeWatts} W
           </p>
         </div>
@@ -104,7 +114,7 @@ export const SmartRoomSidebar: React.FC<SmartRoomSidebarProps> = ({
           <button
             type="button"
             onClick={onCloseMobile}
-            className="px-2.5 py-1 text-xs text-[#9A94B8] hover:text-[#F4F3FA] border border-[#9D4EDD]/25 rounded-md"
+            className="px-2.5 py-1 text-xs text-[#8E9BB2] hover:text-[#F2F5FA] border border-white/15 rounded-md"
           >
             Close
           </button>
@@ -115,30 +125,37 @@ export const SmartRoomSidebar: React.FC<SmartRoomSidebarProps> = ({
       <div className="flex-1 overflow-y-auto custom-scroll px-4 py-4 space-y-5">
         {/* Section 1: BroadLink IR / RF */}
         <section aria-label="BroadLink IR Devices" className="space-y-3">
-          <div className="flex items-center justify-between text-xs text-[#9A94B8]">
-            <span className="font-medium text-[#F4F3FA]">BroadLink IR Control</span>
+          <div className="flex items-center justify-between text-xs text-[#8E9BB2]">
+            <span className="font-medium text-[#F2F5FA]">BroadLink IR Control</span>
             <span>AC · Projector</span>
           </div>
 
           {/* AC Controller */}
-          <div className="p-3.5 rounded-lg bg-[#181529] border border-[#9D4EDD]/20 space-y-3">
+          <div className="p-3.5 rounded-lg bg-[#141827] border border-white/10 space-y-3">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2.5">
-                <AirVent className="w-4 h-4 text-[#9D4EDD]" />
+                <AirVent className="w-4 h-4 text-[#22D3EE]" />
                 <div>
-                  <div className="text-sm font-medium text-[#F4F3FA]">Room AC</div>
-                  <div className="text-xs text-[#9A94B8] font-mono-tabular">
-                    {smartRoom.ac.on ? `${smartRoom.ac.tempC}°C · ${smartRoom.ac.mode}` : 'Standby'}
+                  <div className="text-sm font-medium text-[#F2F5FA]">Room AC</div>
+                  <div className="text-xs text-[#8E9BB2] font-mono-tabular">
+                    {smartRoom.ac.on
+                      ? `${smartRoom.ac.tempC}°C · ${smartRoom.ac.mode}`
+                      : 'Standby'}
                   </div>
                 </div>
               </div>
               <button
                 type="button"
-                onClick={() => updateAc({ on: !smartRoom.ac.on }, smartRoom.ac.on ? 'Turned AC off' : 'Turned AC on')}
+                onClick={() =>
+                  updateAc(
+                    { on: !smartRoom.ac.on },
+                    smartRoom.ac.on ? 'Turned AC off' : 'Turned AC on'
+                  )
+                }
                 className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                   smartRoom.ac.on
-                    ? 'bg-[#B8FF00] text-[#07060D]'
-                    : 'bg-[#0D0B17] text-[#9A94B8] border border-[#9D4EDD]/25 hover:text-[#F4F3FA]'
+                    ? 'bg-[#22D3EE] text-[#05060B]'
+                    : 'bg-[#0C0E18] text-[#8E9BB2] border border-white/12 hover:text-[#F2F5FA]'
                 }`}
               >
                 {smartRoom.ac.on ? 'On' : 'Off'}
@@ -156,12 +173,12 @@ export const SmartRoomSidebar: React.FC<SmartRoomSidebarProps> = ({
                       `Set AC to ${Math.max(16, smartRoom.ac.tempC - 1)}°C`
                     )
                   }
-                  className="w-8 h-8 rounded-md bg-[#100E1B] border border-[#9D4EDD]/25 text-[#F4F3FA] hover:border-[#B8FF00]/60 font-mono-tabular text-sm"
+                  className="w-8 h-8 rounded-md bg-[#0C0E18] border border-white/12 text-[#F2F5FA] hover:border-[#22D3EE]/60 font-mono-tabular text-sm"
                 >
                   −
                 </button>
-                <div className="flex items-center gap-1 px-2 text-sm font-semibold font-mono-tabular text-[#F4F3FA]">
-                  <Thermometer className="w-3.5 h-3.5 text-[#FF2A85]" />
+                <div className="flex items-center gap-1 px-2 text-sm font-semibold font-mono-tabular text-[#F2F5FA]">
+                  <Thermometer className="w-3.5 h-3.5 text-[#E040A0]" />
                   {smartRoom.ac.tempC}°C
                 </div>
                 <button
@@ -173,13 +190,13 @@ export const SmartRoomSidebar: React.FC<SmartRoomSidebarProps> = ({
                       `Set AC to ${Math.min(30, smartRoom.ac.tempC + 1)}°C`
                     )
                   }
-                  className="w-8 h-8 rounded-md bg-[#100E1B] border border-[#9D4EDD]/25 text-[#F4F3FA] hover:border-[#B8FF00]/60 font-mono-tabular text-sm"
+                  className="w-8 h-8 rounded-md bg-[#0C0E18] border border-white/12 text-[#F2F5FA] hover:border-[#22D3EE]/60 font-mono-tabular text-sm"
                 >
                   +
                 </button>
               </div>
 
-              <div className="flex items-center gap-1 bg-[#100E1B] p-0.5 rounded-md border border-[#9D4EDD]/20">
+              <div className="flex items-center gap-1 bg-[#0C0E18] p-0.5 rounded-md border border-white/10">
                 {(['cool', 'eco', 'turbo'] as const).map((mode) => (
                   <button
                     key={mode}
@@ -187,8 +204,8 @@ export const SmartRoomSidebar: React.FC<SmartRoomSidebarProps> = ({
                     onClick={() => updateAc({ on: true, mode }, `AC mode ${mode}`)}
                     className={`px-2 py-1 text-[11px] font-medium rounded capitalize transition-colors ${
                       smartRoom.ac.mode === mode && smartRoom.ac.on
-                        ? 'bg-[#9D4EDD] text-white'
-                        : 'text-[#9A94B8] hover:text-[#F4F3FA]'
+                        ? 'bg-[#8B5CF6] text-white'
+                        : 'text-[#8E9BB2] hover:text-[#F2F5FA]'
                     }`}
                   >
                     {mode}
@@ -199,14 +216,16 @@ export const SmartRoomSidebar: React.FC<SmartRoomSidebarProps> = ({
           </div>
 
           {/* Projector / TV Controller */}
-          <div className="p-3.5 rounded-lg bg-[#181529] border border-[#9D4EDD]/20 space-y-3">
+          <div className="p-3.5 rounded-lg bg-[#141827] border border-white/10 space-y-3">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2.5">
-                <Projector className="w-4 h-4 text-[#FF2A85]" />
+                <Projector className="w-4 h-4 text-[#E040A0]" />
                 <div>
-                  <div className="text-sm font-medium text-[#F4F3FA]">Projector / TV</div>
-                  <div className="text-xs text-[#9A94B8]">
-                    {smartRoom.projector.on ? `${smartRoom.projector.source} · Active` : 'Standby'}
+                  <div className="text-sm font-medium text-[#F2F5FA]">Projector / TV</div>
+                  <div className="text-xs text-[#8E9BB2]">
+                    {smartRoom.projector.on
+                      ? `${smartRoom.projector.source} · Active`
+                      : 'Standby'}
                   </div>
                 </div>
               </div>
@@ -220,24 +239,26 @@ export const SmartRoomSidebar: React.FC<SmartRoomSidebarProps> = ({
                 }
                 className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                   smartRoom.projector.on
-                    ? 'bg-[#FF2A85] text-white'
-                    : 'bg-[#0D0B17] text-[#9A94B8] border border-[#9D4EDD]/25 hover:text-[#F4F3FA]'
+                    ? 'bg-[#E040A0] text-white'
+                    : 'bg-[#0C0E18] text-[#8E9BB2] border border-white/12 hover:text-[#F2F5FA]'
                 }`}
               >
                 {smartRoom.projector.on ? 'On' : 'Off'}
               </button>
             </div>
 
-            <div className="flex items-center gap-1 bg-[#100E1B] p-1 rounded-md border border-[#9D4EDD]/20">
+            <div className="flex items-center gap-1 bg-[#0C0E18] p-1 rounded-md border border-white/10">
               {(['HDMI 1', 'Cast', 'Console'] as const).map((src) => (
                 <button
                   key={src}
                   type="button"
-                  onClick={() => updateProjector({ on: true, source: src }, `Projector input ${src}`)}
+                  onClick={() =>
+                    updateProjector({ on: true, source: src }, `Projector input ${src}`)
+                  }
                   className={`flex-1 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap ${
                     smartRoom.projector.source === src && smartRoom.projector.on
-                      ? 'bg-[#2A2245] text-[#F4F3FA]'
-                      : 'text-[#9A94B8] hover:text-[#F4F3FA]'
+                      ? 'bg-[#1D253D] text-[#22D3EE]'
+                      : 'text-[#8E9BB2] hover:text-[#F2F5FA]'
                   }`}
                 >
                   {src}
@@ -247,26 +268,26 @@ export const SmartRoomSidebar: React.FC<SmartRoomSidebarProps> = ({
           </div>
         </section>
 
-        <hr className="border-[#9D4EDD]/15" />
+        <hr className="border-white/10" />
 
         {/* Section 2: Wi-Fi Smart Devices */}
         <section aria-label="Wi-Fi Smart Devices" className="space-y-3">
-          <div className="flex items-center justify-between text-xs text-[#9A94B8]">
-            <span className="font-medium text-[#F4F3FA]">Wi-Fi Lighting & Plugs</span>
+          <div className="flex items-center justify-between text-xs text-[#8E9BB2]">
+            <span className="font-medium text-[#F2F5FA]">Wi-Fi Lighting & Plugs</span>
             <span>Synced to 3D Rig</span>
           </div>
 
           {/* Smart Bulbs */}
-          <div className="p-3.5 rounded-lg bg-[#181529] border border-[#9D4EDD]/20 space-y-3">
+          <div className="p-3.5 rounded-lg bg-[#141827] border border-white/10 space-y-3">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2.5">
                 <Lightbulb
                   className="w-4 h-4"
-                  style={{ color: smartRoom.bulbs.on ? smartRoom.bulbs.colorHex : '#9A94B8' }}
+                  style={{ color: smartRoom.bulbs.on ? smartRoom.bulbs.colorHex : '#8E9BB2' }}
                 />
                 <div>
-                  <div className="text-sm font-medium text-[#F4F3FA]">Smart Bulbs</div>
-                  <div className="text-xs text-[#9A94B8] font-mono-tabular">
+                  <div className="text-sm font-medium text-[#F2F5FA]">Smart Bulbs</div>
+                  <div className="text-xs text-[#8E9BB2] font-mono-tabular">
                     {smartRoom.bulbs.on
                       ? `${smartRoom.bulbs.sceneName} · ${smartRoom.bulbs.brightness}%`
                       : 'Lights Off'}
@@ -283,8 +304,8 @@ export const SmartRoomSidebar: React.FC<SmartRoomSidebarProps> = ({
                 }
                 className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                   smartRoom.bulbs.on
-                    ? 'bg-[#9D4EDD] text-white'
-                    : 'bg-[#0D0B17] text-[#9A94B8] border border-[#9D4EDD]/25 hover:text-[#F4F3FA]'
+                    ? 'bg-[#8B5CF6] text-white'
+                    : 'bg-[#0C0E18] text-[#8E9BB2] border border-white/12 hover:text-[#F2F5FA]'
                 }`}
               >
                 {smartRoom.bulbs.on ? 'On' : 'Off'}
@@ -299,7 +320,10 @@ export const SmartRoomSidebar: React.FC<SmartRoomSidebarProps> = ({
                 value={smartRoom.bulbs.brightness}
                 aria-label="Smart bulb brightness"
                 onChange={(e) =>
-                  updateBulbs({ on: true, brightness: Number(e.target.value) }, 'Adjusted bulb brightness')
+                  updateBulbs(
+                    { on: true, brightness: Number(e.target.value) },
+                    'Adjusted bulb brightness'
+                  )
                 }
                 className="w-full cyber-slider"
               />
@@ -321,7 +345,9 @@ export const SmartRoomSidebar: React.FC<SmartRoomSidebarProps> = ({
                         )
                       }
                       className={`h-7 flex-1 rounded-md border transition-transform ${
-                        active ? 'border-white scale-105' : 'border-transparent opacity-80 hover:opacity-100'
+                        active
+                          ? 'border-white scale-105'
+                          : 'border-transparent opacity-80 hover:opacity-100'
                       }`}
                       style={{ backgroundColor: scene.hex }}
                     />
@@ -332,13 +358,13 @@ export const SmartRoomSidebar: React.FC<SmartRoomSidebarProps> = ({
           </div>
 
           {/* Smart Plugs (Geyser & Desk Rig) */}
-          <div className="p-3.5 rounded-lg bg-[#181529] border border-[#9D4EDD]/20 space-y-2.5">
+          <div className="p-3.5 rounded-lg bg-[#141827] border border-white/10 space-y-2.5">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2.5">
-                <PlugZap className="w-4 h-4 text-[#B8FF00]" />
+                <PlugZap className="w-4 h-4 text-[#B4F82A]" />
                 <div>
-                  <div className="text-sm font-medium text-[#F4F3FA]">Geyser Smart Plug</div>
-                  <div className="text-xs text-[#9A94B8] font-mono-tabular">
+                  <div className="text-sm font-medium text-[#F2F5FA]">Geyser Smart Plug</div>
+                  <div className="text-xs text-[#8E9BB2] font-mono-tabular">
                     {smartRoom.plugs.geyserOn
                       ? `Heating · Auto-off ${smartRoom.plugs.autoOffMins}m`
                       : 'Safe Standby'}
@@ -355,20 +381,20 @@ export const SmartRoomSidebar: React.FC<SmartRoomSidebarProps> = ({
                 }
                 className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                   smartRoom.plugs.geyserOn
-                    ? 'bg-[#B8FF00] text-[#07060D]'
-                    : 'bg-[#0D0B17] text-[#9A94B8] border border-[#9D4EDD]/25 hover:text-[#F4F3FA]'
+                    ? 'bg-[#B4F82A] text-[#05060B]'
+                    : 'bg-[#0C0E18] text-[#8E9BB2] border border-white/12 hover:text-[#F2F5FA]'
                 }`}
               >
                 {smartRoom.plugs.geyserOn ? 'On' : 'Off'}
               </button>
             </div>
 
-            <div className="flex items-center justify-between pt-2 border-t border-[#9D4EDD]/15">
+            <div className="flex items-center justify-between pt-2 border-t border-white/10">
               <div className="flex items-center gap-2.5">
-                <Zap className="w-4 h-4 text-[#9D4EDD]" />
+                <Zap className="w-4 h-4 text-[#22D3EE]" />
                 <div>
-                  <div className="text-sm font-medium text-[#F4F3FA]">Desk Rig Plug</div>
-                  <div className="text-xs text-[#9A94B8]">
+                  <div className="text-sm font-medium text-[#F2F5FA]">Desk Rig Plug</div>
+                  <div className="text-xs text-[#8E9BB2]">
                     {smartRoom.plugs.deskRigOn ? 'Monitors & Synth Dock On' : 'Off'}
                   </div>
                 </div>
@@ -383,8 +409,8 @@ export const SmartRoomSidebar: React.FC<SmartRoomSidebarProps> = ({
                 }
                 className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                   smartRoom.plugs.deskRigOn
-                    ? 'bg-[#9D4EDD] text-white'
-                    : 'bg-[#0D0B17] text-[#9A94B8] border border-[#9D4EDD]/25 hover:text-[#F4F3FA]'
+                    ? 'bg-[#22D3EE] text-[#05060B]'
+                    : 'bg-[#0C0E18] text-[#8E9BB2] border border-white/12 hover:text-[#F2F5FA]'
                 }`}
               >
                 {smartRoom.plugs.deskRigOn ? 'On' : 'Off'}
@@ -393,13 +419,13 @@ export const SmartRoomSidebar: React.FC<SmartRoomSidebarProps> = ({
           </div>
         </section>
 
-        <hr className="border-[#9D4EDD]/15" />
+        <hr className="border-white/10" />
 
         {/* Section 3: Adaptive Voice Routines */}
         <section aria-label="Learned Routines" className="space-y-2.5">
-          <div className="flex items-center justify-between text-xs text-[#9A94B8]">
-            <span className="font-medium text-[#F4F3FA] flex items-center gap-1.5">
-              <Sparkles className="w-3.5 h-3.5 text-[#B8FF00]" />
+          <div className="flex items-center justify-between text-xs text-[#8E9BB2]">
+            <span className="font-medium text-[#F2F5FA] flex items-center gap-1.5">
+              <Sparkles className="w-3.5 h-3.5 text-[#22D3EE]" />
               Adaptive Routines
             </span>
             <span className="font-mono-tabular">{routines.length} saved</span>
@@ -411,21 +437,21 @@ export const SmartRoomSidebar: React.FC<SmartRoomSidebarProps> = ({
                 key={routine.id}
                 type="button"
                 onClick={() => onRunRoutine(routine)}
-                className="w-full text-left p-3 rounded-lg bg-[#181529] hover:bg-[#211D38] border border-[#9D4EDD]/20 hover:border-[#B8FF00]/50 transition-colors group"
+                className="w-full text-left p-3 rounded-lg bg-[#141827] hover:bg-[#1B2237] border border-white/10 hover:border-[#22D3EE]/45 transition-colors group"
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-sm font-semibold text-[#F4F3FA] truncate">
+                  <span className="text-sm font-semibold text-[#F2F5FA] truncate">
                     {routine.name}
                   </span>
-                  <span className="text-xs text-[#B8FF00] flex items-center gap-1 shrink-0">
+                  <span className="text-xs text-[#22D3EE] flex items-center gap-1 shrink-0">
                     <Play className="w-3 h-3" />
                     Run
                   </span>
                 </div>
-                <p className="text-xs text-[#9A94B8] mt-1 line-clamp-2">
+                <p className="text-xs text-[#8E9BB2] mt-1 line-clamp-2">
                   {routine.description}
                 </p>
-                <div className="text-[11px] text-[#9A94B8]/80 mt-1.5 font-mono-tabular truncate">
+                <div className="text-[11px] text-[#8E9BB2]/80 mt-1.5 font-mono-tabular truncate">
                   "{routine.triggerPhrase}" · {routine.runCount} runs
                 </div>
               </button>

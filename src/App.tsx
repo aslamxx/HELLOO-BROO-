@@ -1,7 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Mic, MicOff, SlidersHorizontal, Volume2 } from 'lucide-react';
+import { Mic, MicOff, Settings, SlidersHorizontal, Volume2 } from 'lucide-react';
 import type { User } from 'firebase/auth';
-import { HologramCanvas } from './components/HologramCanvas';
+import {
+  HologramCanvas,
+  type HologramCameraActions,
+} from './components/HologramCanvas';
 import { SmartRoomSidebar } from './components/SmartRoomSidebar';
 import { BottomControlDock } from './components/BottomControlDock';
 import { PlannerPanel } from './components/PlannerPanel';
@@ -9,8 +12,16 @@ import { AdaptiveBrainPanel } from './components/AdaptiveBrainPanel';
 import { ExplorePanel } from './components/ExplorePanel';
 import { ChatDrawer } from './components/ChatDrawer';
 import { ConfirmMutationModal } from './components/ConfirmMutationModal';
+import { NodeInspectorHud } from './components/NodeInspectorHud';
+import { SettingsModal } from './components/SettingsModal';
+import { AudioSpectrumBar } from './components/AudioSpectrumBar';
+import { AwakeningOverlay } from './components/AwakeningOverlay';
 import { LiveVoiceClient } from './services/liveVoiceClient';
 import { RoomSocketClient } from './services/roomSocket';
+import { AmbientMusicController } from './services/audio/ambientMusicController';
+import { VISUAL_MODES } from './engine/modes/visualModeController';
+import type { CosmicEventType } from './engine/cosmos/cosmicEventDirector';
+import type { PeerBeaconUpdate } from './engine/cosmos/peerBeaconsManager';
 import {
   createGoogleCalendarEvent,
   createGoogleTask,
@@ -22,13 +33,21 @@ import {
   signInWithGoogleWorkspace,
   signOutGoogleWorkspace,
   toggleGoogleTask,
+  updateGoogleCalendarEvent,
 } from './services/googleWorkspace';
 import type {
   ActiveView,
   AdaptivePreference,
+  AmbientTrackId,
+  AudioSpectrumFrame,
+  AvatarBehaviorState,
   CalendarEventItem,
+  CameraLodTier,
   ChatMessage,
   ChatMode,
+  EonSettings,
+  EonVisualMode,
+  EonVoiceName,
   ExecutedActionLog,
   HabitEvent,
   HologramFormation,
@@ -38,45 +57,49 @@ import type {
   ParticleRipple,
   PendingWorkspaceMutation,
   SmartRoomState,
+  SpatialNode,
   TaskItem,
   VoiceSessionStatus,
-} from './types/hellobro';
+} from './types/eon';
+
+const SETTINGS_STORAGE_KEY = 'hello-eon-settings-v1';
 
 const INITIAL_PRESET: HologramPreset = {
-  id: 'ultraviolet-pulse',
-  name: 'Ultraviolet Pulse',
-  creator: 'HELLO BRO',
-  formation: 'nebula',
-  ultravioletWeight: 0.9,
-  magentaWeight: 0.65,
-  limeWeight: 0.45,
-  turbulence: 0.45,
+  id: 'eon-neural-cosmos',
+  name: 'Neural Cosmos',
+  creator: 'HELLO EON',
+  formation: 'eon_constellation',
+  cyanWeight: 0.95,
+  ultravioletWeight: 0.85,
+  magentaWeight: 0.55,
+  limeWeight: 0.2,
+  turbulence: 0.42,
   audioGain: 1.35,
   speed: 1.0,
   cameraPreset: 'hero',
-  bulbColorHex: '#9D4EDD',
+  bulbColorHex: '#22D3EE',
   createdAt: new Date().toISOString(),
 };
 
 const INITIAL_SMART_ROOM: SmartRoomState = {
   ac: { on: true, tempC: 22, mode: 'cool' },
   projector: { on: false, source: 'HDMI 1', ambientSync: true },
-  bulbs: { on: true, brightness: 78, colorHex: '#9D4EDD', sceneName: 'Ultraviolet' },
+  bulbs: { on: true, brightness: 76, colorHex: '#22D3EE', sceneName: 'Electric Cyan' },
   plugs: { geyserOn: false, deskRigOn: true, autoOffMins: 45 },
 };
 
 const INITIAL_LOCAL_TASKS: TaskItem[] = [
   {
     id: 'local-task-1',
-    title: 'Dial in evening Lock In Mode routine',
-    notes: 'Sync AC 21°C + Neural Torus hologram',
+    title: 'Refine evening Deep Focus routine with EON',
+    notes: 'Sync AC 21°C + Neural Cosmos lighting',
     completed: false,
     source: 'local',
   },
   {
     id: 'local-task-2',
-    title: 'Share neon room preset link with the crew',
-    notes: 'Test live collaborative particle ripples together',
+    title: 'Explore Neural Cosmos spatial topology nodes',
+    notes: 'Zoom in to inspect micro-topology mesh and synaptic links',
     completed: false,
     source: 'local',
   },
@@ -85,45 +108,100 @@ const INITIAL_LOCAL_TASKS: TaskItem[] = [
 const INITIAL_LOCAL_EVENTS: CalendarEventItem[] = [
   {
     id: 'local-ev-1',
-    summary: 'Deep Focus Creative Sprint',
-    location: 'Smart Room Studio',
+    summary: 'Deep Focus Exploration Block',
+    location: 'Neural Sanctuary',
     start: new Date(Date.now() + 3600_000).toISOString(),
     end: new Date(Date.now() + 3600_000 * 2).toISOString(),
     source: 'local',
   },
 ];
 
+function loadInitialSettings(): EonSettings {
+  const prefersReduced =
+    typeof window !== 'undefined' &&
+    window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+
+  const fallback: EonSettings = {
+    voiceName: 'Kore',
+    voiceVolume: 0.92,
+    micDeviceId: '',
+    graphicsTier: 'auto',
+    bloomEnabled: true,
+    fftSensitivity: 1.0,
+    idleOrbit: false,
+    cameraLocked: false,
+    skipIntroOnLaunch: false,
+    reducedMotion: Boolean(prefersReduced),
+    userHandle: `Explorer-${Math.floor(100 + Math.random() * 899)}`,
+    ambientTrack: 'neural_cosmos',
+    musicVolume: 0.45,
+    musicMuted: false,
+    musicEnabled: true,
+    musicDuckMode: 'duck',
+  };
+
+  try {
+    const raw = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as Partial<EonSettings>;
+    return { ...fallback, ...parsed };
+  } catch {
+    return fallback;
+  }
+}
+
 export default function App() {
-  // Parse room & preset from URL for shareable room presets
   const urlParams = new URLSearchParams(window.location.search);
-  const initialRoomId = urlParams.get('room') || 'neon-studio';
+  const initialRoomId = urlParams.get('room') || 'neural-cosmos';
   const initialPresetParam = urlParams.get('preset') || undefined;
 
   const [activeView, setActiveView] = useState<ActiveView>('hologram');
   const [dockCollapsed, setDockCollapsed] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settings, setSettings] = useState<EonSettings>(loadInitialSettings);
 
-  // 3D Hologram & Collaboration State
+  // Awakening Intro, Ambient Soundscape, Visual Modes & Cosmic Events State
+  const [introActive, setIntroActive] = useState<boolean>(() => !settings.skipIntroOnLaunch);
+  const [introProgress, setIntroProgress] = useState(0);
+  const [introPhaseLabel, setIntroPhaseLabel] = useState('Neural Particle Convergence');
+  const [skipIntroNonce, setSkipIntroNonce] = useState(0);
+  const [replayIntroNonce, setReplayIntroNonce] = useState(0);
+  const [musicAutoplayBlocked, setMusicAutoplayBlocked] = useState(false);
+  const [visualMode, setVisualMode] = useState<EonVisualMode>('ai_intelligence');
+  const [lastCosmicEvent, setLastCosmicEvent] = useState<string | null>(null);
+
+  // Spatial Inspection & Custom GLB Avatar State
+  const [selectedNode, setSelectedNode] = useState<SpatialNode | null>(null);
+  const [lodTier, setLodTier] = useState<CameraLodTier>('inspection');
+  const [customGlbUrl, setCustomGlbUrl] = useState<string | null>(null);
+  const [customGlbName, setCustomGlbName] = useState<string | null>(null);
+  const [glbError, setGlbError] = useState<string | null>(null);
+
+  // 3D Cosmos & Collaboration State
   const [roomId, setRoomId] = useState(initialRoomId);
   const [roomConnected, setRoomConnected] = useState(false);
   const [participants, setParticipants] = useState<Participant[]>([]);
   const [presets, setPresets] = useState<HologramPreset[]>([INITIAL_PRESET]);
   const [activePreset, setActivePreset] = useState<HologramPreset>(INITIAL_PRESET);
   const [smartRoom, setSmartRoom] = useState<SmartRoomState>(INITIAL_SMART_ROOM);
+  const [incomingRipple, setIncomingRipple] = useState<ParticleRipple | null>(null);
+  const [incomingPeerBeacon, setIncomingPeerBeacon] = useState<PeerBeaconUpdate | null>(null);
 
-  // Adaptive Memory & Alexa-style Routines
+  // Adaptive Memory & Routines
   const [preferences, setPreferences] = useState<AdaptivePreference[]>([]);
   const [habits, setHabits] = useState<HabitEvent[]>([]);
   const [routines, setRoutines] = useState<LearnedRoutine[]>([]);
 
-  // Live Voice Agent State (gemini-3.8-live)
+  // Live Voice & TTS State (gemini-3.8-live + gemini-3.8-flash-lite-tts)
   const [voiceStatus, setVoiceStatus] = useState<VoiceSessionStatus>('idle');
   const [voiceStatusText, setVoiceStatusText] = useState<string>('');
   const [voiceMuted, setVoiceMuted] = useState(false);
-  const [voicePersona, setVoicePersona] = useState<'Puck' | 'Zephyr'>('Puck');
   const [liveUserLine, setLiveUserLine] = useState('');
   const [liveAgentLine, setLiveAgentLine] = useState('');
+  const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(null);
+  const [testingVoice, setTestingVoice] = useState(false);
 
   // Multi-Turn Chat State
   const [chatMode, setChatMode] = useState<ChatMode>('companion');
@@ -133,7 +211,7 @@ export default function App() {
     {
       id: 'welcome-1',
       role: 'assistant',
-      text: 'Yo, HELLO BRO is online. Click Initialize Voice and say "Hello Bro", tap the 3D hologram to ripple particles with your crew, or hit me up here to control your room and lock in your Google Calendar & Tasks.',
+      text: 'Welcome back. I am EON. Your universe is ready. Initialize Voice and say "Hello Eon", click any Neural Cosmos node to inspect its pathways, or converse with me here to orchestrate your room, calendar, and tasks.',
       mode: 'companion',
       timestamp: new Date().toISOString(),
     },
@@ -154,16 +232,34 @@ export default function App() {
   // Transient feedback toast
   const [toast, setToast] = useState<string | null>(null);
 
-  // Mutable refs for 60fps 3D canvas without React re-renders
-  const audioLevelsRef = useRef<{ mic: number; agent: number }>({ mic: 0, agent: 0 });
-  const latestRippleRef = useRef<ParticleRipple | null>(null);
+  // Zero-re-render mutable refs for the 60fps 3D canvas
+  const audioSpectrumRef = useRef<AudioSpectrumFrame>({
+    mic: 0,
+    micBass: 0,
+    micMid: 0,
+    micTreble: 0,
+    agent: 0,
+    agentBass: 0,
+    agentMid: 0,
+    agentTreble: 0,
+    sibilance: 0,
+    bins: new Array<number>(16).fill(0),
+  });
+  const avatarStateRef = useRef<AvatarBehaviorState>('idle');
+  const cameraActionRef = useRef<HologramCameraActions | null>(null);
+
   const roomSocketRef = useRef<RoomSocketClient | null>(null);
   const liveVoiceRef = useRef<LiveVoiceClient | null>(null);
+  const musicCtrlRef = useRef<AmbientMusicController | null>(null);
+  const introActiveRef = useRef(introActive);
+  const introGreetingSpokenRef = useRef(false);
+  const musicAutoplayBlockedRef = useRef(false);
   const smartRoomRef = useRef(smartRoom);
   const activePresetRef = useRef(activePreset);
   const routinesRef = useRef(routines);
   const presetsRef = useRef(presets);
   const googleConnectedRef = useRef(googleConnected);
+  const settingsRef = useRef(settings);
 
   useEffect(() => {
     smartRoomRef.current = smartRoom;
@@ -180,12 +276,110 @@ export default function App() {
   useEffect(() => {
     googleConnectedRef.current = googleConnected;
   }, [googleConnected]);
+  useEffect(() => {
+    introActiveRef.current = introActive;
+  }, [introActive]);
+  useEffect(() => {
+    settingsRef.current = settings;
+    try {
+      window.localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+    } catch {
+      // ignore storage quota errors
+    }
+    liveVoiceRef.current?.setVolume(settings.voiceVolume);
+    musicCtrlRef.current?.setVolume(settings.musicVolume);
+    musicCtrlRef.current?.setMuted(settings.musicMuted);
+    musicCtrlRef.current?.setDuckMode(settings.musicDuckMode);
+  }, [settings]);
+
+  // Single shared Web Audio Ambient Music Engine lifecycle
+  useEffect(() => {
+    const music = new AmbientMusicController({
+      onPlaybackStateChange: ({ autoplayBlocked }) => {
+        musicAutoplayBlockedRef.current = autoplayBlocked;
+        setMusicAutoplayBlocked(autoplayBlocked);
+      },
+    });
+    music.setVolume(settingsRef.current.musicVolume);
+    music.setMuted(settingsRef.current.musicMuted);
+    music.setDuckMode(settingsRef.current.musicDuckMode);
+    musicCtrlRef.current = music;
+
+    if (introActiveRef.current) {
+      void music.startIntroTheme();
+    } else if (settingsRef.current.musicEnabled) {
+      void music.setTrack(settingsRef.current.ambientTrack, true);
+    }
+
+    return () => {
+      music.dispose();
+      musicCtrlRef.current = null;
+    };
+  }, []);
+
+  // Sync environment track & play/pause toggles when outside the Awakening intro
+  const prevTrackRef = useRef<AmbientTrackId>(settings.ambientTrack);
+  const prevMusicEnabledRef = useRef<boolean>(settings.musicEnabled);
+  useEffect(() => {
+    const music = musicCtrlRef.current;
+    if (!music) return;
+    const trackChanged = settings.ambientTrack !== prevTrackRef.current;
+    const enabledChanged = settings.musicEnabled !== prevMusicEnabledRef.current;
+    prevTrackRef.current = settings.ambientTrack;
+    prevMusicEnabledRef.current = settings.musicEnabled;
+
+    if (introActiveRef.current) return;
+    if (trackChanged && settings.musicEnabled) {
+      void music.setTrack(settings.ambientTrack, true);
+    } else if (enabledChanged) {
+      void music.setPlaying(settings.musicEnabled);
+    }
+  }, [settings.ambientTrack, settings.musicEnabled]);
+
+  // Keep avatar behavior state & voice-aware music auto-ducking synced
+  useEffect(() => {
+    const isSpeaking =
+      voiceStatus === 'speaking' || speakingMessageId !== null || testingVoice;
+    if (isSpeaking) {
+      avatarStateRef.current =
+        activePreset.turbulence > 0.72 ? 'high_energy' : 'speaking';
+      musicCtrlRef.current?.setVoiceDuckState('speaking');
+    } else if (chatBusy || fastBusy) {
+      avatarStateRef.current = 'thinking';
+      musicCtrlRef.current?.setVoiceDuckState('normal');
+    } else if (voiceStatus === 'listening') {
+      avatarStateRef.current = 'listening';
+      musicCtrlRef.current?.setVoiceDuckState('listening');
+    } else {
+      avatarStateRef.current = 'idle';
+      musicCtrlRef.current?.setVoiceDuckState('normal');
+    }
+  }, [voiceStatus, speakingMessageId, testingVoice, chatBusy, fastBusy, activePreset.turbulence]);
+
+  // Cleanup custom GLB blob URL on unmount or swap
+  useEffect(() => {
+    return () => {
+      if (customGlbUrl) {
+        URL.revokeObjectURL(customGlbUrl);
+      }
+    };
+  }, [customGlbUrl]);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
     window.setTimeout(() => {
       setToast((curr) => (curr === msg ? null : curr));
     }, 3400);
+  }, []);
+
+  const updateSettings = useCallback((patch: Partial<EonSettings>) => {
+    setSettings((prev) => {
+      const next = { ...prev, ...patch };
+      if (patch.userHandle && patch.userHandle !== prev.userHandle) {
+        roomSocketRef.current?.updateHandle(patch.userHandle);
+      }
+      return next;
+    });
   }, []);
 
   const refreshMemory = useCallback(async () => {
@@ -201,7 +395,7 @@ export default function App() {
       setHabits(data.habits || []);
       setRoutines(data.routines || []);
     } catch {
-      // ignore network error on background refresh
+      // ignore background error
     }
   }, []);
 
@@ -234,7 +428,6 @@ export default function App() {
     [refreshMemory]
   );
 
-  // Load initial presets & adaptive memory
   useEffect(() => {
     void refreshPresets();
     void refreshMemory();
@@ -245,7 +438,11 @@ export default function App() {
     const onKeyDown = (e: KeyboardEvent) => {
       if (
         e.key.toLowerCase() === 'h' &&
-        !(e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)
+        !(
+          e.target instanceof HTMLInputElement ||
+          e.target instanceof HTMLTextAreaElement ||
+          e.target instanceof HTMLSelectElement
+        )
       ) {
         setDockCollapsed((v) => !v);
       }
@@ -267,7 +464,9 @@ export default function App() {
       setTasks(taskData.tasks);
       setTaskListId(taskData.listId);
     } catch (err) {
-      setWorkspaceError(err instanceof Error ? err.message : 'Failed to sync Google Workspace.');
+      setWorkspaceError(
+        err instanceof Error ? err.message : 'Failed to sync Google Workspace.'
+      );
     } finally {
       setWorkspaceSyncing(false);
     }
@@ -347,19 +546,23 @@ export default function App() {
       url.searchParams.set('room', roomId);
       url.searchParams.set('preset', nextPreset.id);
       window.history.replaceState({}, '', url.toString());
-      void logHabitEvent(`Switched hologram to ${nextPreset.name}`, 'hologram', nextPreset.formation);
+      void logHabitEvent(
+        `Switched Neural Cosmos to ${nextPreset.name}`,
+        'hologram',
+        nextPreset.formation
+      );
     },
     [roomId, logHabitEvent]
   );
 
-  const handlePatchPreset = useCallback(
-    (patch: Partial<HologramPreset>) => {
-      const next: HologramPreset = { ...activePresetRef.current, ...patch };
-      setActivePreset(next);
-      roomSocketRef.current?.emitPreset(next);
-    },
-    []
-  );
+  const handlePatchPreset = useCallback((patch: Partial<HologramPreset>) => {
+    const next: HologramPreset = { ...activePresetRef.current, ...patch };
+    setActivePreset(next);
+    roomSocketRef.current?.emitPreset(next);
+    if (patch.cameraPreset) {
+      cameraActionRef.current?.applyPreset(patch.cameraPreset);
+    }
+  }, []);
 
   const handleSavePreset = async (name: string): Promise<HologramPreset | null> => {
     try {
@@ -370,7 +573,7 @@ export default function App() {
           ...activePreset,
           id: undefined,
           name,
-          creator: googleUser?.displayName || 'Creator',
+          creator: googleUser?.displayName || settings.userHandle || 'Explorer',
           bulbColorHex: smartRoom.bulbs.colorHex,
         }),
       });
@@ -385,7 +588,7 @@ export default function App() {
     }
   };
 
-  // Run an Alexa-style Learned Routine
+  // Run an Adaptive Routine
   const handleRunRoutine = useCallback(
     (routine: LearnedRoutine) => {
       const curr = smartRoomRef.current;
@@ -412,21 +615,20 @@ export default function App() {
         }
       }
 
-      // Spawn celebration holographic ripple
-      latestRippleRef.current = {
+      setIncomingRipple({
         id: `rip-${Date.now()}`,
         x: 0,
-        y: 2.45,
+        y: 2.38,
         z: 0,
-        colorHex: merged.bulbs.colorHex || '#B8FF00',
+        colorHex: merged.bulbs.colorHex || '#22D3EE',
         intensity: 1.2,
-        senderHandle: 'HELLO BRO',
+        senderHandle: 'EON',
         createdAt: Date.now(),
-      };
+      });
 
-      void fetch(`/api/routines/${encodeURIComponent(routine.id)}/run`, { method: 'POST' }).then(
-        () => refreshMemory()
-      );
+      void fetch(`/api/routines/${encodeURIComponent(routine.id)}/run`, {
+        method: 'POST',
+      }).then(() => refreshMemory());
       showToast(`Routine active: ${routine.name}`);
     },
     [refreshMemory, showToast]
@@ -523,6 +725,42 @@ export default function App() {
           showToast(`Scheduled "${localEv.summary}"`);
         }
         void logHabitEvent(`Scheduled event: ${summary}`, 'task', startIso);
+      } else if (type === 'update_event') {
+        const eventId = String(payload.eventId);
+        const source = String(payload.source || 'local');
+        const summary = String(payload.summary || 'Updated Event');
+        const startIso = String(payload.startIso);
+        const endIso = String(payload.endIso);
+        const location = payload.location ? String(payload.location) : undefined;
+        const description = payload.description ? String(payload.description) : undefined;
+
+        if (source === 'google' && googleConnected) {
+          const updated = await updateGoogleCalendarEvent(eventId, {
+            summary,
+            startIso,
+            endIso,
+            location,
+            description,
+          });
+          setEvents((prev) =>
+            prev
+              .map((ev) => (ev.id === eventId ? updated : ev))
+              .sort((a, b) => new Date(a.start).getTime() - new Date(b.start).getTime())
+          );
+          showToast(`Updated "${updated.summary}" on Google Calendar`);
+        } else {
+          setEvents((prev) =>
+            prev
+              .map((ev) =>
+                ev.id === eventId
+                  ? { ...ev, summary, start: startIso, end: endIso, location, description }
+                  : ev
+              )
+              .sort((a, b) => new Date(a.start).getTime() - new Date(b.start).getTime())
+          );
+          showToast(`Updated "${summary}"`);
+        }
+        void logHabitEvent(`Updated event: ${summary}`, 'task', startIso);
       } else if (type === 'delete_event') {
         const eventId = String(payload.eventId);
         const source = String(payload.source || 'local');
@@ -540,9 +778,44 @@ export default function App() {
     }
   };
 
+  // Content-Aware Visual Mode switcher (adapts 3D spatial layers & matching environment soundtrack while preserving EON identity)
+  const handleSelectVisualMode = useCallback(
+    (mode: EonVisualMode, silent = false) => {
+      const def = VISUAL_MODES.find((m) => m.id === mode);
+      if (!def) return;
+      setVisualMode(mode);
+      handlePatchPreset({
+        formation: def.recommendedFormation,
+        cyanWeight: def.colorWeights.cyanWeight,
+        ultravioletWeight: def.colorWeights.ultravioletWeight,
+        magentaWeight: def.colorWeights.magentaWeight,
+        limeWeight: def.colorWeights.limeWeight,
+      });
+      if (settingsRef.current.ambientTrack !== def.recommendedTrack) {
+        updateSettings({ ambientTrack: def.recommendedTrack });
+      }
+      setIncomingRipple({
+        id: `rip-mode-${Date.now()}`,
+        x: 0,
+        y: 2.38,
+        z: 0,
+        colorHex: def.primaryHex,
+        intensity: 1.1,
+        senderHandle: 'EON',
+        createdAt: Date.now(),
+      });
+      if (!silent) {
+        showToast(`${def.label} · ${def.dataBasis}`);
+      }
+    },
+    [handlePatchPreset, showToast, updateSettings]
+  );
+
   // Unified AI Tool Call Executor (shared between Live Voice & Chat/Fast commands)
   const applyAiToolCalls = useCallback(
-    (calls: Array<{ id?: string; name: string; args: Record<string, unknown> }>): ExecutedActionLog[] => {
+    (
+      calls: Array<{ id?: string; name: string; args: Record<string, unknown> }>
+    ): ExecutedActionLog[] => {
       const logs: ExecutedActionLog[] = [];
 
       for (const call of calls) {
@@ -599,27 +872,47 @@ export default function App() {
               summary: `Smart Bulbs ${next.bulbs.on ? `${next.bulbs.sceneName} · ${next.bulbs.brightness}%` : 'Off'}`,
             });
           } else if (device === 'geyser') {
-            next.plugs.geyserOn = typeof args.on === 'boolean' ? args.on : !next.plugs.geyserOn;
+            next.plugs.geyserOn =
+              typeof args.on === 'boolean' ? args.on : !next.plugs.geyserOn;
             logs.push({
               type: 'room',
               summary: `Geyser Plug ${next.plugs.geyserOn ? 'On' : 'Off'}`,
             });
           } else if (device === 'desk_rig') {
-            next.plugs.deskRigOn = typeof args.on === 'boolean' ? args.on : !next.plugs.deskRigOn;
+            next.plugs.deskRigOn =
+              typeof args.on === 'boolean' ? args.on : !next.plugs.deskRigOn;
             logs.push({
               type: 'room',
               summary: `Desk Rig ${next.plugs.deskRigOn ? 'On' : 'Off'}`,
             });
           }
 
-          handleUpdateSmartRoom(next, `Voice/AI controlled ${device}`, logs[logs.length - 1]?.summary);
+          handleUpdateSmartRoom(
+            next,
+            `EON controlled ${device}`,
+            logs[logs.length - 1]?.summary
+          );
         } else if (call.name === 'set_hologram_preset') {
-          const validFormations: HologramFormation[] = ['nebula', 'torus', 'helix', 'matrix', 'vortex'];
-          const rawFormation = String(args.formation || 'nebula').toLowerCase() as HologramFormation;
-          const formation = validFormations.includes(rawFormation) ? rawFormation : 'nebula';
+          const validFormations: HologramFormation[] = [
+            'eon_constellation',
+            'nebula',
+            'torus',
+            'helix',
+            'matrix',
+            'vortex',
+          ];
+          const rawFormation = String(
+            args.formation || 'eon_constellation'
+          ).toLowerCase() as HologramFormation;
+          const formation = validFormations.includes(rawFormation)
+            ? rawFormation
+            : 'eon_constellation';
           const patch: Partial<HologramPreset> = {
             formation,
             ...(typeof args.presetName === 'string' ? { name: args.presetName } : {}),
+            ...(typeof args.cyanWeight === 'number'
+              ? { cyanWeight: Math.max(0, Math.min(1, args.cyanWeight)) }
+              : {}),
             ...(typeof args.ultravioletWeight === 'number'
               ? { ultravioletWeight: Math.max(0, Math.min(1, args.ultravioletWeight)) }
               : {}),
@@ -634,19 +927,35 @@ export default function App() {
               : {}),
           };
           handlePatchPreset(patch);
-          latestRippleRef.current = {
+          setIncomingRipple({
             id: `rip-ai-${Date.now()}`,
             x: 0,
-            y: 2.45,
+            y: 2.38,
             z: 0,
-            colorHex: '#FF2A85',
+            colorHex: '#22D3EE',
             intensity: 1.15,
-            senderHandle: 'HELLO BRO',
+            senderHandle: 'EON',
             createdAt: Date.now(),
-          };
+          });
           logs.push({
             type: 'hologram',
-            summary: `Morphed hologram to ${formation}`,
+            summary: `Morphed Neural Cosmos to ${formation}`,
+          });
+        } else if (call.name === 'set_visual_mode') {
+          const validModes: EonVisualMode[] = [
+            'ai_intelligence',
+            'scientific',
+            'cosmic',
+            'financial',
+            'architectural',
+          ];
+          const requested = String(args.mode || 'ai_intelligence').toLowerCase() as EonVisualMode;
+          const mode = validModes.includes(requested) ? requested : 'ai_intelligence';
+          const def = VISUAL_MODES.find((m) => m.id === mode);
+          handleSelectVisualMode(mode, true);
+          logs.push({
+            type: 'mode',
+            summary: `Spatial Mode: ${def?.label || mode} (${def?.dataBasis || 'Illustrative'})`,
           });
         } else if (call.name === 'trigger_routine') {
           const target = String(args.routineName || '').toLowerCase();
@@ -673,18 +982,20 @@ export default function App() {
           const isGoogle = googleConnectedRef.current;
           handleStageMutation({
             type: 'create_task',
-            title: isGoogle ? 'Add Google Task from HELLO BRO?' : 'Add Task from HELLO BRO?',
+            title: isGoogle ? 'Add Google Task from EON?' : 'Add Task from EON?',
             targetName: title,
             description: isGoogle
-              ? `HELLO BRO prepared "${title}" for your Google Tasks list${due ? ` (due ${due})` : ''}.`
-              : `HELLO BRO prepared "${title}" for your local task board.`,
+              ? `EON prepared "${title}" for your Google Tasks list${due ? ` (due ${due})` : ''}.`
+              : `EON prepared "${title}" for your local task board.`,
             requiresGoogleAuth: isGoogle,
             payload: { title, notes, due },
           });
           logs.push({ type: 'proposal', summary: `Staged task confirmation: "${title}"` });
         } else if (call.name === 'propose_calendar_event') {
-          const summary = String(args.summary || 'HELLO BRO Event');
-          const startDate = new Date(String(args.startIso || new Date(Date.now() + 3600_000).toISOString()));
+          const summary = String(args.summary || 'EON Event');
+          const startDate = new Date(
+            String(args.startIso || new Date(Date.now() + 3600_000).toISOString())
+          );
           const safeStart = Number.isNaN(startDate.getTime())
             ? new Date(Date.now() + 3600_000)
             : startDate;
@@ -708,13 +1019,23 @@ export default function App() {
               endIso: safeEnd.toISOString(),
             },
           });
-          logs.push({ type: 'proposal', summary: `Staged calendar confirmation: "${summary}"` });
+          logs.push({
+            type: 'proposal',
+            summary: `Staged calendar confirmation: "${summary}"`,
+          });
         }
       }
 
       return logs;
     },
-    [handlePatchPreset, handleRunRoutine, handleStageMutation, handleUpdateSmartRoom, refreshMemory]
+    [
+      handlePatchPreset,
+      handleRunRoutine,
+      handleSelectVisualMode,
+      handleStageMutation,
+      handleUpdateSmartRoom,
+      refreshMemory,
+    ]
   );
 
   // Collaborative Room WebSocket Lifecycle
@@ -729,13 +1050,16 @@ export default function App() {
       onPresetUpdate: (preset) => setActivePreset(preset),
       onDeviceUpdate: (room) => setSmartRoom(room),
       onRippleSpawn: (ripple) => {
-        latestRippleRef.current = ripple;
+        setIncomingRipple(ripple);
+      },
+      onPeerBeacon: (beacon) => {
+        setIncomingPeerBeacon(beacon);
       },
       onConnectionChange: (connected) => setRoomConnected(connected),
     });
 
     roomSocketRef.current = client;
-    client.connect(roomId, `Bro-${Math.floor(100 + Math.random() * 899)}`, initialPresetParam);
+    client.connect(roomId, settingsRef.current.userHandle || 'Explorer', initialPresetParam);
 
     return () => {
       client.disconnect();
@@ -743,12 +1067,16 @@ export default function App() {
     };
   }, [roomId, initialPresetParam]);
 
-  // Live Voice Client Lifecycle (gemini-3.8-live)
+  // Live Voice Client Lifecycle (gemini-3.8-live + shared TTS audio bus)
   useEffect(() => {
     const voice = new LiveVoiceClient({
       onStatusChange: (status, detail) => {
         setVoiceStatus(status);
         if (detail !== undefined) setVoiceStatusText(detail);
+        if (status === 'idle') {
+          setSpeakingMessageId(null);
+          setTestingVoice(false);
+        }
       },
       onInputTranscript: (text) => {
         setLiveUserLine((prev) => `${prev}${text}`.slice(-180));
@@ -759,23 +1087,28 @@ export default function App() {
       onToolCall: (call) => {
         const logs = applyAiToolCalls([call]);
         if (logs.length > 0) {
-          showToast(`HELLO BRO: ${logs[0].summary}`);
+          showToast(`EON: ${logs[0].summary}`);
         }
       },
-      onAudioLevels: (levels) => {
-        audioLevelsRef.current = levels;
+      onAudioSpectrum: (frame) => {
+        audioSpectrumRef.current = frame;
       },
     });
+    voice.setVolume(settingsRef.current.voiceVolume);
     liveVoiceRef.current = voice;
 
     return () => {
-      voice.disconnect();
+      voice.dispose();
       liveVoiceRef.current = null;
     };
   }, [applyAiToolCalls, showToast]);
 
   const handleToggleVoice = async () => {
-    if (voiceStatus === 'listening' || voiceStatus === 'speaking' || voiceStatus === 'connecting') {
+    if (
+      voiceStatus === 'listening' ||
+      voiceStatus === 'speaking' ||
+      voiceStatus === 'connecting'
+    ) {
       liveVoiceRef.current?.disconnect();
       setLiveUserLine('');
       setLiveAgentLine('');
@@ -783,7 +1116,11 @@ export default function App() {
     }
     setLiveUserLine('');
     setLiveAgentLine('');
-    await liveVoiceRef.current?.connect(roomId, voicePersona);
+    await liveVoiceRef.current?.connect(
+      roomId,
+      settings.voiceName,
+      settings.micDeviceId || undefined
+    );
   };
 
   const handleToggleMute = () => {
@@ -792,24 +1129,133 @@ export default function App() {
     liveVoiceRef.current?.setMuted(next);
   };
 
-  // Pointer click on 3D hologram -> local optimistic ripple + WebSocket room broadcast
+  // Synthesize EON speech via /api/tts (gemini-3.8-flash-lite-tts) & play through shared avatar audio pipeline
+  const synthesizeAndPlaySpeech = useCallback(
+    async (text: string, voiceOverride?: EonVoiceName, messageId?: string) => {
+      try {
+        // Unlock Web Audio output synchronously inside user gesture before awaiting network TTS
+        void liveVoiceRef.current?.unlockOutputAudio();
+        if (messageId) setSpeakingMessageId(messageId);
+        else setTestingVoice(true);
+
+        const resp = await fetch('/api/tts', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            text,
+            voiceName: voiceOverride || settingsRef.current.voiceName,
+          }),
+        });
+        const data = (await resp.json()) as { audioBase64?: string; error?: string };
+        if (!resp.ok || !data.audioBase64) {
+          throw new Error(data.error || 'Voice synthesis failed.');
+        }
+        const started = await liveVoiceRef.current?.playTtsWav(data.audioBase64);
+        if (!started) {
+          setSpeakingMessageId(null);
+          setTestingVoice(false);
+        }
+      } catch (err) {
+        setSpeakingMessageId(null);
+        setTestingVoice(false);
+        showToast(err instanceof Error ? err.message : 'Unable to synthesize EON voice.');
+      }
+    },
+    [showToast]
+  );
+
+  // Pointer click on open space in 3D cosmos -> local ripple + WebSocket room broadcast
   const handleSpawnRipple = useCallback(
-    (coords: { x: number; y: number; z: number }) => {
+    (coords: { x: number; y: number; z: number; colorHex: string }) => {
       const ripple: ParticleRipple = {
         id: `rip-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-        ...coords,
-        colorHex: smartRoomRef.current.bulbs.on ? smartRoomRef.current.bulbs.colorHex : '#B8FF00',
+        x: coords.x,
+        y: coords.y,
+        z: coords.z,
+        colorHex: coords.colorHex,
         intensity: 1.0,
-        senderHandle: 'You',
+        senderHandle: settingsRef.current.userHandle || 'Explorer',
         createdAt: Date.now(),
       };
-      latestRippleRef.current = ripple;
       roomSocketRef.current?.emitRipple(ripple);
     },
     []
   );
 
-  // Send message to Multi-Turn Chat or Low-Latency Command Bar
+  const handleLocalCursorMove = useCallback((coords: { x: number; y: number; z: number }) => {
+    roomSocketRef.current?.emitCursor(coords.x, coords.y, coords.z);
+  }, []);
+
+  // Awakening Intro callbacks & handlers
+  const handleIntroProgress = useCallback((progress: number, phaseLabel: string) => {
+    setIntroProgress(progress);
+    setIntroPhaseLabel(phaseLabel);
+  }, []);
+
+  const handleIntroGreetingCue = useCallback(() => {
+    if (introGreetingSpokenRef.current || musicAutoplayBlockedRef.current) return;
+    introGreetingSpokenRef.current = true;
+    void synthesizeAndPlaySpeech(
+      'Welcome back. I am EON. Your universe is ready.',
+      settingsRef.current.voiceName
+    );
+  }, [synthesizeAndPlaySpeech]);
+
+  const handleIntroComplete = useCallback(() => {
+    setIntroActive(false);
+    musicCtrlRef.current?.transitionIntroToEnvironment(
+      settingsRef.current.ambientTrack,
+      settingsRef.current.musicEnabled
+    );
+  }, []);
+
+  const handleSkipIntro = useCallback(() => {
+    setSkipIntroNonce((n) => n + 1);
+    setIntroActive(false);
+    musicCtrlRef.current?.transitionIntroToEnvironment(
+      settingsRef.current.ambientTrack,
+      settingsRef.current.musicEnabled
+    );
+  }, []);
+
+  const handleReplayIntro = useCallback(() => {
+    setActiveView('hologram');
+    setSelectedNode(null);
+    setChatOpen(false);
+    setIntroProgress(0);
+    setIntroPhaseLabel('Neural Particle Convergence');
+    introGreetingSpokenRef.current = false;
+    setIntroActive(true);
+    setReplayIntroNonce((n) => n + 1);
+    void musicCtrlRef.current?.startIntroTheme();
+  }, []);
+
+  const handleUnlockAudio = useCallback(async () => {
+    const [unlocked] = await Promise.all([
+      musicCtrlRef.current?.unlockAudio(),
+      liveVoiceRef.current?.unlockOutputAudio(),
+    ]);
+    if (unlocked && introActiveRef.current && !introGreetingSpokenRef.current) {
+      introGreetingSpokenRef.current = true;
+      void synthesizeAndPlaySpeech(
+        'Welcome back. I am EON. Your universe is ready.',
+        settingsRef.current.voiceName
+      );
+    }
+  }, [synthesizeAndPlaySpeech]);
+
+  const handleTriggerCosmicEvent = useCallback(
+    (type?: CosmicEventType) => {
+      const label = cameraActionRef.current?.triggerCosmicEvent(type);
+      if (label) {
+        setLastCosmicEvent(label);
+        showToast(`Cosmic Event: ${label}`);
+      }
+    },
+    [showToast]
+  );
+
+  // Send message to Multi-Turn Chat or Quick Command Bar
   const sendChatRequest = async (text: string, modeOverride?: ChatMode) => {
     const effectiveMode = modeOverride || chatMode;
     const userMsg: ChatMessage = {
@@ -842,13 +1288,13 @@ export default function App() {
         latencyMs?: number;
         error?: string;
       };
-      if (!resp.ok) throw new Error(data.error || 'HELLO BRO request failed.');
+      if (!resp.ok) throw new Error(data.error || 'EON request failed.');
 
       const executedLogs = data.toolCalls?.length ? applyAiToolCalls(data.toolCalls) : [];
       const replyMsg: ChatMessage = {
         id: `a-${Date.now()}`,
         role: 'assistant',
-        text: data.text || 'Bet, all set.',
+        text: data.text || 'Done. Your space is updated.',
         mode: effectiveMode,
         timestamp: new Date().toISOString(),
         latencyMs: data.latencyMs,
@@ -908,34 +1354,60 @@ export default function App() {
   };
 
   const handleSwitchRoom = (newRoom: string) => {
-    const clean = newRoom.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32) || 'neon-studio';
+    const clean =
+      newRoom.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32) || 'neural-cosmos';
     setRoomId(clean);
     const url = new URL(window.location.href);
     url.searchParams.set('room', clean);
     window.history.replaceState({}, '', url.toString());
-    showToast(`Joined collaborative room "${clean}"`);
+    showToast(`Joined collaborative space "${clean}"`);
+  };
+
+  const handleUploadGlb = (file: File) => {
+    setGlbError(null);
+    const nextUrl = URL.createObjectURL(file);
+    setCustomGlbUrl(nextUrl);
+    setCustomGlbName(file.name);
+    showToast(`Loading custom avatar: ${file.name}`);
+  };
+
+  const handleResetGlb = () => {
+    setGlbError(null);
+    setCustomGlbUrl(null);
+    setCustomGlbName(null);
+    showToast('Restored built-in EON Synthetic Holographic Avatar');
   };
 
   const isVoiceLive = voiceStatus === 'listening' || voiceStatus === 'speaking';
+  const lodLabel =
+    lodTier === 'micro_topology'
+      ? 'Micro Topology'
+      : lodTier === 'overview'
+        ? 'Universe Overview'
+        : 'Avatar Inspection';
 
   return (
-    <div className="h-screen w-screen flex flex-col bg-[#07060D] text-[#F4F3FA] overflow-hidden">
+    <div className="h-[100dvh] w-screen flex flex-col bg-[#05060B] text-[#F2F5FA] overflow-hidden">
       {/* Top Bar: Clean 3-Zone Contract */}
-      <header className="h-14 shrink-0 px-5 border-b border-[#9D4EDD]/25 bg-[#100E1B] flex items-center justify-between gap-8 z-30">
+      <header className="h-14 shrink-0 px-5 border-b border-[#22D3EE]/20 bg-[#0C0E18] flex items-center justify-between gap-6 z-30">
         {/* Zone 1: Single-line Brand Wordmark */}
         <button
           type="button"
           onClick={() => setActiveView('hologram')}
-          className="font-display text-lg font-bold tracking-wider text-[#F4F3FA] hover:text-[#B8FF00] transition-colors whitespace-nowrap shrink-0"
+          className="font-display text-lg font-bold tracking-[0.14em] text-[#F2F5FA] hover:text-[#22D3EE] transition-colors whitespace-nowrap shrink-0 flex items-center gap-2.5"
         >
-          HELLO BRO
+          <span className="h-2 w-2 rounded-full bg-[#22D3EE]" aria-hidden="true" />
+          HELLO EON
         </button>
 
         {/* Zone 2: Concise Single-Line Navigation Links */}
-        <nav aria-label="Primary views" className="hidden md:flex items-center gap-7 text-sm font-medium">
+        <nav
+          aria-label="Primary views"
+          className="hidden md:flex items-center gap-7 text-sm font-medium"
+        >
           {(
             [
-              { id: 'hologram', label: 'Hologram' },
+              { id: 'hologram', label: 'Cosmos' },
               { id: 'planner', label: 'Planner' },
               { id: 'brain', label: 'Adaptive Brain' },
               { id: 'explore', label: 'Explore' },
@@ -947,8 +1419,8 @@ export default function App() {
               onClick={() => setActiveView(item.id)}
               className={`py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 ${
                 activeView === item.id
-                  ? 'border-[#B8FF00] text-[#F4F3FA]'
-                  : 'border-transparent text-[#9A94B8] hover:text-[#F4F3FA]'
+                  ? 'border-[#22D3EE] text-[#F2F5FA]'
+                  : 'border-transparent text-[#8E9BB2] hover:text-[#F2F5FA]'
               }`}
             >
               {item.label}
@@ -956,15 +1428,25 @@ export default function App() {
           ))}
         </nav>
 
-        {/* Zone 3: Single Primary Action */}
-        <div className="flex items-center gap-2.5 shrink-0">
+        {/* Zone 3: Settings + Primary Voice Action */}
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setSettingsOpen(true)}
+            aria-label="Open HELLO EON Settings"
+            title="Settings (Voice, Avatar GLB, Graphics)"
+            className="h-9 w-9 rounded-lg bg-[#141827] border border-white/12 text-[#8E9BB2] hover:border-[#22D3EE]/50 hover:text-[#22D3EE] flex items-center justify-center transition-colors shrink-0"
+          >
+            <Settings className="w-4 h-4" />
+          </button>
+
           <button
             type="button"
             onClick={() => setMobileSidebarOpen(true)}
             aria-label="Open Smart Room Deck"
-            className="lg:hidden h-9 px-2.5 rounded-lg bg-[#181529] border border-[#9D4EDD]/30 text-xs font-medium text-[#F4F3FA] flex items-center gap-1.5 whitespace-nowrap shrink-0"
+            className="lg:hidden h-9 px-2.5 rounded-lg bg-[#141827] border border-white/12 text-xs font-medium text-[#F2F5FA] flex items-center gap-1.5 whitespace-nowrap shrink-0"
           >
-            <SlidersHorizontal className="w-3.5 h-3.5 text-[#B8FF00]" />
+            <SlidersHorizontal className="w-3.5 h-3.5 text-[#22D3EE]" />
             Room
           </button>
 
@@ -973,15 +1455,15 @@ export default function App() {
             onClick={handleToggleVoice}
             className={`h-9 px-4 rounded-lg text-xs font-semibold flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 ${
               isVoiceLive
-                ? 'bg-[#FF2A85] hover:bg-[#e11d74] text-white'
+                ? 'bg-[#E040A0] hover:bg-[#c8328b] text-white'
                 : voiceStatus === 'connecting'
-                  ? 'bg-[#9D4EDD] text-white'
-                  : 'bg-[#B8FF00] hover:bg-[#ccff33] text-[#07060D]'
+                  ? 'bg-[#8B5CF6] text-white'
+                  : 'bg-[#22D3EE] hover:bg-[#67E8F9] text-[#05060B]'
             }`}
           >
             <Mic className="w-3.5 h-3.5" />
             {voiceStatus === 'connecting'
-              ? 'Connecting...'
+              ? 'Awakening...'
               : isVoiceLive
                 ? 'End Voice'
                 : 'Initialize Voice'}
@@ -990,10 +1472,10 @@ export default function App() {
       </header>
 
       {/* Mobile Compact View Bar */}
-      <div className="md:hidden flex items-center justify-around px-3 py-1.5 bg-[#100E1B] border-b border-[#9D4EDD]/20 text-xs">
+      <div className="md:hidden flex items-center justify-around px-3 py-1.5 bg-[#0C0E18] border-b border-white/10 text-xs">
         {(
           [
-            { id: 'hologram', label: 'Hologram' },
+            { id: 'hologram', label: 'Cosmos' },
             { id: 'planner', label: 'Planner' },
             { id: 'brain', label: 'Brain' },
             { id: 'explore', label: 'Explore' },
@@ -1004,7 +1486,7 @@ export default function App() {
             type="button"
             onClick={() => setActiveView(item.id)}
             className={`px-2 py-1 font-medium whitespace-nowrap ${
-              activeView === item.id ? 'text-[#B8FF00]' : 'text-[#9A94B8]'
+              activeView === item.id ? 'text-[#22D3EE]' : 'text-[#8E9BB2]'
             }`}
           >
             {item.label}
@@ -1012,90 +1494,152 @@ export default function App() {
         ))}
       </div>
 
-      {/* Main Split Workspace: Full-Bleed 3D Hologram Stage + Always-Visible Smart Room Sidebar */}
+      {/* Main Split Workspace: Full-Bleed 3D Neural Cosmos + Always-Visible Smart Room Sidebar */}
       <div className="flex-1 min-h-0 flex relative overflow-hidden">
-        {/* Center 3D Holographic Viewport */}
+        {/* Center 3D Neural Cosmos Viewport */}
         <main className="flex-1 min-w-0 relative h-full">
           <HologramCanvas
             preset={activePreset}
             smartRoom={smartRoom}
-            audioLevelsRef={audioLevelsRef}
-            latestRippleRef={latestRippleRef}
+            audioSpectrumRef={audioSpectrumRef}
+            avatarStateRef={avatarStateRef}
+            incomingRipple={incomingRipple}
+            incomingPeerBeacon={incomingPeerBeacon}
+            participants={participants}
+            visualMode={visualMode}
+            settings={settings}
+            customGlbUrl={customGlbUrl}
+            selectedNodeId={selectedNode?.id ?? null}
+            introActive={introActive}
+            skipIntroNonce={skipIntroNonce}
+            replayIntroNonce={replayIntroNonce}
+            cameraActionRef={cameraActionRef}
+            onSelectNode={setSelectedNode}
+            onLodChange={setLodTier}
+            onIdleOrbitInterrupted={() => updateSettings({ idleOrbit: false })}
+            onGlbError={(msg) => {
+              setGlbError(msg);
+              showToast(msg);
+            }}
             onSpawnRipple={handleSpawnRipple}
+            onLocalCursorMove={handleLocalCursorMove}
+            onIntroProgress={handleIntroProgress}
+            onIntroGreetingCue={handleIntroGreetingCue}
+            onIntroComplete={handleIntroComplete}
           />
 
-          {/* Quiet Minimal Top-Left Scene Meta & Live Voice Caption Overlay */}
-          <div className="pointer-events-none absolute top-4 left-4 z-10 max-w-sm space-y-2">
-            <div className="text-xs text-[#9A94B8] font-mono-tabular">
-              <span className="text-[#F4F3FA] font-medium">{activePreset.name}</span>
-              {' · '}
-              <span className="capitalize">{activePreset.formation}</span>
-              {' · '}
-              <span>Room {roomId}</span>
-            </div>
+          {/* 7-Second Live Three.js EON Awakening Intro Overlay */}
+          <AwakeningOverlay
+            visible={introActive}
+            progress={introProgress}
+            phaseLabel={introPhaseLabel}
+            autoplayBlocked={musicAutoplayBlocked}
+            skipOnLaunch={settings.skipIntroOnLaunch}
+            onSkip={handleSkipIntro}
+            onUnlockAudio={() => void handleUnlockAudio()}
+            onToggleSkipOnLaunch={(skip) => updateSettings({ skipIntroOnLaunch: skip })}
+          />
+
+          {/* Quiet Minimal Top-Left Scene Meta & Live Voice Caption HUD */}
+          {!introActive && (
+            <div className="pointer-events-none absolute top-4 left-4 z-10 max-w-sm space-y-2">
+              <div className="text-xs text-[#8E9BB2] font-mono-tabular">
+                <span className="text-[#F2F5FA] font-medium">{activePreset.name}</span>
+                {' · '}
+                <span className="text-[#22D3EE]">{lodLabel}</span>
+                {' · '}
+                <span className="text-[#DDD6FE]">
+                  {VISUAL_MODES.find((m) => m.id === visualMode)?.shortLabel || 'AI Core'}
+                </span>
+                {' · '}
+                <span>Space {roomId}</span>
+              </div>
 
             {(isVoiceLive || voiceStatus === 'error') && (
-              <div className="pointer-events-auto rounded-lg bg-[#100E1B] border border-[#9D4EDD]/35 px-3.5 py-2.5 space-y-2">
+              <div className="pointer-events-auto rounded-lg bg-[#0C0E18]/94 border border-[#22D3EE]/35 px-3.5 py-2.5 space-y-2 shadow-xl">
                 <div className="flex items-center justify-between gap-3">
-                  <span className="text-xs font-semibold text-[#B8FF00] flex items-center gap-1.5">
+                  <span className="text-xs font-semibold text-[#22D3EE] flex items-center gap-1.5">
                     <Volume2 className="w-3.5 h-3.5" />
                     {voiceStatus === 'speaking'
-                      ? 'HELLO BRO Speaking'
+                      ? 'EON Speaking'
                       : voiceStatus === 'listening'
-                        ? 'Listening — Say "Hello Bro"'
+                        ? 'Listening — Say "Hello Eon"'
                         : 'Voice Connection Issue'}
                   </span>
+
                   {isVoiceLive && (
                     <div className="flex items-center gap-1.5">
                       <button
                         type="button"
                         onClick={handleToggleMute}
-                        className="px-2 py-0.5 rounded bg-[#181529] border border-[#9D4EDD]/25 text-[11px] text-[#F4F3FA] flex items-center gap-1"
+                        className="px-2 py-0.5 rounded bg-[#141827] border border-white/12 text-[11px] text-[#F2F5FA] flex items-center gap-1"
                       >
-                        {voiceMuted ? <MicOff className="w-3 h-3 text-[#FF2A85]" /> : <Mic className="w-3 h-3 text-[#B8FF00]" />}
+                        {voiceMuted ? (
+                          <MicOff className="w-3 h-3 text-[#E040A0]" />
+                        ) : (
+                          <Mic className="w-3 h-3 text-[#22D3EE]" />
+                        )}
                         {voiceMuted ? 'Muted' : 'Mic On'}
                       </button>
                       <button
                         type="button"
-                        onClick={() => {
-                          const next = voicePersona === 'Puck' ? 'Zephyr' : 'Puck';
-                          setVoicePersona(next);
-                          if (isVoiceLive) {
-                            void liveVoiceRef.current?.connect(roomId, next);
-                          }
-                        }}
-                        className="px-2 py-0.5 rounded bg-[#181529] border border-[#9D4EDD]/25 text-[11px] text-[#9A94B8] hover:text-[#F4F3FA]"
+                        onClick={() => setSettingsOpen(true)}
+                        className="px-2 py-0.5 rounded bg-[#141827] border border-white/12 text-[11px] text-[#8E9BB2] hover:text-[#F2F5FA]"
                       >
-                        Voice: {voicePersona}
+                        Voice: {settings.voiceName}
                       </button>
                     </div>
                   )}
                 </div>
 
+                {isVoiceLive && (
+                  <AudioSpectrumBar audioSpectrumRef={audioSpectrumRef} active={isVoiceLive} />
+                )}
+
                 {voiceStatus === 'error' && voiceStatusText && (
-                  <p className="text-xs text-[#FF2A85]">{voiceStatusText}</p>
+                  <p className="text-xs text-[#E040A0]">{voiceStatusText}</p>
                 )}
                 {liveUserLine && (
-                  <p className="text-xs text-[#9A94B8] leading-snug">You: {liveUserLine}</p>
+                  <p className="text-xs text-[#8E9BB2] leading-snug">You: {liveUserLine}</p>
                 )}
                 {liveAgentLine && (
-                  <p className="text-xs text-[#F4F3FA] leading-snug">HELLO BRO: {liveAgentLine}</p>
+                  <p className="text-xs text-[#F2F5FA] leading-snug">EON: {liveAgentLine}</p>
                 )}
               </div>
             )}
-          </div>
+            </div>
+          )}
+
+          {/* Contextual 3D Node Inspector HUD (top-right inside stage) */}
+          {selectedNode && activeView === 'hologram' && (
+            <div className="pointer-events-none absolute top-4 right-4 z-20">
+              <NodeInspectorHud
+                node={selectedNode}
+                onFocusCloser={(nodeId) => cameraActionRef.current?.focusNode(nodeId, 1.85)}
+                onSelectConnected={(nextNode) => {
+                  setSelectedNode(nextNode);
+                  cameraActionRef.current?.focusNode(nextNode.id, 2.75);
+                }}
+                onReturnOverview={() => {
+                  setSelectedNode(null);
+                  cameraActionRef.current?.applyPreset('overview');
+                }}
+                onClose={() => setSelectedNode(null)}
+              />
+            </div>
+          )}
 
           {/* Feedback Toast */}
           {toast && (
             <div
               role="status"
-              className="pointer-events-none absolute top-4 right-4 z-30 max-w-xs rounded-lg bg-[#181529] border border-[#B8FF00]/50 px-3.5 py-2 text-xs text-[#F4F3FA] shadow-xl"
+              className="pointer-events-none absolute top-14 right-4 z-30 max-w-xs rounded-lg bg-[#141827] border border-[#22D3EE]/45 px-3.5 py-2 text-xs text-[#F2F5FA] shadow-xl"
             >
               {toast}
             </div>
           )}
 
-          {/* Contextual Left Panels (Hologram stays live underneath) */}
+          {/* Contextual Left Panels (Neural Cosmos stays live underneath) */}
           {activeView === 'planner' && (
             <PlannerPanel
               user={googleUser}
@@ -1141,36 +1685,76 @@ export default function App() {
             messages={messages}
             mode={chatMode}
             busy={chatBusy}
+            speakingMessageId={speakingMessageId}
             onModeChange={setChatMode}
             onSendMessage={(txt) => sendChatRequest(txt)}
+            onSpeakMessage={(id, txt) => void synthesizeAndPlaySpeech(txt, undefined, id)}
             onClose={() => setChatOpen(false)}
           />
 
-          {/* Unified Collapsible Bottom Control Dock */}
-          <BottomControlDock
-            activePreset={activePreset}
-            presets={presets}
-            roomId={roomId}
-            participants={participants}
-            roomConnected={roomConnected}
-            collapsed={dockCollapsed}
-            onToggleCollapse={() => setDockCollapsed((v) => !v)}
-            onSelectPreset={handleSelectPreset}
-            onPatchPreset={handlePatchPreset}
-            onSavePreset={handleSavePreset}
-            onSwitchRoom={handleSwitchRoom}
-            onFastCommand={(cmd) => sendChatRequest(cmd, 'fast')}
-            onTranscribedText={(tr) => showToast(`Transcribed: "${tr.slice(0, 64)}"`)}
-            onToggleChat={() => {
-              setActiveView('hologram');
-              setChatOpen((v) => !v);
-            }}
-            chatOpen={chatOpen && activeView === 'hologram'}
-            fastBusy={fastBusy}
-          />
+          {/* Unified Bottom Control Dock */}
+          {!introActive && (
+            <BottomControlDock
+              activePreset={activePreset}
+              presets={presets}
+              roomId={roomId}
+              participants={participants}
+              roomConnected={roomConnected}
+              collapsed={dockCollapsed}
+              cameraLocked={settings.cameraLocked}
+              idleOrbit={settings.idleOrbit}
+              activeVisualMode={visualMode}
+              lastCosmicEvent={lastCosmicEvent}
+              ambientTrack={settings.ambientTrack}
+              musicEnabled={settings.musicEnabled}
+              musicMuted={settings.musicMuted}
+              musicVolume={settings.musicVolume}
+              voiceVolume={settings.voiceVolume}
+              musicDuckMode={settings.musicDuckMode}
+              musicAutoplayBlocked={musicAutoplayBlocked}
+              onToggleCollapse={() => setDockCollapsed((v) => !v)}
+              onSelectPreset={handleSelectPreset}
+              onPatchPreset={handlePatchPreset}
+              onSavePreset={handleSavePreset}
+              onSwitchRoom={handleSwitchRoom}
+              onFastCommand={(cmd) => sendChatRequest(cmd, 'fast')}
+              onTranscribedText={(txt) => showToast(`Transcribed: "${txt.slice(0, 60)}"`)}
+              onToggleChat={() => {
+                setActiveView('hologram');
+                setChatOpen((v) => !v);
+              }}
+              onToggleCameraLock={() =>
+                updateSettings({ cameraLocked: !settings.cameraLocked })
+              }
+              onToggleIdleOrbit={() =>
+                updateSettings({ idleOrbit: !settings.idleOrbit })
+              }
+              onResetCamera={() => cameraActionRef.current?.resetCamera()}
+              onSelectVisualMode={(mode) => handleSelectVisualMode(mode)}
+              onTriggerCosmicEvent={handleTriggerCosmicEvent}
+              onSelectAmbientTrack={(trackId) => {
+                updateSettings({ ambientTrack: trackId, musicEnabled: true, musicMuted: false });
+                void musicCtrlRef.current?.setTrack(trackId, true);
+              }}
+              onToggleMusicPlay={() => {
+                const next = !settings.musicEnabled;
+                updateSettings({ musicEnabled: next });
+                void musicCtrlRef.current?.setPlaying(next);
+              }}
+              onToggleMusicMute={() =>
+                updateSettings({ musicMuted: !settings.musicMuted })
+              }
+              onChangeMusicVolume={(v) => updateSettings({ musicVolume: v })}
+              onChangeVoiceVolume={(v) => updateSettings({ voiceVolume: v })}
+              onChangeMusicDuckMode={(mode) => updateSettings({ musicDuckMode: mode })}
+              onUnlockMusicAudio={() => void handleUnlockAudio()}
+              chatOpen={chatOpen}
+              fastBusy={fastBusy}
+            />
+          )}
         </main>
 
-        {/* Always-Visible Smart Room Sidebar */}
+        {/* Always-Visible Smart Room IoT Sidebar (desktop) / Drawer (mobile) */}
         <SmartRoomSidebar
           smartRoom={smartRoom}
           routines={routines}
@@ -1181,12 +1765,32 @@ export default function App() {
         />
       </div>
 
-      {/* Explicit Confirmation Modal for Google Calendar & Tasks Mutations */}
+      {/* Explicit Confirmation Modal for Every Calendar / Task Mutation */}
       <ConfirmMutationModal
         mutation={pendingMutation}
         busy={mutationBusy}
         onConfirm={executeConfirmedMutation}
         onCancel={() => setPendingMutation(null)}
+      />
+
+      {/* Centralized HELLO EON Settings Modal */}
+      <SettingsModal
+        open={settingsOpen}
+        settings={settings}
+        customGlbName={customGlbName}
+        glbError={glbError}
+        isTestingVoice={testingVoice}
+        onClose={() => setSettingsOpen(false)}
+        onUpdateSettings={updateSettings}
+        onTestVoice={(voiceName) =>
+          void synthesizeAndPlaySpeech(
+            'Welcome back. I am EON. Your universe is ready.',
+            voiceName
+          )
+        }
+        onReplayIntro={handleReplayIntro}
+        onUploadGlb={handleUploadGlb}
+        onResetGlb={handleResetGlb}
       />
     </div>
   );

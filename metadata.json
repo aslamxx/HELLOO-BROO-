@@ -1,6 +1,6 @@
 {
-  "name": "HELLO BRO",
-  "description": "Collaborative voice-reactive 3D holographic particle art studio, neon cyberpunk Smart Room controller, and Gen Z voice-adaptive agent with Google Calendar and Google Tasks.",
+  "name": "HELLO EON",
+  "description": "HELLO EON — Your intelligence. Your universe. Voice-reactive 3D synthetic holographic avatar, Neural Cosmos spatial FUI, adaptive ambient soundscapes, Smart Room Deck, and Google Workspace planner.",
   "requestFramePermissions": ["microphone", "geolocation"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

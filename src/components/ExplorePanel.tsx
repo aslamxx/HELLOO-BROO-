@@ -11,7 +11,7 @@ import type {
   GroundingMapPlace,
   GroundingWebSource,
   PendingWorkspaceMutation,
-} from '../types/hellobro';
+} from '../types/eon';
 
 interface ExplorePanelProps {
   googleConnected: boolean;
@@ -110,7 +110,9 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
     const end = new Date(start.getTime() + 60 * 60_000);
     onStageMutation({
       type: 'create_event',
-      title: googleConnected ? 'Schedule Visit in Google Calendar?' : 'Add Visit to Local Schedule?',
+      title: googleConnected
+        ? 'Schedule Visit in Google Calendar?'
+        : 'Add Visit to Local Schedule?',
       targetName: `Visit: ${place.title}`,
       description: `Schedule a 1-hour visit to ${place.title} starting ${start.toLocaleString()}.`,
       requiresGoogleAuth: googleConnected,
@@ -125,35 +127,37 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
   };
 
   return (
-    <div className="absolute inset-y-4 left-4 z-30 w-[calc(100%-2rem)] max-w-[540px] rounded-xl bg-[#100E1B] border border-[#9D4EDD]/35 shadow-2xl flex flex-col overflow-hidden">
+    <div className="absolute inset-y-4 left-4 z-30 w-[calc(100%-2rem)] max-w-[540px] rounded-xl bg-[#0C0E18] border border-[#22D3EE]/30 shadow-2xl flex flex-col overflow-hidden">
       {/* Header */}
-      <div className="px-5 py-4 border-b border-[#9D4EDD]/20 flex items-center justify-between gap-3">
+      <div className="px-5 py-4 border-b border-white/10 flex items-center justify-between gap-3">
         <div>
-          <h2 className="font-display text-lg font-semibold text-[#F4F3FA]">
+          <h2 className="font-display text-lg font-semibold text-[#F2F5FA]">
             Live Explore · Search & Maps
           </h2>
-          <p className="text-xs text-[#9A94B8]">
-            Real-time Google Search answers & Google Maps place discovery
+          <p className="text-xs text-[#8E9BB2]">
+            Factual · Live Grounded · Google Search answers & Google Maps place discovery
           </p>
         </div>
         <button
           type="button"
           onClick={onClose}
           aria-label="Close Explore"
-          className="p-1.5 rounded-md text-[#9A94B8] hover:text-[#F4F3FA] hover:bg-[#181529]"
+          className="p-1.5 rounded-md text-[#8E9BB2] hover:text-[#F2F5FA] hover:bg-[#141827]"
         >
           <X className="w-4 h-4" />
         </button>
       </div>
 
       {/* Mode Switch + Query Form */}
-      <div className="p-5 border-b border-[#9D4EDD]/20 space-y-3">
-        <div className="flex items-center gap-1 bg-[#181529] p-1 rounded-lg border border-[#9D4EDD]/20">
+      <div className="p-5 border-b border-white/10 space-y-3">
+        <div className="flex items-center gap-1 bg-[#141827] p-1 rounded-lg border border-white/10">
           <button
             type="button"
             onClick={() => setMode('search')}
             className={`flex-1 py-1.5 text-xs font-semibold rounded-md flex items-center justify-center gap-1.5 transition-colors ${
-              mode === 'search' ? 'bg-[#9D4EDD] text-white' : 'text-[#9A94B8] hover:text-[#F4F3FA]'
+              mode === 'search'
+                ? 'bg-[#22D3EE]/20 text-[#22D3EE]'
+                : 'text-[#8E9BB2] hover:text-[#F2F5FA]'
             }`}
           >
             <Globe className="w-3.5 h-3.5" />
@@ -163,7 +167,9 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
             type="button"
             onClick={() => setMode('maps')}
             className={`flex-1 py-1.5 text-xs font-semibold rounded-md flex items-center justify-center gap-1.5 transition-colors ${
-              mode === 'maps' ? 'bg-[#FF2A85] text-white' : 'text-[#9A94B8] hover:text-[#F4F3FA]'
+              mode === 'maps'
+                ? 'bg-[#E040A0] text-white'
+                : 'text-[#8E9BB2] hover:text-[#F2F5FA]'
             }`}
           >
             <MapPin className="w-3.5 h-3.5" />
@@ -173,55 +179,55 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
 
         <form onSubmit={runExplore} className="flex items-center gap-2">
           <div className="relative flex-1 min-w-0">
-            <Search className="w-3.5 h-3.5 text-[#9A94B8] absolute left-3 top-1/2 -translate-y-1/2" />
+            <Search className="w-3.5 h-3.5 text-[#8E9BB2] absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder={
                 mode === 'search'
-                  ? 'Ask anything live (e.g. "Latest AI audio hardware drops")'
-                  : 'Find places (e.g. "Late-night coffee shops with Wi-Fi near me")'
+                  ? 'Ask anything live (e.g. "Latest James Webb deep-field discoveries")'
+                  : 'Find places (e.g. "Quiet late-night coffee shops with Wi-Fi near me")'
               }
-              className="w-full h-9 pl-8 pr-3 rounded-lg bg-[#181529] border border-[#9D4EDD]/25 text-xs text-[#F4F3FA] focus:outline-none focus:border-[#B8FF00]"
+              className="w-full h-9 pl-8 pr-3 rounded-lg bg-[#141827] border border-white/12 text-xs text-[#F2F5FA] focus:outline-none focus:border-[#22D3EE]"
             />
           </div>
           <button
             type="submit"
             disabled={loading || !query.trim()}
-            className="h-9 px-4 rounded-lg bg-[#B8FF00] hover:bg-[#ccff33] disabled:opacity-50 text-[#07060D] text-xs font-semibold whitespace-nowrap shrink-0"
+            className="h-9 px-4 rounded-lg bg-[#22D3EE] hover:bg-[#67E8F9] disabled:opacity-50 text-[#05060B] text-xs font-semibold whitespace-nowrap shrink-0"
           >
             {loading ? 'Searching...' : 'Go'}
           </button>
         </form>
         {mode === 'maps' && coordsNote && (
-          <p className="text-[11px] text-[#9A94B8] font-mono-tabular">{coordsNote}</p>
+          <p className="text-[11px] text-[#8E9BB2] font-mono-tabular">{coordsNote}</p>
         )}
       </div>
 
       {/* Results Area */}
       <div className="flex-1 overflow-y-auto custom-scroll p-5 space-y-4">
         {error && (
-          <div className="p-3 rounded-lg bg-[#FF2A85]/15 border border-[#FF2A85]/35 text-xs text-[#FF2A85]">
+          <div className="p-3 rounded-lg bg-[#E040A0]/15 border border-[#E040A0]/35 text-xs text-[#F9A8D4]">
             {error}
           </div>
         )}
 
         {!answerText && !loading && !error && (
-          <div className="text-center py-10 text-xs text-[#9A94B8] space-y-1.5">
-            <p className="text-[#F4F3FA] font-medium">
+          <div className="text-center py-10 text-xs text-[#8E9BB2] space-y-1.5">
+            <p className="text-[#F2F5FA] font-medium">
               {mode === 'search' ? 'Grounded Web Search Ready' : 'Google Maps Discovery Ready'}
             </p>
             <p>
               {mode === 'search'
-                ? 'Pull verified up-to-date answers with source citations.'
+                ? 'Pull verified up-to-date factual answers with source citations.'
                 : 'Find spots near you and schedule visits directly to Google Calendar.'}
             </p>
           </div>
         )}
 
         {answerText && (
-          <div className="p-4 rounded-lg bg-[#181529] border border-[#9D4EDD]/20 text-sm text-[#F4F3FA] leading-relaxed whitespace-pre-wrap">
+          <div className="p-4 rounded-lg bg-[#141827] border border-white/10 text-sm text-[#F2F5FA] leading-relaxed whitespace-pre-wrap">
             {answerText}
           </div>
         )}
@@ -229,7 +235,7 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
         {/* Web Grounding Links */}
         {webSources.length > 0 && (
           <div className="space-y-2">
-            <h3 className="text-xs font-semibold text-[#9A94B8]">Verified Web Sources</h3>
+            <h3 className="text-xs font-semibold text-[#8E9BB2]">Verified Web Sources</h3>
             <div className="space-y-1.5">
               {webSources.map((src) => (
                 <a
@@ -237,10 +243,10 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
                   href={src.uri}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="p-2.5 rounded-lg bg-[#181529] hover:bg-[#221D3A] border border-[#9D4EDD]/20 flex items-center justify-between gap-2 text-xs text-[#F4F3FA]"
+                  className="p-2.5 rounded-lg bg-[#141827] hover:bg-[#1E243B] border border-white/10 flex items-center justify-between gap-2 text-xs text-[#F2F5FA]"
                 >
                   <span className="truncate">{src.title}</span>
-                  <ExternalLink className="w-3.5 h-3.5 text-[#B8FF00] shrink-0" />
+                  <ExternalLink className="w-3.5 h-3.5 text-[#22D3EE] shrink-0" />
                 </a>
               ))}
             </div>
@@ -250,27 +256,27 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
         {/* Maps Grounding Places & Review Snippets */}
         {mapPlaces.length > 0 && (
           <div className="space-y-2.5">
-            <h3 className="text-xs font-semibold text-[#9A94B8]">Google Maps Places</h3>
+            <h3 className="text-xs font-semibold text-[#8E9BB2]">Google Maps Places</h3>
             {mapPlaces.map((place) => (
               <div
                 key={place.uri}
-                className="p-3.5 rounded-lg bg-[#181529] border border-[#9D4EDD]/25 space-y-2"
+                className="p-3.5 rounded-lg bg-[#141827] border border-white/12 space-y-2"
               >
                 <div className="flex items-start justify-between gap-2">
                   <a
                     href={place.uri}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="text-sm font-semibold text-[#F4F3FA] hover:text-[#B8FF00] flex items-center gap-1.5"
+                    className="text-sm font-semibold text-[#F2F5FA] hover:text-[#22D3EE] flex items-center gap-1.5"
                   >
-                    <MapPin className="w-3.5 h-3.5 text-[#FF2A85] shrink-0" />
+                    <MapPin className="w-3.5 h-3.5 text-[#E040A0] shrink-0" />
                     <span>{place.title}</span>
-                    <ExternalLink className="w-3 h-3 text-[#9A94B8]" />
+                    <ExternalLink className="w-3 h-3 text-[#8E9BB2]" />
                   </a>
                   <button
                     type="button"
                     onClick={() => handleScheduleVisit(place)}
-                    className="px-2.5 py-1 rounded-md bg-[#9D4EDD] hover:bg-[#8B3FD4] text-white text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap shrink-0"
+                    className="px-2.5 py-1 rounded-md bg-[#8B5CF6] hover:bg-[#7C3AED] text-white text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap shrink-0"
                   >
                     <CalendarPlus className="w-3 h-3" />
                     Schedule Visit
@@ -279,7 +285,7 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
                 {place.snippets.length > 0 && (
                   <div className="space-y-1">
                     {place.snippets.map((snip, i) => (
-                      <p key={i} className="text-xs text-[#9A94B8] italic">
+                      <p key={i} className="text-xs text-[#8E9BB2] italic">
                         "{snip}"
                       </p>
                     ))}

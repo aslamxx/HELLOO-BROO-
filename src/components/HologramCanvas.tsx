@@ -1,973 +1,822 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef } from 'react';
 import * as THREE from 'three';
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import type {
+  AudioSpectrumFrame,
+  AvatarBehaviorState,
+  CameraLodTier,
   CameraPreset,
+  EonSettings,
+  EonVisualMode,
   HologramFormation,
   HologramPreset,
+  Participant,
   ParticleRipple,
   SmartRoomState,
-} from '../types/hellobro';
+  SpatialNode,
+} from '../types/eon';
+import { AvatarVoiceDriver } from '../engine/avatar/avatarVoiceDriver';
+import {
+  createEonProceduralAvatar,
+  type EonAvatarHandle,
+} from '../engine/avatar/eonProceduralAvatar';
+import { loadCustomGlbAvatar } from '../engine/avatar/glbAvatarLoader';
+import { buildFormationPositions, SPATIAL_NODES } from '../engine/cosmos/formations';
+import { NeuralCosmosManager } from '../engine/cosmos/neuralCosmosManager';
+import {
+  CosmicEventDirector,
+  type CosmicEventType,
+} from '../engine/cosmos/cosmicEventDirector';
+import {
+  PeerBeaconsManager,
+  type PeerBeaconUpdate,
+} from '../engine/cosmos/peerBeaconsManager';
+import { VisualModeController } from '../engine/modes/visualModeController';
+import { AwakeningIntroController } from '../engine/intro/awakeningIntroController';
+import { HybridCameraController } from '../engine/camera/hybridCameraController';
+import { SelectiveBloomPipeline } from '../engine/postProcessing';
+import {
+  createEonParticleMaterial,
+  MAX_GPU_RIPPLES,
+} from '../engine/shaders/particleShaders';
+
+export interface HologramCameraActions {
+  applyPreset: (preset: CameraPreset) => void;
+  focusNode: (nodeId: string, distance?: number) => void;
+  resetCamera: () => void;
+  triggerCosmicEvent: (type?: CosmicEventType) => string;
+}
 
 interface HologramCanvasProps {
   preset: HologramPreset;
   smartRoom: SmartRoomState;
-  audioLevelsRef: React.MutableRefObject<{ mic: number; agent: number }>;
-  latestRippleRef: React.MutableRefObject<ParticleRipple | null>;
-  onSpawnRipple: (coords: { x: number; y: number; z: number }) => void;
+  audioSpectrumRef: React.MutableRefObject<AudioSpectrumFrame>;
+  avatarStateRef: React.MutableRefObject<AvatarBehaviorState>;
+  incomingRipple: ParticleRipple | null;
+  incomingPeerBeacon: PeerBeaconUpdate | null;
+  participants: Participant[];
+  visualMode: EonVisualMode;
+  settings: EonSettings;
+  customGlbUrl: string | null;
+  selectedNodeId: string | null;
+  introActive: boolean;
+  skipIntroNonce: number;
+  replayIntroNonce: number;
+  cameraActionRef: React.MutableRefObject<HologramCameraActions | null>;
+  onSelectNode: (node: SpatialNode | null) => void;
+  onLodChange?: (tier: CameraLodTier) => void;
+  onIdleOrbitInterrupted?: () => void;
+  onGlbError?: (message: string) => void;
+  onSpawnRipple: (coords: { x: number; y: number; z: number; colorHex: string }) => void;
+  onLocalCursorMove?: (coords: { x: number; y: number; z: number }) => void;
+  onIntroProgress?: (progress: number, phaseLabel: string) => void;
+  onIntroGreetingCue?: () => void;
+  onIntroComplete?: () => void;
 }
-
-const PARTICLE_COUNT = 12000;
-const SHARD_COUNT = 56;
-
-// Pre-allocated scratch math helpers (zero GC in render loop)
-const _dummyObj = new THREE.Object3D();
-const _targetCamPos = new THREE.Vector3();
-const _targetLookAt = new THREE.Vector3(0, 2.35, 0);
-const _pointerNdc = new THREE.Vector2();
-const _raycaster = new THREE.Raycaster();
-const _bulbColor = new THREE.Color('#9D4EDD');
-const _rippleColor = new THREE.Color('#B8FF00');
 
 function detectSoftwareWebGL(): boolean {
   try {
-    const gl = document.createElement('canvas').getContext('webgl2');
+    const canvas = document.createElement('canvas');
+    const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
     if (!gl) return true;
     const ext = gl.getExtension('WEBGL_debug_renderer_info');
-    const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
-    const gpu = String(gl.getParameter(param));
-    gl.getExtension('WEBGL_lose_context')?.loseContext();
-    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+    if (ext) {
+      const renderer = String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) || '');
+      if (/SwiftShader|llvmpipe|Software|Mesa|Microsoft Basic/i.test(renderer)) {
+        return true;
+      }
+    }
+    return false;
   } catch {
     return true;
   }
 }
 
-function generateFormationBuffers(count: number): Record<HologramFormation, Float32Array> {
-  const formations: Record<HologramFormation, Float32Array> = {
-    nebula: new Float32Array(count * 3),
-    torus: new Float32Array(count * 3),
-    helix: new Float32Array(count * 3),
-    matrix: new Float32Array(count * 3),
-    vortex: new Float32Array(count * 3),
-  };
-
-  for (let i = 0; i < count; i++) {
-    const i3 = i * 3;
-    const u = (i / count) * Math.PI * 2;
-    const rand1 = Math.sin(i * 12.9898) * 43758.5453;
-    const r1 = rand1 - Math.floor(rand1);
-    const rand2 = Math.sin(i * 78.233 + 1.3) * 43758.5453;
-    const r2 = rand2 - Math.floor(rand2);
-    const rand3 = Math.sin(i * 39.425 + 4.7) * 43758.5453;
-    const r3 = rand3 - Math.floor(rand3);
-
-    // 1. Nebula Core: layered spherical energy shell + inner nucleus
-    const theta = r1 * Math.PI * 2;
-    const phi = Math.acos(2 * r2 - 1);
-    const shell = r3 < 0.28 ? 0.65 + r3 * 1.4 : 1.55 + Math.pow(r3, 0.7) * 1.15;
-    formations.nebula[i3] = shell * Math.sin(phi) * Math.cos(theta);
-    formations.nebula[i3 + 1] = 2.45 + shell * Math.cos(phi) * 0.92;
-    formations.nebula[i3 + 2] = shell * Math.sin(phi) * Math.sin(theta);
-
-    // 2. Neural Torus: interlocking futuristic torus knot ring
-    const p = 3;
-    const q = 5;
-    const t = u * 4 + r1 * 0.35;
-    const knotR = 1.55 + 0.55 * Math.cos(q * t);
-    const tubeScatter = (r2 - 0.5) * 0.48;
-    const tubeAngle = r3 * Math.PI * 2;
-    formations.torus[i3] = (knotR + tubeScatter * Math.cos(tubeAngle)) * Math.cos(p * t);
-    formations.torus[i3 + 1] = 2.45 + 0.65 * Math.sin(q * t) + tubeScatter * Math.sin(tubeAngle);
-    formations.torus[i3 + 2] = (knotR + tubeScatter * Math.cos(tubeAngle)) * Math.sin(p * t);
-
-    // 3. Cyber Helix: twin neon DNA strands with cross-rungs
-    const strand = i % 3;
-    const hY = (r1 - 0.5) * 3.8;
-    const helixAngle = hY * 2.1 + (strand === 1 ? Math.PI : 0);
-    if (strand === 2) {
-      const bridge = (r2 - 0.5) * 2.4;
-      formations.helix[i3] = Math.cos(helixAngle) * bridge;
-      formations.helix[i3 + 1] = 2.45 + hY;
-      formations.helix[i3 + 2] = Math.sin(helixAngle) * bridge;
-    } else {
-      const rad = 1.25 + (r2 - 0.5) * 0.25;
-      formations.helix[i3] = Math.cos(helixAngle) * rad;
-      formations.helix[i3 + 1] = 2.45 + hY;
-      formations.helix[i3 + 2] = Math.sin(helixAngle) * rad;
-    }
-
-    // 4. Pulse Matrix: volumetric architectural cyber lattice
-    const side = Math.cbrt(count);
-    const gx = ((i % side) / side - 0.5) * 3.5;
-    const gy = ((Math.floor(i / side) % side) / side - 0.5) * 3.0;
-    const gz = ((Math.floor(i / (side * side)) % side) / side - 0.5) * 3.5;
-    const snap = 0.85;
-    formations.matrix[i3] = gx * snap + (r1 - 0.5) * 0.14;
-    formations.matrix[i3 + 1] = 2.45 + gy * snap + (r2 - 0.5) * 0.14;
-    formations.matrix[i3 + 2] = gz * snap + (r3 - 0.5) * 0.14;
-
-    // 5. Vortex Bloom: swirling hyper-spiral galaxy funnel
-    const arm = i % 4;
-    const dist = 0.25 + Math.pow(r1, 0.72) * 2.65;
-    const swirl = dist * 2.35 + (arm * Math.PI) / 2 + (r2 - 0.5) * 0.42;
-    const funnelY = Math.sin(dist * 1.45) * 0.65 + (r3 - 0.5) * (0.25 + dist * 0.18);
-    formations.vortex[i3] = Math.cos(swirl) * dist;
-    formations.vortex[i3 + 1] = 2.45 + funnelY;
-    formations.vortex[i3 + 2] = Math.sin(swirl) * dist;
-  }
-
-  return formations;
-}
-
-function createRadialShadowTexture(): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 256;
-  const ctx = canvas.getContext('2d')!;
-  const grad = ctx.createRadialGradient(128, 128, 12, 128, 128, 124);
-  grad.addColorStop(0, 'rgba(0, 0, 0, 0.72)');
-  grad.addColorStop(0.55, 'rgba(5, 3, 12, 0.36)');
-  grad.addColorStop(1, 'rgba(7, 6, 13, 0)');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 256, 256);
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-function createCyberFloorTexture(maxAnisotropy: number): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 1024;
-  canvas.height = 1024;
-  const ctx = canvas.getContext('2d')!;
-  ctx.fillStyle = '#07060D';
-  ctx.fillRect(0, 0, 1024, 1024);
-
-  const cx = 512;
-  const cy = 512;
-
-  // Fine grid lines
-  ctx.strokeStyle = 'rgba(157, 78, 221, 0.16)';
-  ctx.lineWidth = 1;
-  const step = 64;
-  for (let p = 0; p <= 1024; p += step) {
-    ctx.beginPath();
-    ctx.moveTo(p, 0);
-    ctx.lineTo(p, 1024);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(0, p);
-    ctx.lineTo(1024, p);
-    ctx.stroke();
-  }
-
-  // Concentric holographic calibration rings
-  const radii = [128, 220, 320, 430];
-  radii.forEach((r, idx) => {
-    ctx.strokeStyle = idx === 1 ? 'rgba(184, 255, 0, 0.25)' : 'rgba(255, 42, 133, 0.22)';
-    ctx.lineWidth = idx === 1 ? 2 : 1.5;
-    ctx.beginPath();
-    ctx.arc(cx, cy, r, 0, Math.PI * 2);
-    ctx.stroke();
-  });
-
-  // Radial compass ticks
-  ctx.strokeStyle = 'rgba(157, 78, 221, 0.35)';
-  ctx.lineWidth = 1.5;
-  for (let a = 0; a < 24; a++) {
-    const rad = (a / 24) * Math.PI * 2;
-    const inner = a % 3 === 0 ? 195 : 210;
-    ctx.beginPath();
-    ctx.moveTo(cx + Math.cos(rad) * inner, cy + Math.sin(rad) * inner);
-    ctx.lineTo(cx + Math.cos(rad) * 232, cy + Math.sin(rad) * 232);
-    ctx.stroke();
-  }
-
-  // Soft outer fade mask
-  const fade = ctx.createRadialGradient(cx, cy, 180, cx, cy, 512);
-  fade.addColorStop(0, 'rgba(7, 6, 13, 0)');
-  fade.addColorStop(0.75, 'rgba(7, 6, 13, 0.45)');
-  fade.addColorStop(1, 'rgba(7, 6, 13, 1)');
-  ctx.fillStyle = fade;
-  ctx.fillRect(0, 0, 1024, 1024);
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = maxAnisotropy;
-  return tex;
-}
-
-function createEmitterPedestalGroup(isSoftwareGl: boolean) {
-  const group = new THREE.Group();
-  group.position.set(0, 0, 0);
-
-  // Materials with calibrated roughness/metalness contrast (>= 0.25 delta)
-  const matteObsidianMat = new THREE.MeshStandardMaterial({
-    color: 0x151223,
-    roughness: 0.78,
-    metalness: 0.18,
-  });
-
-  const brushedTitaniumMat = new THREE.MeshPhysicalMaterial({
-    color: 0x453e62,
-    roughness: 0.22,
-    metalness: 0.92,
-    clearcoat: 0.35,
-    anisotropy: 0.7,
-  });
-
-  const gunmetalFinMat = new THREE.MeshStandardMaterial({
-    color: 0x26213b,
-    roughness: 0.48,
-    metalness: 0.84,
-  });
-
-  const neonTrimMat = new THREE.MeshStandardMaterial({
-    color: 0x9d4edd,
-    emissive: 0x9d4edd,
-    emissiveIntensity: 1.65,
-    roughness: 0.28,
-    metalness: 0.65,
-  });
-
-  const acidAccentMat = new THREE.MeshStandardMaterial({
-    color: 0xb8ff00,
-    emissive: 0xb8ff00,
-    emissiveIntensity: 1.35,
-    roughness: 0.25,
-    metalness: 0.4,
-  });
-
-  const opticalLensMat = new THREE.MeshPhysicalMaterial({
-    color: 0xc9a3ff,
-    emissive: 0x7c3aed,
-    emissiveIntensity: 0.55,
-    roughness: 0.08,
-    metalness: 0.05,
-    transmission: isSoftwareGl ? 0 : 0.9,
-    transparent: true,
-    opacity: isSoftwareGl ? 0.42 : 0.98,
-    ior: 1.56,
-    thickness: 0.8,
-    clearcoat: 1.0,
-    depthWrite: false,
-  });
-
-  // 1. Octagonal Beveled Base Plinth (ExtrudeGeometry, seated at y = 0)
-  const octShape = new THREE.Shape();
-  const baseRadius = 1.65;
-  for (let i = 0; i < 8; i++) {
-    const angle = (i / 8) * Math.PI * 2 + Math.PI / 8;
-    const x = Math.cos(angle) * baseRadius;
-    const y = Math.sin(angle) * baseRadius;
-    if (i === 0) octShape.moveTo(x, y);
-    else octShape.lineTo(x, y);
-  }
-  octShape.closePath();
-
-  const plinthGeo = new THREE.ExtrudeGeometry(octShape, {
-    depth: 0.18,
-    bevelEnabled: true,
-    bevelThickness: 0.05,
-    bevelSize: 0.06,
-    bevelSegments: 2,
-  });
-  plinthGeo.rotateX(-Math.PI / 2);
-  plinthGeo.translate(0, 0.05, 0);
-  const plinthMesh = new THREE.Mesh(plinthGeo, matteObsidianMat);
-  plinthMesh.castShadow = !isSoftwareGl;
-  plinthMesh.receiveShadow = !isSoftwareGl;
-  group.add(plinthMesh);
-
-  // 2. Stepped Lathe-Turned Titanium Emitter Housing (LatheGeometry)
-  const lathePoints = [
-    new THREE.Vector2(1.22, 0.23),
-    new THREE.Vector2(1.14, 0.34),
-    new THREE.Vector2(0.95, 0.38),
-    new THREE.Vector2(0.88, 0.56),
-    new THREE.Vector2(0.76, 0.64),
-    new THREE.Vector2(0.72, 0.52),
-    new THREE.Vector2(0.45, 0.48),
-    new THREE.Vector2(0.0, 0.48),
-  ];
-  const housingGeo = new THREE.LatheGeometry(lathePoints, 40);
-  housingGeo.computeVertexNormals();
-  housingGeo.computeTangents();
-  const housingMesh = new THREE.Mesh(housingGeo, brushedTitaniumMat);
-  housingMesh.castShadow = !isSoftwareGl;
-  housingMesh.receiveShadow = !isSoftwareGl;
-  group.add(housingMesh);
-
-  // 3. Four Radial Machined Cooling Fin Buttresses (ExtrudeGeometry)
-  const finShape = new THREE.Shape();
-  finShape.moveTo(0.78, 0.22);
-  finShape.lineTo(1.48, 0.22);
-  finShape.lineTo(1.36, 0.46);
-  finShape.lineTo(0.86, 0.62);
-  finShape.closePath();
-
-  const finGeo = new THREE.ExtrudeGeometry(finShape, {
-    depth: 0.09,
-    bevelEnabled: true,
-    bevelThickness: 0.015,
-    bevelSize: 0.015,
-    bevelSegments: 1,
-  });
-  finGeo.translate(0, 0, -0.045);
-
-  for (let i = 0; i < 4; i++) {
-    const fin = new THREE.Mesh(finGeo, gunmetalFinMat);
-    fin.rotation.y = (i * Math.PI) / 2 + Math.PI / 4;
-    fin.castShadow = !isSoftwareGl;
-    fin.receiveShadow = !isSoftwareGl;
-    group.add(fin);
-  }
-
-  // 4. Three Arched Harmonic Conduit Tubes (TubeGeometry)
-  for (let i = 0; i < 3; i++) {
-    const a = (i / 3) * Math.PI * 2;
-    const curve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(Math.cos(a) * 1.24, 0.28, Math.sin(a) * 1.24),
-      new THREE.Vector3(Math.cos(a) * 1.1, 0.62, Math.sin(a) * 1.1),
-      new THREE.Vector3(Math.cos(a) * 0.78, 0.66, Math.sin(a) * 0.78),
-    ]);
-    const tubeGeo = new THREE.TubeGeometry(curve, 18, 0.026, 8, false);
-    const tube = new THREE.Mesh(tubeGeo, neonTrimMat);
-    group.add(tube);
-  }
-
-  // 5. Recessed Optical Emitter Lens
-  const lensGeo = new THREE.SphereGeometry(0.66, 32, 16, 0, Math.PI * 2, 0, Math.PI * 0.48);
-  const lensMesh = new THREE.Mesh(lensGeo, opticalLensMat);
-  lensMesh.position.y = 0.24;
-  lensMesh.renderOrder = 5;
-  group.add(lensMesh);
-
-  // Inner Acid Lime Emitter Aperture Ring
-  const apertureGeo = new THREE.TorusGeometry(0.75, 0.022, 12, 48);
-  apertureGeo.rotateX(Math.PI / 2);
-  const apertureMesh = new THREE.Mesh(apertureGeo, acidAccentMat);
-  apertureMesh.position.y = 0.63;
-  group.add(apertureMesh);
-
-  // 6. Floating Counter-Rotating Gyroscopic Containment Rings (part of hero rig)
-  const gyroGroup = new THREE.Group();
-  gyroGroup.position.set(0, 2.45, 0);
-
-  const outerRingGeo = new THREE.TorusGeometry(2.85, 0.024, 12, 72);
-  const outerRing = new THREE.Mesh(outerRingGeo, neonTrimMat);
-  outerRing.rotation.x = Math.PI * 0.38;
-  gyroGroup.add(outerRing);
-
-  const innerRingGeo = new THREE.TorusGeometry(2.38, 0.016, 10, 64);
-  const innerRing = new THREE.Mesh(innerRingGeo, acidAccentMat);
-  innerRing.rotation.y = Math.PI * 0.28;
-  innerRing.rotation.x = Math.PI * 0.62;
-  gyroGroup.add(innerRing);
-
-  // Clamp nodes on outer ring for machined detail
-  const clampGeo = new THREE.BoxGeometry(0.14, 0.08, 0.08);
-  for (let i = 0; i < 6; i++) {
-    const angle = (i / 6) * Math.PI * 2;
-    const clamp = new THREE.Mesh(clampGeo, brushedTitaniumMat);
-    clamp.position.set(Math.cos(angle) * 2.85, Math.sin(angle) * 2.85, 0);
-    clamp.rotation.z = angle;
-    outerRing.add(clamp);
-  }
-
-  group.add(gyroGroup);
-
-  return {
-    group,
-    gyroGroup,
-    outerRing,
-    innerRing,
-    neonTrimMat,
-    acidAccentMat,
-    opticalLensMat,
-  };
-}
-
-function getCameraTargetForPreset(preset: CameraPreset, elapsed: number): {
-  pos: THREE.Vector3;
-  look: THREE.Vector3;
-} {
-  if (preset === 'top') {
-    _targetCamPos.set(0.1, 7.6, 3.2);
-    _targetLookAt.set(0, 2.1, 0);
-  } else if (preset === 'closeup') {
-    _targetCamPos.set(0.4, 2.75, 4.35);
-    _targetLookAt.set(0, 2.35, 0);
-  } else if (preset === 'orbit') {
-    const angle = elapsed * 0.28;
-    _targetCamPos.set(Math.cos(angle) * 6.8, 3.15 + Math.sin(elapsed * 0.4) * 0.35, Math.sin(angle) * 6.8);
-    _targetLookAt.set(0, 2.25, 0);
-  } else {
-    _targetCamPos.set(0, 3.15, 7.2);
-    _targetLookAt.set(0, 2.2, 0);
-  }
-  return { pos: _targetCamPos, look: _targetLookAt };
-}
-
 export const HologramCanvas: React.FC<HologramCanvasProps> = ({
   preset,
   smartRoom,
-  audioLevelsRef,
-  latestRippleRef,
+  audioSpectrumRef,
+  avatarStateRef,
+  incomingRipple,
+  incomingPeerBeacon,
+  participants,
+  visualMode,
+  settings,
+  customGlbUrl,
+  selectedNodeId,
+  introActive,
+  skipIntroNonce,
+  replayIntroNonce,
+  cameraActionRef,
+  onSelectNode,
+  onLodChange,
+  onIdleOrbitInterrupted,
+  onGlbError,
   onSpawnRipple,
+  onLocalCursorMove,
+  onIntroProgress,
+  onIntroGreetingCue,
+  onIntroComplete,
 }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
+
+  // Latest reactive props read inside the single rAF loop without recreating WebGLRenderer
   const presetRef = useRef(preset);
   const smartRoomRef = useRef(smartRoom);
+  const settingsRef = useRef(settings);
+  const introActiveInitialRef = useRef(introActive);
+  const onSelectNodeRef = useRef(onSelectNode);
   const onSpawnRippleRef = useRef(onSpawnRipple);
-  const [contextLost, setContextLost] = useState(false);
+  const onLocalCursorMoveRef = useRef(onLocalCursorMove);
+  const onLodChangeRef = useRef(onLodChange);
+  const onIdleOrbitInterruptedRef = useRef(onIdleOrbitInterrupted);
+  const onGlbErrorRef = useRef(onGlbError);
+  const onIntroProgressRef = useRef(onIntroProgress);
+  const onIntroGreetingCueRef = useRef(onIntroGreetingCue);
+  const onIntroCompleteRef = useRef(onIntroComplete);
 
+  presetRef.current = preset;
+  smartRoomRef.current = smartRoom;
+  settingsRef.current = settings;
+  onSelectNodeRef.current = onSelectNode;
+  onSpawnRippleRef.current = onSpawnRipple;
+  onLocalCursorMoveRef.current = onLocalCursorMove;
+  onLodChangeRef.current = onLodChange;
+  onIdleOrbitInterruptedRef.current = onIdleOrbitInterrupted;
+  onGlbErrorRef.current = onGlbError;
+  onIntroProgressRef.current = onIntroProgress;
+  onIntroGreetingCueRef.current = onIntroGreetingCue;
+  onIntroCompleteRef.current = onIntroComplete;
+  const visualModeRef = useRef(visualMode);
+  visualModeRef.current = visualMode;
+
+  // Imperative handles exposed from the Three.js mount effect
+  const cosmosRef = useRef<NeuralCosmosManager | null>(null);
+  const cosmicDirectorRef = useRef<CosmicEventDirector | null>(null);
+  const visualModeCtrlRef = useRef<VisualModeController | null>(null);
+  const peerBeaconsRef = useRef<PeerBeaconsManager | null>(null);
+  const introCtrlRef = useRef<AwakeningIntroController | null>(null);
+  const cameraCtrlRef = useRef<HybridCameraController | null>(null);
+  const bloomRef = useRef<SelectiveBloomPipeline | null>(null);
+  const sceneRef = useRef<THREE.Scene | null>(null);
+  const avatarHandleRef = useRef<EonAvatarHandle | null>(null);
+  const isSoftwareGlRef = useRef<boolean>(false);
+  const triggerFormationMorphRef = useRef<((formation: HologramFormation) => void) | null>(null);
+  const pushRippleRef = useRef<((x: number, y: number, z: number, colorHex: string) => void) | null>(
+    null
+  );
+
+  // Sync selected node highlight into 3D Neural Cosmos
   useEffect(() => {
-    presetRef.current = preset;
-  }, [preset]);
+    cosmosRef.current?.setSelectedNode(selectedNodeId);
+  }, [selectedNodeId]);
 
+  // Sync camera idleOrbit & lock settings
   useEffect(() => {
-    smartRoomRef.current = smartRoom;
-  }, [smartRoom]);
+    cameraCtrlRef.current?.setIdleOrbit(settings.idleOrbit);
+    cameraCtrlRef.current?.setLocked(settings.cameraLocked);
+  }, [settings.idleOrbit, settings.cameraLocked]);
 
+  // Sync selective bloom toggle & graphics tier
   useEffect(() => {
-    onSpawnRippleRef.current = onSpawnRipple;
-  }, [onSpawnRipple]);
+    const enableBloom = settings.bloomEnabled && settings.graphicsTier !== 'low';
+    bloomRef.current?.setEnabled(enableBloom);
+  }, [settings.bloomEnabled, settings.graphicsTier]);
 
+  // Trigger GPU formation morph when preset.formation changes
+  const prevFormationRef = useRef<HologramFormation>(preset.formation);
+  useEffect(() => {
+    if (preset.formation !== prevFormationRef.current) {
+      prevFormationRef.current = preset.formation;
+      triggerFormationMorphRef.current?.(preset.formation);
+    }
+  }, [preset.formation]);
+
+  // Apply camera preset when preset.cameraPreset changes
+  const prevCameraPresetRef = useRef<CameraPreset>(preset.cameraPreset);
+  useEffect(() => {
+    if (preset.cameraPreset !== prevCameraPresetRef.current) {
+      prevCameraPresetRef.current = preset.cameraPreset;
+      cameraCtrlRef.current?.applyPreset(preset.cameraPreset);
+    }
+  }, [preset.cameraPreset]);
+
+  // Push incoming collaborative ripples into GPU 6-slot buffer
+  useEffect(() => {
+    if (!incomingRipple) return;
+    pushRippleRef.current?.(
+      incomingRipple.x,
+      incomingRipple.y,
+      incomingRipple.z,
+      incomingRipple.colorHex
+    );
+  }, [incomingRipple]);
+
+  // Sync Content-Aware Visual Mode into 3D VisualModeController
+  useEffect(() => {
+    visualModeCtrlRef.current?.setMode(visualMode);
+  }, [visualMode]);
+
+  // Upsert incoming 3D collaborative peer beacon
+  useEffect(() => {
+    if (!incomingPeerBeacon) return;
+    peerBeaconsRef.current?.upsertBeacon(incomingPeerBeacon);
+  }, [incomingPeerBeacon]);
+
+  // Prune stale beacons when participants leave room
+  useEffect(() => {
+    const activeIds = new Set(participants.map((p) => p.id));
+    peerBeaconsRef.current?.pruneToParticipants(activeIds);
+  }, [participants]);
+
+  // Skip Awakening Intro on demand with zero-jump handoff to HybridCameraController
+  useEffect(() => {
+    if (skipIntroNonce <= 0) return;
+    const ctrl = introCtrlRef.current;
+    if (!ctrl || !ctrl.isActive()) return;
+    const pose = ctrl.skip();
+    cameraCtrlRef.current?.setImmediatePose(pose.cameraPos, pose.cameraTarget);
+  }, [skipIntroNonce]);
+
+  // Replay Awakening Intro on demand from Settings
+  useEffect(() => {
+    if (replayIntroNonce <= 0) return;
+    introCtrlRef.current?.start(settingsRef.current.reducedMotion);
+  }, [replayIntroNonce]);
+
+  // Swap procedural EON avatar <-> custom GLB/GLTF avatar on demand without recreating renderer
+  useEffect(() => {
+    const scene = sceneRef.current;
+    if (!scene) return;
+    let cancelled = false;
+
+    const swapAvatar = async () => {
+      if (customGlbUrl) {
+        try {
+          const glbHandle = await loadCustomGlbAvatar(customGlbUrl, isSoftwareGlRef.current);
+          if (cancelled) {
+            glbHandle.dispose();
+            return;
+          }
+          if (avatarHandleRef.current) {
+            scene.remove(avatarHandleRef.current.group);
+            avatarHandleRef.current.dispose();
+          }
+          avatarHandleRef.current = glbHandle;
+          scene.add(glbHandle.group);
+        } catch (err) {
+          if (!cancelled) {
+            onGlbErrorRef.current?.(
+              err instanceof Error
+                ? `Custom avatar could not be loaded: ${err.message}`
+                : 'Custom GLB/GLTF avatar failed to load.'
+            );
+          }
+        }
+      } else if (avatarHandleRef.current?.isCustomGlb) {
+        scene.remove(avatarHandleRef.current.group);
+        avatarHandleRef.current.dispose();
+        const procedural = createEonProceduralAvatar(isSoftwareGlRef.current);
+        avatarHandleRef.current = procedural;
+        scene.add(procedural.group);
+      }
+    };
+
+    void swapAvatar();
+    return () => {
+      cancelled = true;
+    };
+  }, [customGlbUrl]);
+
+  // Primary single-WebGLRenderer lifecycle
   useEffect(() => {
     const container = mountRef.current;
     if (!container) return;
 
     const isSoftwareGl = detectSoftwareWebGL();
+    isSoftwareGlRef.current = isSoftwareGl;
+
     const width = container.clientWidth || window.innerWidth;
     const height = container.clientHeight || window.innerHeight;
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color('#07060D');
-    scene.fog = new THREE.FogExp2('#07060D', 0.042);
+    scene.background = new THREE.Color(0x05060b);
+    scene.fog = new THREE.FogExp2(0x05060b, 0.032);
+    sceneRef.current = scene;
 
-    const camera = new THREE.PerspectiveCamera(48, width / height, 0.1, 100);
-    camera.position.set(0, 3.15, 7.2);
+    const camera = new THREE.PerspectiveCamera(46, width / Math.max(1, height), 0.1, 90);
 
-    let renderer: THREE.WebGLRenderer;
-    try {
-      renderer = new THREE.WebGLRenderer({
-        antialias: !isSoftwareGl,
-        powerPreference: 'high-performance',
-        alpha: false,
-      });
-    } catch {
-      setContextLost(true);
-      return;
-    }
-
+    const renderer = new THREE.WebGLRenderer({
+      antialias: !isSoftwareGl,
+      powerPreference: isSoftwareGl ? 'default' : 'high-performance',
+      alpha: false,
+    });
+    const dprCap =
+      isSoftwareGl || settingsRef.current.graphicsTier === 'low'
+        ? 1
+        : settingsRef.current.graphicsTier === 'balanced'
+          ? 1.5
+          : 2;
+    const pixelRatio = Math.min(window.devicePixelRatio || 1, dprCap);
+    renderer.setPixelRatio(pixelRatio);
     renderer.setSize(width, height);
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
-    renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.15;
-    renderer.shadowMap.enabled = !isSoftwareGl;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-
-    container.innerHTML = '';
+    renderer.toneMappingExposure = 1.08;
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.domElement.style.touchAction = 'none';
     container.appendChild(renderer.domElement);
 
-    const handleContextLost = (e: Event) => {
-      e.preventDefault();
-      setContextLost(true);
-    };
-    const handleContextRestored = () => {
-      setContextLost(false);
-    };
-    renderer.domElement.addEventListener('webglcontextlost', handleContextLost);
-    renderer.domElement.addEventListener('webglcontextrestored', handleContextRestored);
-
-    // Mandatory RoomEnvironment reflections
-    const pmremGenerator = new THREE.PMREMGenerator(renderer);
-    const envTarget = pmremGenerator.fromScene(new RoomEnvironment(), 0.04);
-    scene.environment = envTarget.texture;
-    pmremGenerator.dispose();
-
-    // Studio 3-point warm/cool lighting rig
-    const keyLight = new THREE.DirectionalLight('#FFE7C7', 1.85);
-    keyLight.position.set(5.5, 8.5, 5.0);
-    keyLight.castShadow = !isSoftwareGl;
-    keyLight.shadow.mapSize.set(1024, 1024);
-    keyLight.shadow.camera.left = -5.5;
-    keyLight.shadow.camera.right = 5.5;
-    keyLight.shadow.camera.top = 5.5;
-    keyLight.shadow.camera.bottom = -5.5;
-    keyLight.shadow.bias = -0.0005;
-    keyLight.shadow.normalBias = 0.02;
-    scene.add(keyLight);
-
-    const hemiLight = new THREE.HemisphereLight('#8174FF', '#120C22', 0.85);
-    scene.add(hemiLight);
-
-    const rimLight = new THREE.PointLight('#9D4EDD', 6.5, 16, 1.5);
-    rimLight.position.set(-4.2, 4.4, -3.5);
-    scene.add(rimLight);
-
-    const limeFillLight = new THREE.PointLight('#B8FF00', 2.4, 12, 1.8);
-    limeFillLight.position.set(3.8, 1.6, 3.2);
-    scene.add(limeFillLight);
-
-    // Soft radial contact shadow & cybernetic floor grid (Y-offset to avoid Z-fighting)
-    const shadowTex = createRadialShadowTexture();
-    const shadowPlane = new THREE.Mesh(
-      new THREE.PlaneGeometry(5.2, 5.2),
-      new THREE.MeshBasicMaterial({
-        map: shadowTex,
-        transparent: true,
-        depthWrite: false,
-        opacity: 0.65,
-      })
-    );
-    shadowPlane.rotation.x = -Math.PI / 2;
-    shadowPlane.position.y = 0.01;
-    scene.add(shadowPlane);
-
-    const floorTex = createCyberFloorTexture(renderer.capabilities.getMaxAnisotropy());
-    const floorMat = new THREE.MeshStandardMaterial({
-      map: floorTex,
-      roughness: 0.72,
-      metalness: 0.25,
-      transparent: true,
-      opacity: 0.92,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -1,
-    });
-    const floorPlane = new THREE.Mesh(new THREE.PlaneGeometry(18, 18), floorMat);
-    floorPlane.rotation.x = -Math.PI / 2;
-    floorPlane.position.y = 0.02;
-    floorPlane.receiveShadow = !isSoftwareGl;
-    scene.add(floorPlane);
-
-    // Composite 8-Part Procedural Emitter Pedestal
-    const emitter = createEmitterPedestalGroup(isSoftwareGl);
-    scene.add(emitter.group);
-
-    // Instanced Floating Orbital Harmonic Shards
-    const shardGeo = new THREE.OctahedronGeometry(0.055, 0);
-    const shardMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      emissive: 0x9d4edd,
-      emissiveIntensity: 0.75,
-      roughness: 0.25,
-      metalness: 0.85,
-    });
-    const shardMesh = new THREE.InstancedMesh(shardGeo, shardMat, SHARD_COUNT);
-    shardMesh.frustumCulled = false;
-
-    const shardOrbitMeta = Array.from({ length: SHARD_COUNT }, (_, idx) => {
-      const radius = 2.65 + (idx % 7) * 0.28;
-      const speed = (idx % 2 === 0 ? 1 : -1) * (0.22 + (idx % 5) * 0.08);
-      const yOffset = 1.15 + ((idx * 17) % 100) / 36;
-      const phase = (idx / SHARD_COUNT) * Math.PI * 2;
-      const scale = 0.82 + ((idx * 13) % 10) * 0.045;
-      const palette = [0x9d4edd, 0xff2a85, 0xb8ff00];
-      shardMesh.setColorAt(idx, new THREE.Color(palette[idx % palette.length]));
-      return { radius, speed, yOffset, phase, scale };
-    });
-    if (shardMesh.instanceColor) {
-      shardMesh.instanceColor.needsUpdate = true;
+    // Subtle procedural PBR environment for smoked glass iridescence & clearcoat speculars
+    let envRT: THREE.WebGLRenderTarget | null = null;
+    if (!isSoftwareGl) {
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      const roomEnv = new RoomEnvironment();
+      envRT = pmrem.fromScene(roomEnv, 0.04);
+      scene.environment = envRT.texture;
+      scene.environmentIntensity = 0.62;
+      roomEnv.dispose();
+      pmrem.dispose();
     }
-    scene.add(shardMesh);
 
-    // Custom GLSL Voice-Reactive Particle Art Field
-    const formationBuffers = generateFormationBuffers(PARTICLE_COUNT);
-    const currentPositions = new Float32Array(formationBuffers[presetRef.current.formation]);
-    const seeds = new Float32Array(PARTICLE_COUNT);
-    const colorBands = new Float32Array(PARTICLE_COUNT);
+    // Obsidian-Cyan-Magenta 3-Point Holographic Studio Rig synced to Smart Room bulbs
+    const hemiLight = new THREE.HemisphereLight(0x38bdf8, 0x160e2e, 0.65);
+    const keyLight = new THREE.PointLight(0x22d3ee, 2.6, 18, 1.5);
+    keyLight.position.set(-2.8, 4.2, 3.6);
+    const magentaRimLight = new THREE.PointLight(0xe040a0, 2.2, 16, 1.6);
+    magentaRimLight.position.set(3.2, 3.1, -2.1);
+    const crownFillLight = new THREE.PointLight(0x8b5cf6, 1.9, 16, 1.6);
+    crownFillLight.position.set(0, 5.4, -1.8);
+    scene.add(hemiLight, keyLight, magentaRimLight, crownFillLight);
 
-    for (let i = 0; i < PARTICLE_COUNT; i++) {
-      seeds[i] = Math.random();
-      colorBands[i] = (i % 3) / 2; // 0 = ultraviolet, 0.5 = magenta, 1.0 = lime
+    // EON Procedural Synthetic Holographic Avatar
+    const avatarHandle = createEonProceduralAvatar(isSoftwareGl);
+    avatarHandleRef.current = avatarHandle;
+    scene.add(avatarHandle.group);
+
+    // Neural Cosmos Spatial FUI
+    const cosmos = new NeuralCosmosManager(isSoftwareGl);
+    cosmosRef.current = cosmos;
+    scene.add(cosmos.group);
+
+    // Dynamic Cosmic Events Director (meteors, satellite, energy waves, bursts, vortices)
+    const cosmicDirector = new CosmicEventDirector(isSoftwareGl);
+    cosmicDirectorRef.current = cosmicDirector;
+    scene.add(cosmicDirector.group);
+
+    // 5 Content-Aware Spatial Visual Modes
+    const visualModeCtrl = new VisualModeController();
+    visualModeCtrl.setMode(visualModeRef.current);
+    visualModeCtrlRef.current = visualModeCtrl;
+    scene.add(visualModeCtrl.group);
+
+    // Collaborative 3D Peer Beacons
+    const peerBeacons = new PeerBeaconsManager();
+    peerBeaconsRef.current = peerBeacons;
+    scene.add(peerBeacons.group);
+
+    // 7-Second Live Three.js EON Awakening Intro Choreography
+    const introCtrl = new AwakeningIntroController();
+    if (introActiveInitialRef.current) {
+      introCtrl.start(settingsRef.current.reducedMotion);
+    }
+    introCtrlRef.current = introCtrl;
+
+    // GPU-Morphed Neural Particle Cloud (zero per-frame CPU float looping)
+    const particleCount =
+      isSoftwareGl || settingsRef.current.graphicsTier === 'low'
+        ? 4200
+        : settingsRef.current.graphicsTier === 'balanced'
+          ? 8400
+          : 12000;
+
+    const formationCache = new Map<HologramFormation, Float32Array>();
+    const getFormationBuffer = (formation: HologramFormation) => {
+      let buf = formationCache.get(formation);
+      if (!buf) {
+        buf = buildFormationPositions(formation, particleCount);
+        formationCache.set(formation, buf);
+      }
+      return buf;
+    };
+
+    const initialPositions = getFormationBuffer(presetRef.current.formation);
+    const seeds = new Float32Array(particleCount);
+    const bands = new Float32Array(particleCount);
+    for (let i = 0; i < particleCount; i++) {
+      const s = Math.sin(i * 12.9898 + 4.1414) * 43758.5453;
+      seeds[i] = s - Math.floor(s);
+      bands[i] = (i % 3) / 3 + 0.12;
     }
 
     const particleGeo = new THREE.BufferGeometry();
-    const posAttr = new THREE.BufferAttribute(currentPositions, 3);
-    particleGeo.setAttribute('position', posAttr);
+    // Standard position attr required for Three.js frustum culling bounds
+    particleGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(initialPositions), 3));
+    const attrFrom = new THREE.BufferAttribute(new Float32Array(initialPositions), 3);
+    const attrTo = new THREE.BufferAttribute(new Float32Array(initialPositions), 3);
+    particleGeo.setAttribute('aPosFrom', attrFrom);
+    particleGeo.setAttribute('aPosTo', attrTo);
     particleGeo.setAttribute('aSeed', new THREE.BufferAttribute(seeds, 1));
-    particleGeo.setAttribute('aBand', new THREE.BufferAttribute(colorBands, 1));
+    particleGeo.setAttribute('aBand', new THREE.BufferAttribute(bands, 1));
+    particleGeo.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 2.38, 0), 12);
 
-    const particleMat = new THREE.ShaderMaterial({
-      uniforms: {
-        uTime: { value: 0 },
-        uMicLevel: { value: 0 },
-        uAgentLevel: { value: 0 },
-        uTurbulence: { value: presetRef.current.turbulence },
-        uUvWeight: { value: presetRef.current.ultravioletWeight },
-        uMagWeight: { value: presetRef.current.magentaWeight },
-        uLimeWeight: { value: presetRef.current.limeWeight },
-        uPixelRatio: { value: renderer.getPixelRatio() },
-        uRippleOrigin: { value: new THREE.Vector3(0, 2.45, 0) },
-        uRippleAge: { value: 10.0 },
-        uRippleColor: { value: new THREE.Color('#B8FF00') },
-      },
-      vertexShader: `
-        attribute float aSeed;
-        attribute float aBand;
-        uniform float uTime;
-        uniform float uMicLevel;
-        uniform float uAgentLevel;
-        uniform float uTurbulence;
-        uniform float uPixelRatio;
-        uniform vec3 uRippleOrigin;
-        uniform float uRippleAge;
-        varying float vBand;
-        varying float vEnergy;
-        varying float vRippleGlow;
+    const { material: particleMat, uniforms: particleUniforms } =
+      createEonParticleMaterial(pixelRatio);
+    const particlePoints = new THREE.Points(particleGeo, particleMat);
+    particlePoints.frustumCulled = false;
+    scene.add(particlePoints);
 
-        void main() {
-          vec3 p = position;
-          float energy = clamp(uMicLevel * 1.15 + uAgentLevel * 1.35, 0.0, 1.6);
+    let morphProgress = 1;
+    let activeFormation = presetRef.current.formation;
 
-          // Harmonic voice-reactive breathing & curl-like displacement
-          float phase = uTime * (1.2 + aSeed * 1.6) + aSeed * 6.2831;
-          vec3 centerVec = p - vec3(0.0, 2.45, 0.0);
-          float distFromCore = length(centerVec) + 0.001;
-          vec3 radialDir = centerVec / distFromCore;
+    triggerFormationMorphRef.current = (nextFormation: HologramFormation) => {
+      if (nextFormation === activeFormation) return;
+      const currentTarget = attrTo.array as Float32Array;
+      (attrFrom.array as Float32Array).set(currentTarget);
+      attrFrom.needsUpdate = true;
 
-          float wave = sin(distFromCore * 3.4 - uTime * 2.8 + aSeed * 6.2831);
-          p += radialDir * (wave * 0.08 * uTurbulence + energy * 0.34 * (0.4 + aSeed));
-          p.x += sin(phase + p.y * 1.8) * 0.06 * uTurbulence;
-          p.y += cos(phase + p.z * 1.5) * 0.06 * uTurbulence;
-          p.z += sin(phase * 0.8 + p.x * 1.6) * 0.06 * uTurbulence;
+      const nextBuf = getFormationBuffer(nextFormation);
+      (attrTo.array as Float32Array).set(nextBuf);
+      attrTo.needsUpdate = true;
 
-          // Collaborative shockwave ripple
-          float rippleGlow = 0.0;
-          if (uRippleAge < 2.6) {
-            float dRip = distance(p, uRippleOrigin);
-            float waveRadius = uRippleAge * 2.7;
-            float ring = exp(-pow((dRip - waveRadius) * 2.8, 2.0)) * (1.0 - uRippleAge / 2.6);
-            vec3 ripDir = normalize(p - uRippleOrigin + vec3(0.0001));
-            p += ripDir * ring * 0.45;
-            rippleGlow = ring;
-          }
-
-          vBand = aBand;
-          vEnergy = energy;
-          vRippleGlow = rippleGlow;
-
-          vec4 mvPosition = modelViewMatrix * vec4(p, 1.0);
-          float baseSize = mix(11.0, 23.0, aSeed) * (1.0 + energy * 0.48 + rippleGlow * 0.9);
-          gl_PointSize = clamp((baseSize * uPixelRatio) / max(-mvPosition.z, 1.2), 1.8, 24.0);
-          gl_Position = projectionMatrix * mvPosition;
-        }
-      `,
-      fragmentShader: `
-        uniform float uUvWeight;
-        uniform float uMagWeight;
-        uniform float uLimeWeight;
-        uniform vec3 uRippleColor;
-        varying float vBand;
-        varying float vEnergy;
-        varying float vRippleGlow;
-
-        void main() {
-          vec2 c = gl_PointCoord - vec2(0.5);
-          float r = length(c);
-          if (r > 0.5) discard;
-
-          float alpha = smoothstep(0.5, 0.04, r);
-          alpha = pow(alpha, 1.45);
-
-          vec3 colUv = vec3(0.616, 0.306, 0.867) * max(0.2, uUvWeight);
-          vec3 colMag = vec3(1.0, 0.165, 0.522) * max(0.15, uMagWeight);
-          vec3 colLime = vec3(0.722, 1.0, 0.0) * max(0.15, uLimeWeight);
-
-          vec3 col = mix(colUv, colMag, smoothstep(0.0, 0.65, vBand));
-          col = mix(col, colLime, smoothstep(0.55, 1.0, vBand));
-
-          // Brighten core & voice energy peaks
-          col += vec3(0.18, 0.12, 0.28) * vEnergy;
-          col = mix(col, uRippleColor * 1.45, clamp(vRippleGlow * 1.2, 0.0, 1.0));
-
-          gl_FragColor = vec4(col, alpha * (0.68 + vEnergy * 0.25 + vRippleGlow * 0.3));
-        }
-      `,
-      transparent: true,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    });
-
-    const particles = new THREE.Points(particleGeo, particleMat);
-    scene.add(particles);
-
-    // Invisible interaction sphere for raycasted collaborative ripples (layer 1)
-    const interactionSphere = new THREE.Mesh(
-      new THREE.SphereGeometry(2.55, 24, 24),
-      new THREE.MeshBasicMaterial({ visible: false })
-    );
-    interactionSphere.position.set(0, 2.45, 0);
-    interactionSphere.layers.set(1);
-    scene.add(interactionSphere);
-    _raycaster.layers.set(1);
-
-    // OrbitControls with damped motion & manual override tracking
-    const controls = new OrbitControls(camera, renderer.domElement);
-    controls.target.set(0, 2.2, 0);
-    controls.enableDamping = !isSoftwareGl;
-    controls.dampingFactor = 0.06;
-    controls.minDistance = 3.6;
-    controls.maxDistance = 13.5;
-    controls.maxPolarAngle = Math.PI * 0.495;
-    controls.enablePan = false;
-
-    let userInteracting = false;
-    let lastCameraPreset: CameraPreset = presetRef.current.cameraPreset;
-    let transitioningCamera = false;
-
-    controls.addEventListener('start', () => {
-      userInteracting = true;
-      transitioningCamera = false;
-    });
-    controls.addEventListener('end', () => {
-      userInteracting = false;
-    });
-
-    // Pointer click -> spawn collaborative particle ripple
-    let pointerDownPos = { x: 0, y: 0 };
-    const handlePointerDown = (e: PointerEvent) => {
-      pointerDownPos = { x: e.clientX, y: e.clientY };
+      morphProgress = 0;
+      particleUniforms.uMorphProgress.value = 0;
+      activeFormation = nextFormation;
     };
-    const handlePointerUp = (e: PointerEvent) => {
-      const dx = e.clientX - pointerDownPos.x;
-      const dy = e.clientY - pointerDownPos.y;
-      if (Math.hypot(dx, dy) > 8) return; // Ignore orbit drags
 
+    // 6-slot simultaneous ripple ring buffer
+    let nextRippleSlot = 0;
+    const rippleAges = new Float32Array(MAX_GPU_RIPPLES).fill(-1);
+    pushRippleRef.current = (x: number, y: number, z: number, colorHex: string) => {
+      const slot = nextRippleSlot % MAX_GPU_RIPPLES;
+      nextRippleSlot++;
+      rippleAges[slot] = 0;
+      particleUniforms.uRipples.value[slot].set(x, y, z, 0);
+      particleUniforms.uRippleColors.value[slot].set(colorHex || '#22D3EE');
+    };
+
+    // Hybrid Camera Controller
+    const cameraCtrl = new HybridCameraController(camera, renderer.domElement, isSoftwareGl, {
+      onLodChange: (tier) => onLodChangeRef.current?.(tier),
+      onManualOverride: () => onIdleOrbitInterruptedRef.current?.(),
+    });
+    cameraCtrl.applyPreset(presetRef.current.cameraPreset);
+    cameraCtrl.setIdleOrbit(settingsRef.current.idleOrbit);
+    cameraCtrl.setLocked(settingsRef.current.cameraLocked);
+    cameraCtrlRef.current = cameraCtrl;
+
+    cameraActionRef.current = {
+      applyPreset: (p) => cameraCtrl.applyPreset(p),
+      focusNode: (nodeId, dist) => {
+        const node = SPATIAL_NODES.find((n) => n.id === nodeId);
+        if (node) {
+          cameraCtrl.focusOnPoint(node.position, dist ?? 2.75);
+        }
+      },
+      resetCamera: () => {
+        onSelectNodeRef.current(null);
+        cameraCtrl.reset();
+      },
+      triggerCosmicEvent: (type) => {
+        cosmicDirector.triggerEvent(type);
+        return cosmicDirector.getLastEventLabel();
+      },
+    };
+
+    // GPU-gated Selective Bloom pipeline
+    const bloomPipeline = new SelectiveBloomPipeline(
+      renderer,
+      scene,
+      camera,
+      width,
+      height,
+      isSoftwareGl,
+      settingsRef.current.bloomEnabled && settingsRef.current.graphicsTier !== 'low'
+    );
+    bloomRef.current = bloomPipeline;
+
+    // Invisible interaction sphere for cosmic ripple spawning when tapping open space
+    const rippleHitSphere = new THREE.Mesh(
+      new THREE.SphereGeometry(4.4, 20, 16),
+      new THREE.MeshBasicMaterial({ visible: false, side: THREE.DoubleSide })
+    );
+    rippleHitSphere.position.set(0, 2.38, 0);
+    scene.add(rippleHitSphere);
+
+    // Raycaster & pointer drag-vs-tap arbitration
+    const raycaster = new THREE.Raycaster();
+    const pointerNdc = new THREE.Vector2();
+    let pointerDownX = 0;
+    let pointerDownY = 0;
+    let pointerDownActive = false;
+
+    const updatePointerNdc = (clientX: number, clientY: number) => {
       const rect = renderer.domElement.getBoundingClientRect();
-      _pointerNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-      _pointerNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
-      _raycaster.setFromCamera(_pointerNdc, camera);
-      const hits = _raycaster.intersectObject(interactionSphere, false);
+      pointerNdc.x = ((clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1;
+      pointerNdc.y = -((clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1;
+    };
+
+    const onPointerDown = (e: PointerEvent) => {
+      pointerDownX = e.clientX;
+      pointerDownY = e.clientY;
+      pointerDownActive = true;
+    };
+
+    let lastBeaconEmitMs = 0;
+    const onPointerMove = (e: PointerEvent) => {
+      if (isSoftwareGl || introCtrl.isActive()) return;
+      updatePointerNdc(e.clientX, e.clientY);
+      raycaster.setFromCamera(pointerNdc, camera);
+      const hits = raycaster.intersectObjects(cosmos.hitMeshes, false);
       if (hits.length > 0) {
-        const pt = hits[0].point;
-        onSpawnRippleRef.current({ x: pt.x, y: pt.y, z: pt.z });
+        const nodeId = hits[0].object.userData?.spatialNodeId as string | undefined;
+        cosmos.setHoveredNode(nodeId ?? null);
+        renderer.domElement.style.cursor = 'pointer';
+      } else {
+        cosmos.setHoveredNode(null);
+        renderer.domElement.style.cursor = settingsRef.current.cameraLocked ? 'default' : 'grab';
+      }
+
+      // Throttled 3D spatial presence beacon emission for collaborative room peers
+      const nowMs = performance.now();
+      if (onLocalCursorMoveRef.current && nowMs - lastBeaconEmitMs > 140) {
+        const sphereHits = raycaster.intersectObject(rippleHitSphere, false);
+        if (sphereHits.length > 0) {
+          lastBeaconEmitMs = nowMs;
+          const pt = sphereHits[0].point;
+          onLocalCursorMoveRef.current({ x: pt.x, y: pt.y, z: pt.z });
+        }
       }
     };
 
-    renderer.domElement.addEventListener('pointerdown', handlePointerDown);
-    renderer.domElement.addEventListener('pointerup', handlePointerUp);
+    const onPointerUp = (e: PointerEvent) => {
+      if (!pointerDownActive) return;
+      pointerDownActive = false;
+      if (introCtrl.isActive()) return;
+      const distMoved = Math.hypot(e.clientX - pointerDownX, e.clientY - pointerDownY);
+      if (distMoved > 8) return; // User was orbiting/panning camera
 
-    // ResizeObserver so sidebar/viewport layout stays razor sharp
-    const resizeObserver = new ResizeObserver(() => {
+      updatePointerNdc(e.clientX, e.clientY);
+      raycaster.setFromCamera(pointerNdc, camera);
+
+      // Layer 1 priority: Spatial Node selection & smooth focus
+      const nodeHits = raycaster.intersectObjects(cosmos.hitMeshes, false);
+      if (nodeHits.length > 0) {
+        const nodeId = nodeHits[0].object.userData?.spatialNodeId as string | undefined;
+        const node = cosmos.getNodeById(nodeId ?? null);
+        if (node) {
+          onSelectNodeRef.current(node);
+          cameraCtrl.focusOnPoint(node.position, 2.85);
+          pushRippleRef.current?.(node.position[0], node.position[1], node.position[2], node.colorHex);
+          return;
+        }
+      }
+
+      // Layer 2: Collaborative energy ripple in Neural Cosmos
+      const sphereHits = raycaster.intersectObject(rippleHitSphere, false);
+      if (sphereHits.length > 0) {
+        const pt = sphereHits[0].point;
+        const colorHex = smartRoomRef.current.bulbs.on
+          ? smartRoomRef.current.bulbs.colorHex
+          : '#22D3EE';
+        pushRippleRef.current?.(pt.x, pt.y, pt.z, colorHex);
+        onSpawnRippleRef.current({ x: pt.x, y: pt.y, z: pt.z, colorHex });
+      }
+    };
+
+    renderer.domElement.addEventListener('pointerdown', onPointerDown);
+    renderer.domElement.addEventListener('pointermove', onPointerMove);
+    renderer.domElement.addEventListener('pointerup', onPointerUp);
+
+    // ResizeObserver for crisp responsive viewport adaptation
+    const handleResize = () => {
       if (!container) return;
       const w = container.clientWidth || window.innerWidth;
       const h = container.clientHeight || window.innerHeight;
-      camera.aspect = w / h;
+      camera.aspect = w / Math.max(1, h);
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
-    });
+      bloomPipeline.setSize(w, h);
+    };
+    const resizeObserver = new ResizeObserver(handleResize);
     resizeObserver.observe(container);
 
-    if (!isSoftwareGl) {
-      renderer.compile(scene, camera);
-    }
-
-    const clock = new THREE.Clock();
-    let frameId = 0;
+    // Software WebGL fenceSync pacing helper
+    const gl = renderer.getContext() as WebGL2RenderingContext;
     let disposed = false;
-    let smoothedMic = 0;
-    let smoothedAgent = 0;
-    let lastAppliedRippleId = '';
-    let rippleElapsed = 10.0;
+    let rafId = 0;
+    let timerId = 0;
 
-    function afterDraw(cb: () => void) {
-      const gl = renderer.getContext() as WebGL2RenderingContext;
-      const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
-      gl.flush();
-      const poll = () => {
-        if (disposed) {
-          if (sync) gl.deleteSync(sync);
-          return;
-        }
-        const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
-        if (state === gl.UNSIGNALED) {
-          frameId = window.setTimeout(poll, 5);
-        } else {
-          if (sync) gl.deleteSync(sync);
-          frameId = window.setTimeout(cb, 80);
-        }
-      };
-      frameId = window.setTimeout(poll, 5);
-    }
-
-    function tick() {
+    const scheduleNext = (fn: () => void) => {
       if (disposed) return;
-
-      const dt = Math.min(clock.getDelta(), 0.08);
-      const elapsed = clock.getElapsedTime();
-      const activePreset = presetRef.current;
-      const activeRoom = smartRoomRef.current;
-
-      // Smooth audio levels
-      const rawLevels = audioLevelsRef.current;
-      const gain = activePreset.audioGain || 1.25;
-      smoothedMic = THREE.MathUtils.damp(smoothedMic, rawLevels.mic * gain, 10, dt);
-      smoothedAgent = THREE.MathUtils.damp(smoothedAgent, rawLevels.agent * gain, 12, dt);
-
-      // Sync collaborative ripples
-      const latestRipple = latestRippleRef.current;
-      if (latestRipple && latestRipple.id !== lastAppliedRippleId) {
-        lastAppliedRippleId = latestRipple.id;
-        rippleElapsed = 0;
-        particleMat.uniforms.uRippleOrigin.value.set(
-          latestRipple.x,
-          latestRipple.y,
-          latestRipple.z
-        );
-        _rippleColor.set(latestRipple.colorHex || '#B8FF00');
-        particleMat.uniforms.uRippleColor.value.copy(_rippleColor);
+      if (!isSoftwareGl) {
+        rafId = requestAnimationFrame(fn);
+        return;
       }
-      rippleElapsed = Math.min(10, rippleElapsed + dt);
-
-      // Morph particle target formation smoothly
-      const targetBuf = formationBuffers[activePreset.formation] || formationBuffers.nebula;
-      const morphAlpha = 1 - Math.exp(-3.4 * dt);
-      for (let i = 0; i < currentPositions.length; i++) {
-        currentPositions[i] += (targetBuf[i] - currentPositions[i]) * morphAlpha;
+      if (typeof gl.fenceSync === 'function') {
+        const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+        gl.flush();
+        const poll = () => {
+          if (disposed) {
+            if (sync) gl.deleteSync(sync);
+            return;
+          }
+          const status = sync ? gl.clientWaitSync(sync, 0, 0) : gl.ALREADY_SIGNALED;
+          if (status === gl.TIMEOUT_EXPIRED) {
+            timerId = window.setTimeout(poll, 24);
+          } else {
+            if (sync) gl.deleteSync(sync);
+            timerId = window.setTimeout(fn, 80);
+          }
+        };
+        timerId = window.setTimeout(poll, 32);
+      } else {
+        timerId = window.setTimeout(fn, 110);
       }
-      posAttr.needsUpdate = true;
+    };
 
-      // Update particle shader uniforms
-      particleMat.uniforms.uTime.value = elapsed * (activePreset.speed || 1.0);
-      particleMat.uniforms.uMicLevel.value = smoothedMic;
-      particleMat.uniforms.uAgentLevel.value = smoothedAgent;
-      particleMat.uniforms.uTurbulence.value = activePreset.turbulence;
-      particleMat.uniforms.uUvWeight.value = activePreset.ultravioletWeight;
-      particleMat.uniforms.uMagWeight.value = activePreset.magentaWeight;
-      particleMat.uniforms.uLimeWeight.value = activePreset.limeWeight;
-      particleMat.uniforms.uRippleAge.value = rippleElapsed;
+    const voiceDriver = new AvatarVoiceDriver();
+    const bulbColor = new THREE.Color(0x22d3ee);
+    let lastTime = performance.now();
+    let elapsed = 0;
+    let lastIntroUiReport = 0;
 
-      // Rotate particle cloud & gyroscopic rings with voice boost
-      const energyBoost = 1 + smoothedMic * 1.4 + smoothedAgent * 1.8;
-      particles.rotation.y += dt * 0.16 * (activePreset.speed || 1.0) * energyBoost;
-      emitter.outerRing.rotation.z += dt * 0.35 * energyBoost;
-      emitter.outerRing.rotation.y += dt * 0.18;
-      emitter.innerRing.rotation.z -= dt * 0.55 * energyBoost;
-      emitter.innerRing.rotation.x += dt * 0.24;
+    const tick = () => {
+      if (disposed) return;
+      const now = performance.now();
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+      lastTime = now;
 
-      // Sync Smart Room Bulb lighting directly into 3D studio rim light & emitter neon trim
-      const bulbOn = activeRoom.bulbs.on;
-      const bulbPower = bulbOn ? activeRoom.bulbs.brightness / 100 : 0.08;
-      _bulbColor.set(activeRoom.bulbs.colorHex || '#9D4EDD');
-      rimLight.color.lerp(_bulbColor, 1 - Math.exp(-6 * dt));
-      rimLight.intensity = THREE.MathUtils.damp(
-        rimLight.intensity,
-        (3.5 + bulbPower * 7.0) * (1 + smoothedAgent * 0.45),
-        8,
-        dt
-      );
-      emitter.neonTrimMat.emissive.lerp(_bulbColor, 1 - Math.exp(-6 * dt));
-      emitter.neonTrimMat.emissiveIntensity = 1.1 + bulbPower * 1.1 + smoothedAgent * 0.9;
-      emitter.acidAccentMat.emissiveIntensity = 0.95 + smoothedMic * 1.5;
-
-      // Update InstancedMesh orbital shards (zero GC)
-      for (let i = 0; i < SHARD_COUNT; i++) {
-        const m = shardOrbitMeta[i];
-        const a = m.phase + elapsed * m.speed * (0.7 + energyBoost * 0.25);
-        const r = m.radius + Math.sin(elapsed * 1.5 + m.phase) * 0.12 + smoothedAgent * 0.28;
-        _dummyObj.position.set(
-          Math.cos(a) * r,
-          m.yOffset + Math.sin(elapsed * 1.1 + i) * 0.14,
-          Math.sin(a) * r
-        );
-        _dummyObj.rotation.set(elapsed * 0.6 + i, elapsed * 0.9 + m.phase, 0);
-        const s = m.scale * (1 + smoothedMic * 0.35);
-        _dummyObj.scale.set(s, s * 1.4, s);
-        _dummyObj.updateMatrix();
-        shardMesh.setMatrixAt(i, _dummyObj.matrix);
+      if (document.hidden) {
+        scheduleNext(tick);
+        return;
       }
-      shardMesh.instanceMatrix.needsUpdate = true;
 
-      // Camera preset damping (cancels on user manual orbit)
-      if (activePreset.cameraPreset !== lastCameraPreset) {
-        lastCameraPreset = activePreset.cameraPreset;
-        transitioningCamera = true;
+      elapsed += dt;
+
+      const curPreset = presetRef.current;
+      const curRoom = smartRoomRef.current;
+      const curSettings = settingsRef.current;
+      const spectrum = audioSpectrumRef.current;
+      const avatarState = avatarStateRef.current;
+
+      // 0. Advance 7-second Awakening Intro Choreography if active
+      const introState = introCtrl.update(dt);
+      let lodTier: CameraLodTier = 'inspection';
+      if (introState.active) {
+        cameraCtrl.setImmediatePose(introState.cameraPos, introState.cameraTarget);
+        particlePoints.scale.setScalar(introState.particleSpreadMul);
+        if (now - lastIntroUiReport > 65) {
+          lastIntroUiReport = now;
+          onIntroProgressRef.current?.(introState.progress, introState.phaseLabel);
+        }
+        if (introState.shouldTriggerGreeting) {
+          onIntroGreetingCueRef.current?.();
+        }
+      } else {
+        if (introState.justCompleted) {
+          cameraCtrl.setImmediatePose(introState.cameraPos, introState.cameraTarget);
+          particlePoints.scale.setScalar(1);
+          onIntroProgressRef.current?.(1, 'Universe Ready');
+          onIntroCompleteRef.current?.();
+        }
+        // 1. Update Hybrid Camera & detect 3-tier LOD
+        lodTier = cameraCtrl.update(dt, curSettings.reducedMotion);
       }
-      if (!userInteracting && (transitioningCamera || activePreset.cameraPreset === 'orbit')) {
-        const target = getCameraTargetForPreset(activePreset.cameraPreset, elapsed);
-        const dampLambda = activePreset.cameraPreset === 'orbit' ? 3.5 : 5.2;
-        camera.position.x = THREE.MathUtils.damp(camera.position.x, target.pos.x, dampLambda, dt);
-        camera.position.y = THREE.MathUtils.damp(camera.position.y, target.pos.y, dampLambda, dt);
-        camera.position.z = THREE.MathUtils.damp(camera.position.z, target.pos.z, dampLambda, dt);
-        controls.target.x = THREE.MathUtils.damp(controls.target.x, target.look.x, dampLambda, dt);
-        controls.target.y = THREE.MathUtils.damp(controls.target.y, target.look.y, dampLambda, dt);
-        controls.target.z = THREE.MathUtils.damp(controls.target.z, target.look.z, dampLambda, dt);
-        if (
-          activePreset.cameraPreset !== 'orbit' &&
-          camera.position.distanceTo(target.pos) < 0.04
-        ) {
-          transitioningCamera = false;
+
+      // 2. Sync Smart Room bulb color & brightness into 3D studio lighting
+      if (curRoom.bulbs.on) {
+        bulbColor.set(curRoom.bulbs.colorHex || '#22D3EE');
+        const bFactor = Math.max(0.25, curRoom.bulbs.brightness / 100);
+        keyLight.color.lerp(bulbColor, 0.08);
+        keyLight.intensity = 1.6 + bFactor * 1.8;
+        particleUniforms.uBulbTint.value.lerp(bulbColor, 0.08);
+        particleUniforms.uBulbMix.value = 0.25 * bFactor;
+      } else {
+        keyLight.intensity = 1.1;
+        particleUniforms.uBulbMix.value = 0.0;
+      }
+
+      // 3. Advance GPU formation morph smoothly
+      if (morphProgress < 1) {
+        morphProgress = Math.min(1, morphProgress + dt * (curSettings.reducedMotion ? 2.5 : 1.15));
+        particleUniforms.uMorphProgress.value = morphProgress;
+      }
+
+      // 4. Advance 6-slot GPU ripple ring buffer ages
+      for (let i = 0; i < MAX_GPU_RIPPLES; i++) {
+        if (rippleAges[i] >= 0) {
+          rippleAges[i] += dt;
+          if (rippleAges[i] > 2.9) {
+            rippleAges[i] = -1;
+          }
+          particleUniforms.uRipples.value[i].w = rippleAges[i];
         }
       }
 
-      controls.update();
-      renderer.render(scene, camera);
+      // 5. Update GPU particle shader uniforms from real multi-band FFT
+      particleUniforms.uTime.value = elapsed;
+      particleUniforms.uTurbulence.value = curPreset.turbulence;
+      particleUniforms.uSpeed.value = curPreset.speed;
+      particleUniforms.uAudioGain.value = curPreset.audioGain * curSettings.fftSensitivity;
+      particleUniforms.uMicBass.value = spectrum.micBass;
+      particleUniforms.uMicMid.value = spectrum.micMid;
+      particleUniforms.uMicTreble.value = spectrum.micTreble;
+      particleUniforms.uAgentBass.value = spectrum.agentBass;
+      particleUniforms.uAgentMid.value = spectrum.agentMid;
+      particleUniforms.uAgentTreble.value = spectrum.agentTreble;
+      particleUniforms.uCyanWeight.value = curPreset.cyanWeight ?? 0.95;
+      particleUniforms.uUvWeight.value = curPreset.ultravioletWeight;
+      particleUniforms.uMagWeight.value = curPreset.magentaWeight;
+      particleUniforms.uLimeWeight.value = curPreset.limeWeight;
+      particleUniforms.uReducedMotion.value = curSettings.reducedMotion ? 1 : 0;
 
-      if (isSoftwareGl) {
-        afterDraw(tick);
-      } else {
-        frameId = requestAnimationFrame(tick);
-      }
-    }
+      // 6. Drive EON Avatar expressions strictly from real audio & state
+      const expr = voiceDriver.update(
+        dt,
+        elapsed,
+        avatarState,
+        spectrum,
+        curSettings.fftSensitivity,
+        curSettings.reducedMotion
+      );
+      avatarHandleRef.current?.update(
+        dt,
+        elapsed,
+        expr,
+        spectrum,
+        lodTier,
+        curRoom.bulbs.on ? curRoom.bulbs.colorHex : '#22D3EE',
+        curSettings.reducedMotion,
+        introState.reveal
+      );
 
-    tick();
+      // 7. Update Neural Cosmos spatial nodes, synaptic web & floor emitter
+      cosmos.update(
+        dt,
+        elapsed,
+        spectrum,
+        lodTier,
+        curSettings.reducedMotion,
+        introState.cosmosOpacityMul
+      );
+
+      // 8. Update Dynamic Cosmic Events, Content-Aware Visual Modes & Collaborative Peer Beacons
+      const audioEnergy = Math.max(spectrum.agent, spectrum.mic);
+      cosmicDirector.update(dt, elapsed, !introState.active, curSettings.reducedMotion);
+      visualModeCtrl.update(dt, elapsed, audioEnergy, curSettings.reducedMotion);
+      peerBeacons.update(dt, elapsed);
+
+      // 9. Render frame (Selective Bloom on GPU, direct render on software WebGL)
+      bloomPipeline.render();
+
+      scheduleNext(tick);
+    };
+
+    scheduleNext(tick);
 
     return () => {
       disposed = true;
-      cancelAnimationFrame(frameId);
-      clearTimeout(frameId);
+      cancelAnimationFrame(rafId);
+      window.clearTimeout(timerId);
       resizeObserver.disconnect();
-      controls.dispose();
-      renderer.domElement.removeEventListener('pointerdown', handlePointerDown);
-      renderer.domElement.removeEventListener('pointerup', handlePointerUp);
-      renderer.domElement.removeEventListener('webglcontextlost', handleContextLost);
-      renderer.domElement.removeEventListener('webglcontextrestored', handleContextRestored);
 
-      scene.traverse((obj) => {
-        if ((obj as THREE.Mesh).isMesh || (obj as THREE.Points).isPoints) {
-          const mesh = obj as THREE.Mesh;
-          mesh.geometry?.dispose();
-          if (Array.isArray(mesh.material)) {
-            mesh.material.forEach((m) => m.dispose());
-          } else {
-            mesh.material?.dispose();
-          }
-        }
-      });
-      shadowTex.dispose();
-      floorTex.dispose();
-      envTarget.dispose();
+      renderer.domElement.removeEventListener('pointerdown', onPointerDown);
+      renderer.domElement.removeEventListener('pointermove', onPointerMove);
+      renderer.domElement.removeEventListener('pointerup', onPointerUp);
+
+      cameraActionRef.current = null;
+      triggerFormationMorphRef.current = null;
+      pushRippleRef.current = null;
+      cosmosRef.current = null;
+      cosmicDirectorRef.current = null;
+      visualModeCtrlRef.current = null;
+      peerBeaconsRef.current = null;
+      introCtrlRef.current = null;
+      cameraCtrlRef.current = null;
+      bloomRef.current = null;
+      sceneRef.current = null;
+
+      avatarHandleRef.current?.dispose();
+      avatarHandleRef.current = null;
+      cosmos.dispose();
+      cosmicDirector.dispose();
+      visualModeCtrl.dispose();
+      peerBeacons.dispose();
+      cameraCtrl.dispose();
+      bloomPipeline.dispose();
+
+      particleGeo.dispose();
+      particleMat.dispose();
+      rippleHitSphere.geometry.dispose();
+      (rippleHitSphere.material as THREE.Material).dispose();
+      envRT?.dispose();
+
       renderer.dispose();
+      if (renderer.domElement.parentNode === container) {
+        container.removeChild(renderer.domElement);
+      }
     };
-  }, [audioLevelsRef, latestRippleRef]);
+  }, [audioSpectrumRef, avatarStateRef, cameraActionRef]);
 
-  return (
-    <div className="relative w-full h-full overflow-hidden bg-[#07060D]">
-      <div
-        ref={mountRef}
-        className="w-full h-full cursor-grab active:cursor-grabbing"
-        aria-label="HELLO BRO 3D Voice-Reactive Holographic Particle Canvas"
-      />
-      {contextLost && (
-        <div className="absolute inset-0 flex flex-col items-center justify-center bg-[#07060D] text-center p-6">
-          <div className="w-24 h-24 rounded-full border-2 border-[#9D4EDD] flex items-center justify-center mb-4">
-            <div className="w-12 h-12 rounded-full border border-[#B8FF00]" />
-          </div>
-          <h2 className="font-display text-xl font-semibold text-[#F4F3FA]">
-            3D Viewport Paused
-          </h2>
-          <p className="text-sm text-[#9A94B8] max-w-sm mt-2">
-            WebGL rendering is temporarily unavailable. Voice, Smart Room, and Google Calendar controls remain fully active.
-          </p>
-        </div>
-      )}
-    </div>
-  );
+  return <div ref={mountRef} className="w-full h-full relative select-none touch-none" />;
 };

@@ -14,7 +14,7 @@ import type {
   HabitEvent,
   LearnedRoutine,
   TaskItem,
-} from '../types/hellobro';
+} from '../types/eon';
 
 interface AdaptiveBrainPanelProps {
   preferences: AdaptivePreference[];
@@ -22,7 +22,11 @@ interface AdaptiveBrainPanelProps {
   routines: LearnedRoutine[];
   tasks: TaskItem[];
   events: CalendarEventItem[];
-  onAddPreference: (key: string, value: string, category: AdaptivePreference['category']) => Promise<void>;
+  onAddPreference: (
+    key: string,
+    value: string,
+    category: AdaptivePreference['category']
+  ) => Promise<void>;
   onDeletePreference: (id: string) => Promise<void>;
   onSaveRoutine: (routine: Omit<LearnedRoutine, 'id' | 'runCount'>) => Promise<void>;
   onClose: () => void;
@@ -103,7 +107,7 @@ export const AdaptiveBrainPanel: React.FC<AdaptiveBrainPanelProps> = ({
         bulbs: {
           on: true,
           brightness: 72,
-          colorHex: s.bulbColorHex || '#9D4EDD',
+          colorHex: s.bulbColorHex || '#22D3EE',
           sceneName: s.name,
         },
       },
@@ -122,23 +126,23 @@ export const AdaptiveBrainPanel: React.FC<AdaptiveBrainPanelProps> = ({
   };
 
   return (
-    <div className="absolute inset-y-4 left-4 z-30 w-[calc(100%-2rem)] max-w-[580px] rounded-xl bg-[#100E1B] border border-[#9D4EDD]/35 shadow-2xl flex flex-col overflow-hidden">
+    <div className="absolute inset-y-4 left-4 z-30 w-[calc(100%-2rem)] max-w-[580px] rounded-xl bg-[#0C0E18] border border-[#22D3EE]/30 shadow-2xl flex flex-col overflow-hidden">
       {/* Header */}
-      <div className="px-5 py-4 border-b border-[#9D4EDD]/20 flex items-center justify-between gap-3">
+      <div className="px-5 py-4 border-b border-white/10 flex items-center justify-between gap-3">
         <div>
-          <h2 className="font-display text-lg font-semibold text-[#F4F3FA] flex items-center gap-2">
-            <Brain className="w-5 h-5 text-[#B8FF00]" />
-            Voice-Adaptive Learning Brain
+          <h2 className="font-display text-lg font-semibold text-[#F2F5FA] flex items-center gap-2">
+            <Brain className="w-5 h-5 text-[#22D3EE]" />
+            EON Adaptive Cortex
           </h2>
-          <p className="text-xs text-[#9A94B8]">
-            Alexa-style habit memory · High Thinking schedule & routine synthesizer
+          <p className="text-xs text-[#8E9BB2]">
+            Persistent habit memory · High Thinking schedule & routine synthesizer
           </p>
         </div>
         <button
           type="button"
           onClick={onClose}
           aria-label="Close Adaptive Brain"
-          className="p-1.5 rounded-md text-[#9A94B8] hover:text-[#F4F3FA] hover:bg-[#181529]"
+          className="p-1.5 rounded-md text-[#8E9BB2] hover:text-[#F2F5FA] hover:bg-[#141827]"
         >
           <X className="w-4 h-4" />
         </button>
@@ -148,52 +152,56 @@ export const AdaptiveBrainPanel: React.FC<AdaptiveBrainPanelProps> = ({
         {/* Deep Thinking Routine & Day Optimizer */}
         <form
           onSubmit={handleRunHighThinking}
-          className="p-4 rounded-lg bg-[#181529] border border-[#9D4EDD]/25 space-y-3"
+          className="p-4 rounded-lg bg-[#141827] border border-white/10 space-y-3"
         >
           <div className="flex items-center justify-between">
-            <div className="text-sm font-semibold text-[#F4F3FA]">
+            <div className="text-sm font-semibold text-[#F2F5FA]">
               Deep Thinking Schedule & Routine Optimizer
             </div>
-            <span className="text-[11px] text-[#B8FF00] font-mono-tabular">Thinking: High</span>
+            <span className="text-[11px] text-[#22D3EE] font-mono-tabular">Thinking: High</span>
           </div>
           <textarea
             rows={2}
             value={goalPrompt}
             onChange={(e) => setGoalPrompt(e.target.value)}
-            placeholder="Optional focus (e.g. 'Optimize my evening around deep coding and a gym break, and suggest two new voice routines')..."
-            className="w-full p-2.5 rounded-md bg-[#100E1B] border border-[#9D4EDD]/25 text-xs text-[#F4F3FA] placeholder:text-[#9A94B8]/70 focus:outline-none focus:border-[#B8FF00]"
+            placeholder="Optional focus (e.g. 'Optimize my evening around deep research and a calm wind-down, and propose two voice routines')..."
+            className="w-full p-2.5 rounded-md bg-[#0C0E18] border border-white/12 text-xs text-[#F2F5FA] placeholder:text-[#8E9BB2]/70 focus:outline-none focus:border-[#22D3EE]"
           />
           <button
             type="submit"
             disabled={analyzing}
-            className="w-full h-9 rounded-lg bg-[#B8FF00] hover:bg-[#ccff33] disabled:opacity-60 text-[#07060D] text-xs font-semibold flex items-center justify-center gap-2 transition-colors"
+            className="w-full h-9 rounded-lg bg-[#22D3EE] hover:bg-[#67E8F9] disabled:opacity-60 text-[#05060B] text-xs font-semibold flex items-center justify-center gap-2 transition-colors"
           >
             <Sparkles className="w-4 h-4" />
-            {analyzing ? 'Deep Thinking on Your Habits & Schedule...' : 'Analyze Habits & Generate Routines'}
+            {analyzing
+              ? 'Synthesizing Your Habits & Schedule...'
+              : 'Analyze Habits & Generate Routines'}
           </button>
-          {error && <p className="text-xs text-[#FF2A85]">{error}</p>}
+          {error && <p className="text-xs text-[#E040A0]">{error}</p>}
         </form>
 
         {/* High Thinking Results */}
         {analysis && (
           <div className="space-y-4">
-            <div className="p-4 rounded-lg bg-[#151226] border border-[#B8FF00]/35 space-y-2">
-              <div className="text-xs font-semibold text-[#B8FF00]">HELLO BRO Brief</div>
-              <p className="text-sm text-[#F4F3FA] leading-relaxed">{analysis.summary}</p>
+            <div className="p-4 rounded-lg bg-[#101424] border border-[#22D3EE]/35 space-y-2">
+              <div className="text-xs font-semibold text-[#22D3EE]">EON Synthesis Brief</div>
+              <p className="text-sm text-[#F2F5FA] leading-relaxed">{analysis.summary}</p>
             </div>
 
             {analysis.dayPlan?.length > 0 && (
               <div className="space-y-2">
-                <h3 className="text-xs font-semibold text-[#F4F3FA]">Adaptive Day Plan</h3>
+                <h3 className="text-xs font-semibold text-[#F2F5FA]">Adaptive Day Plan</h3>
                 <div className="space-y-2">
                   {analysis.dayPlan.map((block, idx) => (
                     <div
                       key={idx}
-                      className="p-3 rounded-lg bg-[#181529] border border-[#9D4EDD]/20 space-y-1"
+                      className="p-3 rounded-lg bg-[#141827] border border-white/10 space-y-1"
                     >
-                      <div className="text-xs font-mono-tabular text-[#B8FF00]">{block.timeWindow}</div>
-                      <div className="text-sm font-medium text-[#F4F3FA]">{block.focus}</div>
-                      <div className="text-xs text-[#9A94B8]">{block.roomSuggestion}</div>
+                      <div className="text-xs font-mono-tabular text-[#22D3EE]">
+                        {block.timeWindow}
+                      </div>
+                      <div className="text-sm font-medium text-[#F2F5FA]">{block.focus}</div>
+                      <div className="text-xs text-[#8E9BB2]">{block.roomSuggestion}</div>
                     </div>
                   ))}
                 </div>
@@ -202,19 +210,19 @@ export const AdaptiveBrainPanel: React.FC<AdaptiveBrainPanelProps> = ({
 
             {analysis.suggestedRoutines?.length > 0 && (
               <div className="space-y-2">
-                <h3 className="text-xs font-semibold text-[#F4F3FA]">Proposed Voice Routines</h3>
+                <h3 className="text-xs font-semibold text-[#F2F5FA]">Proposed Voice Routines</h3>
                 <div className="space-y-2.5">
                   {analysis.suggestedRoutines.map((r, idx) => {
                     const adopted = savedRoutineNames.has(r.name);
                     return (
                       <div
                         key={idx}
-                        className="p-3.5 rounded-lg bg-[#181529] border border-[#9D4EDD]/25 space-y-2"
+                        className="p-3.5 rounded-lg bg-[#141827] border border-white/12 space-y-2"
                       >
                         <div className="flex items-start justify-between gap-2">
                           <div>
-                            <div className="text-sm font-semibold text-[#F4F3FA]">{r.name}</div>
-                            <div className="text-xs text-[#FF2A85] font-mono-tabular">
+                            <div className="text-sm font-semibold text-[#F2F5FA]">{r.name}</div>
+                            <div className="text-xs text-[#E040A0] font-mono-tabular">
                               "{r.triggerPhrase}"
                             </div>
                           </div>
@@ -224,14 +232,14 @@ export const AdaptiveBrainPanel: React.FC<AdaptiveBrainPanelProps> = ({
                             onClick={() => handleAdoptSuggestedRoutine(r)}
                             className={`px-3 py-1.5 rounded-md text-xs font-semibold whitespace-nowrap shrink-0 ${
                               adopted
-                                ? 'bg-[#251E42] text-[#B8FF00]'
-                                : 'bg-[#9D4EDD] hover:bg-[#8B3FD4] text-white'
+                                ? 'bg-[#172038] text-[#22D3EE]'
+                                : 'bg-[#8B5CF6] hover:bg-[#7C3AED] text-white'
                             }`}
                           >
                             {adopted ? 'Added to Deck' : 'Save Routine'}
                           </button>
                         </div>
-                        <p className="text-xs text-[#9A94B8]">{r.description}</p>
+                        <p className="text-xs text-[#8E9BB2]">{r.description}</p>
                       </div>
                     );
                   })}
@@ -241,21 +249,21 @@ export const AdaptiveBrainPanel: React.FC<AdaptiveBrainPanelProps> = ({
 
             {analysis.learnedInsights?.length > 0 && (
               <div className="space-y-2">
-                <h3 className="text-xs font-semibold text-[#F4F3FA]">New Patterns Detected</h3>
+                <h3 className="text-xs font-semibold text-[#F2F5FA]">New Patterns Detected</h3>
                 <div className="space-y-1.5">
                   {analysis.learnedInsights.map((ins, idx) => (
                     <div
                       key={idx}
-                      className="p-2.5 rounded-lg bg-[#181529] border border-[#9D4EDD]/20 flex items-center justify-between gap-2"
+                      className="p-2.5 rounded-lg bg-[#141827] border border-white/10 flex items-center justify-between gap-2"
                     >
                       <div className="text-xs">
-                        <span className="font-semibold text-[#F4F3FA]">{ins.key}:</span>{' '}
-                        <span className="text-[#9A94B8]">{ins.value}</span>
+                        <span className="font-semibold text-[#F2F5FA]">{ins.key}:</span>{' '}
+                        <span className="text-[#8E9BB2]">{ins.value}</span>
                       </div>
                       <button
                         type="button"
                         onClick={() => onAddPreference(ins.key, ins.value, ins.category || 'vibe')}
-                        className="text-xs text-[#B8FF00] hover:underline whitespace-nowrap shrink-0"
+                        className="text-xs text-[#22D3EE] hover:underline whitespace-nowrap shrink-0"
                       >
                         Remember
                       </button>
@@ -268,10 +276,10 @@ export const AdaptiveBrainPanel: React.FC<AdaptiveBrainPanelProps> = ({
         )}
 
         {/* Learned Preferences Memory */}
-        <section className="space-y-2.5 pt-2 border-t border-[#9D4EDD]/20">
+        <section className="space-y-2.5 pt-2 border-t border-white/10">
           <div className="flex items-center justify-between">
-            <h3 className="text-xs font-semibold text-[#F4F3FA]">Learned Memory</h3>
-            <span className="text-xs text-[#9A94B8] font-mono-tabular">
+            <h3 className="text-xs font-semibold text-[#F2F5FA]">Learned Memory</h3>
+            <span className="text-xs text-[#8E9BB2] font-mono-tabular">
               {preferences.length} traits
             </span>
           </div>
@@ -282,19 +290,19 @@ export const AdaptiveBrainPanel: React.FC<AdaptiveBrainPanelProps> = ({
               value={prefKey}
               onChange={(e) => setPrefKey(e.target.value)}
               placeholder="Trait (e.g. Study Temp)"
-              className="w-36 h-8 px-2.5 rounded-md bg-[#181529] border border-[#9D4EDD]/20 text-xs text-[#F4F3FA]"
+              className="w-36 h-8 px-2.5 rounded-md bg-[#141827] border border-white/12 text-xs text-[#F2F5FA]"
             />
             <input
               type="text"
               value={prefVal}
               onChange={(e) => setPrefVal(e.target.value)}
               placeholder="Preference value..."
-              className="flex-1 min-w-0 h-8 px-2.5 rounded-md bg-[#181529] border border-[#9D4EDD]/20 text-xs text-[#F4F3FA]"
+              className="flex-1 min-w-0 h-8 px-2.5 rounded-md bg-[#141827] border border-white/12 text-xs text-[#F2F5FA]"
             />
             <select
               value={prefCat}
               onChange={(e) => setPrefCat(e.target.value as AdaptivePreference['category'])}
-              className="h-8 px-2 rounded-md bg-[#181529] border border-[#9D4EDD]/20 text-xs text-[#F4F3FA]"
+              className="h-8 px-2 rounded-md bg-[#141827] border border-white/12 text-xs text-[#F2F5FA]"
             >
               <option value="room">Room</option>
               <option value="schedule">Schedule</option>
@@ -304,7 +312,7 @@ export const AdaptiveBrainPanel: React.FC<AdaptiveBrainPanelProps> = ({
             <button
               type="submit"
               disabled={!prefKey.trim() || !prefVal.trim()}
-              className="h-8 px-2.5 rounded-md bg-[#9D4EDD] disabled:opacity-50 text-white text-xs font-medium"
+              className="h-8 px-2.5 rounded-md bg-[#8B5CF6] disabled:opacity-50 text-white text-xs font-medium"
             >
               <Plus className="w-3.5 h-3.5" />
             </button>
@@ -314,19 +322,19 @@ export const AdaptiveBrainPanel: React.FC<AdaptiveBrainPanelProps> = ({
             {preferences.map((pref) => (
               <div
                 key={pref.id}
-                className="p-2.5 rounded-lg bg-[#181529] border border-[#9D4EDD]/20 flex items-center justify-between gap-2"
+                className="p-2.5 rounded-lg bg-[#141827] border border-white/10 flex items-center justify-between gap-2"
               >
                 <div className="min-w-0">
-                  <div className="text-xs font-medium text-[#F4F3FA]">
-                    {pref.key} <span className="text-[#9A94B8]">· {pref.category}</span>
+                  <div className="text-xs font-medium text-[#F2F5FA]">
+                    {pref.key} <span className="text-[#8E9BB2]">· {pref.category}</span>
                   </div>
-                  <div className="text-xs text-[#9A94B8] truncate">{pref.value}</div>
+                  <div className="text-xs text-[#8E9BB2] truncate">{pref.value}</div>
                 </div>
                 <button
                   type="button"
                   onClick={() => onDeletePreference(pref.id)}
                   aria-label={`Forget ${pref.key}`}
-                  className="p-1 text-[#9A94B8] hover:text-[#FF2A85]"
+                  className="p-1 text-[#8E9BB2] hover:text-[#E040A0]"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                 </button>
@@ -336,25 +344,25 @@ export const AdaptiveBrainPanel: React.FC<AdaptiveBrainPanelProps> = ({
         </section>
 
         {/* Recent Observed Habits */}
-        <section className="space-y-2 pt-2 border-t border-[#9D4EDD]/20">
+        <section className="space-y-2 pt-2 border-t border-white/10">
           <div className="flex items-center justify-between text-xs">
-            <span className="font-semibold text-[#F4F3FA] flex items-center gap-1.5">
-              <Clock className="w-3.5 h-3.5 text-[#9D4EDD]" />
+            <span className="font-semibold text-[#F2F5FA] flex items-center gap-1.5">
+              <Clock className="w-3.5 h-3.5 text-[#8B5CF6]" />
               Observed Activity Log
             </span>
-            <span className="text-[#9A94B8] font-mono-tabular">{habits.length} events</span>
+            <span className="text-[#8E9BB2] font-mono-tabular">{habits.length} events</span>
           </div>
           <div className="space-y-1.5">
             {habits.slice(0, 8).map((h) => (
               <div
                 key={h.id}
-                className="px-3 py-2 rounded-md bg-[#151226] text-xs flex items-center justify-between gap-2"
+                className="px-3 py-2 rounded-md bg-[#101424] text-xs flex items-center justify-between gap-2"
               >
-                <div className="truncate text-[#F4F3FA]">
+                <div className="truncate text-[#F2F5FA]">
                   {h.action}
-                  {h.detail ? <span className="text-[#9A94B8]"> · {h.detail}</span> : null}
+                  {h.detail ? <span className="text-[#8E9BB2]"> · {h.detail}</span> : null}
                 </div>
-                <span className="text-[11px] text-[#9A94B8] font-mono-tabular shrink-0">
+                <span className="text-[11px] text-[#8E9BB2] font-mono-tabular shrink-0">
                   {new Date(h.timestamp).toLocaleTimeString(undefined, {
                     hour: 'numeric',
                     minute: '2-digit',

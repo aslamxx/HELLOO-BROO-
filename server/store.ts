@@ -1,4 +1,5 @@
 import fs from 'fs';
+import fsp from 'fs/promises';
 import path from 'path';
 import type {
   AdaptivePreference,
@@ -7,167 +8,189 @@ import type {
   LearnedRoutine,
   Participant,
   SmartRoomState,
-} from '../src/types/hellobro.ts';
+} from '../src/types/eon.ts';
 
-const DATA_FILE = path.resolve(process.cwd(), '.hellobro-store.json');
+const EON_DATA_FILE = path.resolve(process.cwd(), '.helloeon-store.json');
+const LEGACY_DATA_FILE = path.resolve(process.cwd(), '.hellobro-store.json');
 
 export const DEFAULT_SMART_ROOM: SmartRoomState = {
   ac: { on: true, tempC: 22, mode: 'cool' },
   projector: { on: false, source: 'HDMI 1', ambientSync: true },
-  bulbs: { on: true, brightness: 78, colorHex: '#9D4EDD', sceneName: 'Ultraviolet' },
+  bulbs: { on: true, brightness: 76, colorHex: '#22D3EE', sceneName: 'Electric Cyan' },
   plugs: { geyserOn: false, deskRigOn: true, autoOffMins: 45 },
 };
 
 export const DEFAULT_PRESETS: HologramPreset[] = [
   {
+    id: 'eon-neural-cosmos',
+    name: 'Neural Cosmos',
+    creator: 'EON',
+    formation: 'eon_constellation',
+    cyanWeight: 1.0,
+    ultravioletWeight: 0.86,
+    magentaWeight: 0.42,
+    limeWeight: 0.25,
+    turbulence: 0.36,
+    audioGain: 1.35,
+    speed: 0.95,
+    cameraPreset: 'hero',
+    bulbColorHex: '#22D3EE',
+    createdAt: '2026-11-28T00:00:00.000Z',
+  },
+  {
     id: 'ultraviolet-pulse',
-    name: 'Ultraviolet Pulse',
-    creator: 'HELLO BRO',
+    name: 'Ultraviolet Nebula',
+    creator: 'EON',
     formation: 'nebula',
-    ultravioletWeight: 0.9,
-    magentaWeight: 0.65,
-    limeWeight: 0.45,
-    turbulence: 0.45,
+    cyanWeight: 0.72,
+    ultravioletWeight: 0.95,
+    magentaWeight: 0.55,
+    limeWeight: 0.28,
+    turbulence: 0.44,
     audioGain: 1.35,
     speed: 1.0,
     cameraPreset: 'hero',
-    bulbColorHex: '#9D4EDD',
-    createdAt: '2026-11-27T08:00:00.000Z',
-  },
-  {
-    id: 'acid-helix',
-    name: 'Acid Helix',
-    creator: 'HELLO BRO',
-    formation: 'helix',
-    ultravioletWeight: 0.55,
-    magentaWeight: 0.35,
-    limeWeight: 1.0,
-    turbulence: 0.32,
-    audioGain: 1.5,
-    speed: 1.25,
-    cameraPreset: 'hero',
-    bulbColorHex: '#B8FF00',
-    createdAt: '2026-11-27T08:05:00.000Z',
-  },
-  {
-    id: 'magenta-vortex',
-    name: 'Magenta Vortex',
-    creator: 'HELLO BRO',
-    formation: 'vortex',
-    ultravioletWeight: 0.6,
-    magentaWeight: 1.0,
-    limeWeight: 0.3,
-    turbulence: 0.72,
-    audioGain: 1.65,
-    speed: 1.4,
-    cameraPreset: 'top',
-    bulbColorHex: '#FF2A85',
-    createdAt: '2026-11-27T08:10:00.000Z',
+    bulbColorHex: '#8B5CF6',
+    createdAt: '2026-11-28T00:02:00.000Z',
   },
   {
     id: 'neural-torus',
     name: 'Neural Torus',
-    creator: 'HELLO BRO',
+    creator: 'EON',
     formation: 'torus',
-    ultravioletWeight: 0.85,
-    magentaWeight: 0.75,
-    limeWeight: 0.65,
+    cyanWeight: 0.88,
+    ultravioletWeight: 0.82,
+    magentaWeight: 0.58,
+    limeWeight: 0.35,
     turbulence: 0.28,
-    audioGain: 1.2,
+    audioGain: 1.25,
     speed: 0.9,
     cameraPreset: 'closeup',
-    bulbColorHex: '#9D4EDD',
-    createdAt: '2026-11-27T08:15:00.000Z',
+    bulbColorHex: '#8B5CF6',
+    createdAt: '2026-11-28T00:05:00.000Z',
+  },
+  {
+    id: 'synaptic-helix',
+    name: 'Synaptic Helix',
+    creator: 'EON',
+    formation: 'helix',
+    cyanWeight: 0.92,
+    ultravioletWeight: 0.6,
+    magentaWeight: 0.35,
+    limeWeight: 0.75,
+    turbulence: 0.3,
+    audioGain: 1.45,
+    speed: 1.15,
+    cameraPreset: 'hero',
+    bulbColorHex: '#B4F82A',
+    createdAt: '2026-11-28T00:08:00.000Z',
+  },
+  {
+    id: 'magenta-vortex',
+    name: 'Event Horizon Vortex',
+    creator: 'EON',
+    formation: 'vortex',
+    cyanWeight: 0.65,
+    ultravioletWeight: 0.75,
+    magentaWeight: 0.95,
+    limeWeight: 0.22,
+    turbulence: 0.68,
+    audioGain: 1.55,
+    speed: 1.3,
+    cameraPreset: 'top',
+    bulbColorHex: '#E040A0',
+    createdAt: '2026-11-28T00:10:00.000Z',
   },
   {
     id: 'pulse-matrix',
-    name: 'Pulse Matrix',
-    creator: 'HELLO BRO',
+    name: 'Spatial Lattice',
+    creator: 'EON',
     formation: 'matrix',
-    ultravioletWeight: 0.7,
-    magentaWeight: 0.45,
-    limeWeight: 0.95,
+    cyanWeight: 0.95,
+    ultravioletWeight: 0.68,
+    magentaWeight: 0.32,
+    limeWeight: 0.62,
     turbulence: 0.18,
-    audioGain: 1.4,
+    audioGain: 1.35,
     speed: 0.85,
-    cameraPreset: 'orbit',
+    cameraPreset: 'overview',
     bulbColorHex: '#22D3EE',
-    createdAt: '2026-11-27T08:20:00.000Z',
+    createdAt: '2026-11-28T00:12:00.000Z',
   },
 ];
 
 export const DEFAULT_PREFERENCES: AdaptivePreference[] = [
   {
     id: 'pref-1',
-    key: 'Deep Work AC Temp',
+    key: 'Deep Focus AC Temp',
     value: '21°C Cool mode',
     category: 'room',
     confidence: 0.88,
-    updatedAt: '2026-11-27T18:00:00.000Z',
+    updatedAt: '2026-11-28T00:00:00.000Z',
   },
   {
     id: 'pref-2',
-    key: 'Voice Vibe',
-    value: 'Chill Gen Z hype — concise & witty',
+    key: 'Voice Presence',
+    value: 'Calm, warm, deep cinematic feminine register (Kore)',
     category: 'voice',
-    confidence: 0.95,
-    updatedAt: '2026-11-27T18:00:00.000Z',
+    confidence: 0.96,
+    updatedAt: '2026-11-28T00:00:00.000Z',
   },
   {
     id: 'pref-3',
-    key: 'Peak Creative Hours',
+    key: 'Peak Focus Window',
     value: '8:00 PM – 11:30 PM',
     category: 'schedule',
-    confidence: 0.82,
-    updatedAt: '2026-11-27T18:00:00.000Z',
+    confidence: 0.84,
+    updatedAt: '2026-11-28T00:00:00.000Z',
   },
 ];
 
 export const DEFAULT_ROUTINES: LearnedRoutine[] = [
   {
     id: 'routine-lock-in',
-    name: 'Lock In Mode',
-    triggerPhrase: 'Hello Bro, lock in',
-    description: 'AC 21°C Cool, Desk Rig on, Ultraviolet lights at 65%, Neural Torus core.',
-    presetId: 'neural-torus',
+    name: 'Deep Intelligence Focus',
+    triggerPhrase: 'Hello Eon, initiate focus mode',
+    description: 'AC 21°C Cool, Desk Rig on, Electric Cyan lighting at 65%, Neural Cosmos core.',
+    presetId: 'eon-neural-cosmos',
     devicePatch: {
       ac: { on: true, tempC: 21, mode: 'cool' },
       projector: { on: false, source: 'HDMI 1', ambientSync: false },
-      bulbs: { on: true, brightness: 65, colorHex: '#9D4EDD', sceneName: 'Ultraviolet' },
+      bulbs: { on: true, brightness: 65, colorHex: '#22D3EE', sceneName: 'Electric Cyan' },
       plugs: { geyserOn: false, deskRigOn: true, autoOffMins: 90 },
     },
-    focusNote: 'Queue high-priority tasks and silence distractions for 90 minutes.',
+    focusNote: 'Prioritize deep work blocks and silence visual clutter for 90 minutes.',
     isAiSuggested: false,
     runCount: 4,
   },
   {
     id: 'routine-movie',
-    name: 'Movie Night',
-    triggerPhrase: 'Hello Bro, cinema vibe',
+    name: 'Cinema Observatory',
+    triggerPhrase: 'Hello Eon, cinema atmosphere',
     description: 'Projector on Cast with ambient sync, dim Magenta glow at 22%, AC 22°C Eco.',
     presetId: 'magenta-vortex',
     devicePatch: {
       ac: { on: true, tempC: 22, mode: 'eco' },
       projector: { on: true, source: 'Cast', ambientSync: true },
-      bulbs: { on: true, brightness: 22, colorHex: '#FF2A85', sceneName: 'Magenta' },
+      bulbs: { on: true, brightness: 22, colorHex: '#E040A0', sceneName: 'Controlled Magenta' },
     },
-    focusNote: 'Wrap up pending tasks and switch room to low-glare cinema lighting.',
+    focusNote: 'Wrap up open tasks and transition the room into low-glare cinema lighting.',
     isAiSuggested: false,
     runCount: 2,
   },
   {
     id: 'routine-morning',
-    name: 'Morning Reset',
-    triggerPhrase: 'Hello Bro, wake up the room',
-    description: 'Geyser on for 25 mins, Acid Lime energy lights at 90%, Acid Helix formation.',
-    presetId: 'acid-helix',
+    name: 'Morning Awakening',
+    triggerPhrase: 'Hello Eon, morning briefing',
+    description: 'Geyser on for 25 mins, crisp Cyan-Lime lighting at 88%, Synaptic Helix formation.',
+    presetId: 'synaptic-helix',
     devicePatch: {
       ac: { on: false, tempC: 24, mode: 'eco' },
       projector: { on: false, source: 'HDMI 1', ambientSync: false },
-      bulbs: { on: true, brightness: 90, colorHex: '#B8FF00', sceneName: 'Acid Lime' },
+      bulbs: { on: true, brightness: 88, colorHex: '#B4F82A', sceneName: 'Neon Lime' },
       plugs: { geyserOn: true, deskRigOn: true, autoOffMins: 25 },
     },
-    focusNote: 'Review today’s Google Calendar blocks and top 3 Google Tasks.',
+    focusNote: 'Review today’s Google Calendar events and top three Google Tasks.',
     isAiSuggested: true,
     runCount: 3,
   },
@@ -187,34 +210,78 @@ export interface ActiveRoomData {
   smartRoom: SmartRoomState;
 }
 
-class HelloBroStore {
+class HelloEonStore {
   private data: PersistedData;
   private rooms: Map<string, ActiveRoomData> = new Map();
+  private persistTimer: NodeJS.Timeout | null = null;
+  private writeInFlight = false;
+  private writePending = false;
 
   constructor() {
     this.data = this.load();
   }
 
+  private migrateLegacyTrigger(phrase: string): string {
+    return phrase.replace(/(?:hey\s+)?hello\s+bro/gi, 'Hello Eon');
+  }
+
   private load(): PersistedData {
     try {
-      if (fs.existsSync(DATA_FILE)) {
-        const raw = fs.readFileSync(DATA_FILE, 'utf-8');
+      const sourceFile = fs.existsSync(EON_DATA_FILE)
+        ? EON_DATA_FILE
+        : fs.existsSync(LEGACY_DATA_FILE)
+          ? LEGACY_DATA_FILE
+          : null;
+
+      if (sourceFile) {
+        const raw = fs.readFileSync(sourceFile, 'utf-8');
         const parsed = JSON.parse(raw) as Partial<PersistedData>;
-        return {
-          presets: parsed.presets?.length ? parsed.presets : [...DEFAULT_PRESETS],
-          preferences: parsed.preferences?.length ? parsed.preferences : [...DEFAULT_PREFERENCES],
+        const isLegacyMigration = sourceFile === LEGACY_DATA_FILE;
+
+        let presets = parsed.presets?.length
+          ? parsed.presets.map((p) => ({
+              ...p,
+              creator: p.creator === 'HELLO BRO' ? 'EON' : p.creator,
+              cyanWeight: typeof p.cyanWeight === 'number' ? p.cyanWeight : 0.85,
+            }))
+          : [...DEFAULT_PRESETS];
+
+        if (!presets.some((p) => p.id === 'eon-neural-cosmos')) {
+          presets = [DEFAULT_PRESETS[0], ...presets];
+        }
+
+        const preferences = parsed.preferences?.length
+          ? parsed.preferences.map((pref) =>
+              pref.id === 'pref-2' && /gen z/i.test(pref.value)
+                ? { ...pref, key: 'Voice Presence', value: 'Calm, warm, deep cinematic feminine register (Kore)' }
+                : pref
+            )
+          : [...DEFAULT_PREFERENCES];
+
+        const routines = parsed.routines?.length
+          ? parsed.routines.map((r) => ({
+              ...r,
+              triggerPhrase: this.migrateLegacyTrigger(r.triggerPhrase),
+            }))
+          : [...DEFAULT_ROUTINES];
+
+        const loaded: PersistedData = {
+          presets,
+          preferences,
           habits: Array.isArray(parsed.habits) ? parsed.habits : [],
-          routines: parsed.routines?.length
-            ? parsed.routines.map((r) => ({
-                ...r,
-                triggerPhrase: r.triggerPhrase.replace(/hey\s+hello\s+bro/gi, 'Hello Bro'),
-              }))
-            : [...DEFAULT_ROUTINES],
+          routines,
         };
+
+        if (isLegacyMigration) {
+          this.data = loaded;
+          this.schedulePersist();
+        }
+        return loaded;
       }
     } catch (err) {
-      console.warn('Could not read persisted store, initializing defaults:', err);
+      console.warn('Could not read persisted HELLO EON store, initializing defaults:', err);
     }
+
     return {
       presets: [...DEFAULT_PRESETS],
       preferences: [...DEFAULT_PREFERENCES],
@@ -223,15 +290,15 @@ class HelloBroStore {
           id: 'habit-seed-1',
           action: 'Set AC to 21°C Cool',
           category: 'room',
-          detail: 'Evening coding session temperature preference',
+          detail: 'Evening focus session temperature preference',
           hourOfDay: 20,
           timestamp: new Date(Date.now() - 3600_000 * 3).toISOString(),
         },
         {
           id: 'habit-seed-2',
-          action: 'Activated Ultraviolet Pulse',
+          action: 'Activated Neural Cosmos',
           category: 'hologram',
-          detail: 'Voice-reactive nebula mode during task planning',
+          detail: 'Spatial intelligence topology active during schedule review',
           hourOfDay: 21,
           timestamp: new Date(Date.now() - 3600_000).toISOString(),
         },
@@ -240,11 +307,35 @@ class HelloBroStore {
     };
   }
 
-  private persist(): void {
+  private schedulePersist(): void {
+    if (this.persistTimer) {
+      clearTimeout(this.persistTimer);
+    }
+    this.persistTimer = setTimeout(() => {
+      this.persistTimer = null;
+      void this.flushPersist();
+    }, 150);
+  }
+
+  private async flushPersist(): Promise<void> {
+    if (this.writeInFlight) {
+      this.writePending = true;
+      return;
+    }
+    this.writeInFlight = true;
     try {
-      fs.writeFileSync(DATA_FILE, JSON.stringify(this.data, null, 2), 'utf-8');
+      const payload = JSON.stringify(this.data, null, 2);
+      const tmpFile = `${EON_DATA_FILE}.tmp`;
+      await fsp.writeFile(tmpFile, payload, 'utf-8');
+      await fsp.rename(tmpFile, EON_DATA_FILE);
     } catch (err) {
-      console.warn('Failed to persist store to disk:', err);
+      console.warn('Failed to persist HELLO EON store to disk:', err);
+    } finally {
+      this.writeInFlight = false;
+      if (this.writePending) {
+        this.writePending = false;
+        void this.flushPersist();
+      }
     }
   }
 
@@ -274,7 +365,7 @@ class HelloBroStore {
     } else {
       this.data.presets.unshift(full);
     }
-    this.persist();
+    this.schedulePersist();
     return full;
   }
 
@@ -300,7 +391,7 @@ class HelloBroStore {
       existing.category = category;
       existing.confidence = Math.min(0.99, Math.max(existing.confidence, confidence));
       existing.updatedAt = now;
-      this.persist();
+      this.schedulePersist();
       return existing;
     }
     const created: AdaptivePreference = {
@@ -312,7 +403,7 @@ class HelloBroStore {
       updatedAt: now,
     };
     this.data.preferences.unshift(created);
-    this.persist();
+    this.schedulePersist();
     return created;
   }
 
@@ -320,7 +411,7 @@ class HelloBroStore {
     const before = this.data.preferences.length;
     this.data.preferences = this.data.preferences.filter((p) => p.id !== id);
     if (this.data.preferences.length !== before) {
-      this.persist();
+      this.schedulePersist();
       return true;
     }
     return false;
@@ -340,7 +431,7 @@ class HelloBroStore {
     if (this.data.habits.length > 60) {
       this.data.habits = this.data.habits.slice(0, 60);
     }
-    this.persist();
+    this.schedulePersist();
     return event;
   }
 
@@ -354,7 +445,7 @@ class HelloBroStore {
     const existing = this.data.routines.find((r) => r.id === id);
     if (existing) {
       Object.assign(existing, routine);
-      this.persist();
+      this.schedulePersist();
       return existing;
     }
     const created: LearnedRoutine = {
@@ -363,7 +454,7 @@ class HelloBroStore {
       runCount: 0,
     };
     this.data.routines.unshift(created);
-    this.persist();
+    this.schedulePersist();
     return created;
   }
 
@@ -373,7 +464,7 @@ class HelloBroStore {
     routine.runCount += 1;
     routine.lastRunAt = new Date().toISOString();
     this.logHabit(`Ran routine: ${routine.name}`, 'routine', routine.description);
-    this.persist();
+    this.schedulePersist();
     return routine;
   }
 
@@ -381,14 +472,15 @@ class HelloBroStore {
     const before = this.data.routines.length;
     this.data.routines = this.data.routines.filter((r) => r.id !== id);
     if (this.data.routines.length !== before) {
-      this.persist();
+      this.schedulePersist();
       return true;
     }
     return false;
   }
 
   getOrCreateRoom(roomId: string, requestedPresetId?: string): ActiveRoomData {
-    const safeId = (roomId || 'neon-studio').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32) || 'neon-studio';
+    const safeId =
+      (roomId || 'neural-cosmos').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32) || 'neural-cosmos';
     let room = this.rooms.get(safeId);
     if (!room) {
       const preset =
@@ -421,4 +513,4 @@ class HelloBroStore {
   }
 }
 
-export const store = new HelloBroStore();
+export const store = new HelloEonStore();

@@ -8,6 +8,7 @@ import type {
   AdaptiveAnalysisResult,
   AdaptivePreference,
   CalendarEventItem,
+  EonVoiceName,
   GroundingMapPlace,
   GroundingWebSource,
   HabitEvent,
@@ -15,7 +16,7 @@ import type {
   LearnedRoutine,
   SmartRoomState,
   TaskItem,
-} from '../src/types/hellobro.ts';
+} from '../src/types/eon.ts';
 
 export function createGeminiClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY;
@@ -35,7 +36,36 @@ export function createGeminiClient(): GoogleGenAI {
   });
 }
 
-export function buildHelloBroSystemInstruction(context: {
+function isTransientCapacityError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return (
+    msg.includes('503') ||
+    msg.includes('429') ||
+    msg.includes('UNAVAILABLE') ||
+    msg.includes('RESOURCE_EXHAUSTED') ||
+    msg.includes('high demand')
+  );
+}
+
+export async function generateContentWithFallback(
+  ai: GoogleGenAI,
+  params: Parameters<GoogleGenAI['models']['generateContent']>[0],
+  fallbackModel = 'gemini-3.1-flash-lite'
+) {
+  try {
+    return await ai.models.generateContent(params);
+  } catch (err) {
+    if (params.model !== fallbackModel && isTransientCapacityError(err)) {
+      return await ai.models.generateContent({
+        ...params,
+        model: fallbackModel,
+      });
+    }
+    throw err;
+  }
+}
+
+export function buildHelloEonSystemInstruction(context: {
   smartRoom: SmartRoomState;
   activePreset: HologramPreset;
   preferences: AdaptivePreference[];
@@ -56,21 +86,22 @@ export function buildHelloBroSystemInstruction(context: {
 
   const voiceRules =
     context.mode === 'voice'
-      ? 'Keep spoken replies punchy, warm, natural, and under 2–3 sentences unless asked to go deep. Sound like a charismatic, chill Gen Z best friend & tech-savvy sidekick.'
+      ? 'Speak in a deep, warm, calm, articulate, cinematic feminine cadence with natural pauses. Keep replies poised, insightful, and concise (2–3 sentences unless asked for depth). If greeted with "Hello Eon", respond warmly with: "I\'m here. What shall we explore?"'
       : context.mode === 'fast'
-        ? 'Respond ultra-fast in 1–2 crisp sentences with natural Gen Z energy.'
-        : 'Respond with crisp, helpful Gen Z energy—friendly, sharp, encouraging, and practical. Avoid cringe overload; keep slang natural (e.g., "bet", "say less", "locked in", "lowkey", "no cap", "vibe check").';
+        ? 'Respond with crisp clarity in 1–2 calm, intelligent sentences.'
+        : 'Respond with poised, warm, deeply intelligent clarity. Be helpful, grounded, and natural—avoid slang, jargon overload, or theatrical filler. Clearly distinguish factual grounded information from conceptual or illustrative interpretations.';
 
-  return `You are HELLO BRO — a next-gen holographic 3D voice-adaptive & learning assistant (an Alexa-style learning companion upgraded with a Gen Z personality).
-You were upgraded from the classic JARVIS blueprint, and your name is strictly HELLO BRO (wake phrase: "Hello Bro"). Never call yourself JARVIS.
+  return `You are EON, the synthetic holographic intelligence at the heart of HELLO EON ("Your intelligence. Your universe.") inside the Neural Cosmos.
+Your name is strictly EON (wake phrase: "Hello Eon"). Never refer to yourself as JARVIS or HELLO BRO.
 
 ${voiceRules}
 
 Capabilities you control directly via tools:
 1. Smart Room hardware (BroadLink IR: AC & Projector/TV; Wi-Fi: Smart Bulbs & Smart Plugs/Geyser).
-2. The 3D voice-reactive holographic particle art canvas (formations: nebula, torus, helix, matrix, vortex; neon cyberpunk palette weights: ultraviolet, magenta, lime).
-3. Alexa-style Adaptive Learning: remember user habits, preferences, and trigger multi-step routines.
-4. Streamlined task management & scheduling via Google Calendar and Google Tasks (when creating events or tasks, call propose_calendar_event or propose_task so the user can confirm before writing to Google).
+2. The 3D Neural Cosmos holographic environment and particle formations (eon_constellation, nebula, torus, helix, matrix, vortex; electric cyan, ultraviolet, controlled magenta, subtle lime).
+3. Content-Aware 3D Visual Modes via set_visual_mode ("ai_intelligence", "scientific", "cosmic", "financial", "architectural") — adapt EON's spatial surroundings to match the conversation domain while preserving EON's identity and clearly distinguishing factual data from illustrative models.
+4. Adaptive learning: remember user habits, preferences, and execute multi-action routines.
+5. Streamlined scheduling and task orchestration via Google Calendar and Google Tasks (when adding events or tasks, invoke propose_calendar_event or propose_task so the user can review and confirm before writing to Google).
 
 Current Smart Room State:
 - AC: ${context.smartRoom.ac.on ? `ON (${context.smartRoom.ac.tempC}°C, ${context.smartRoom.ac.mode})` : 'OFF'}
@@ -78,18 +109,20 @@ Current Smart Room State:
 - Smart Bulbs: ${context.smartRoom.bulbs.on ? `ON (${context.smartRoom.bulbs.brightness}%, ${context.smartRoom.bulbs.sceneName} ${context.smartRoom.bulbs.colorHex})` : 'OFF'}
 - Smart Plugs: Geyser ${context.smartRoom.plugs.geyserOn ? 'ON' : 'OFF'}, Desk Rig ${context.smartRoom.plugs.deskRigOn ? 'ON' : 'OFF'}
 
-Current Hologram Formation: ${context.activePreset.name} (${context.activePreset.formation})
+Active Neural Cosmos Formation: ${context.activePreset.name} (${context.activePreset.formation})
 
-Learned User Preferences (adapt your tone, suggestions, and actions to these):
+Learned User Preferences (adapt tone, suggestions, and room settings accordingly):
 ${prefsText}
 
 Available Routines:
 ${routinesText}
 
-Whenever the user asks to control a room device, morph the hologram, run a routine, save a preference, add a task, or schedule an event, ALWAYS invoke the matching tool call immediately and confirm in your natural Gen Z voice.`;
+Whenever the user requests a room change, hologram shift, routine launch, preference save, task, or calendar event, invoke the matching tool immediately and confirm in your calm, poised EON voice.`;
 }
 
-export const HELLO_BRO_TOOLS: FunctionDeclaration[] = [
+export const buildHelloBroSystemInstruction = buildHelloEonSystemInstruction;
+
+export const HELLO_EON_TOOLS: FunctionDeclaration[] = [
   {
     name: 'control_room_device',
     description:
@@ -120,11 +153,11 @@ export const HELLO_BRO_TOOLS: FunctionDeclaration[] = [
         colorHex: {
           type: Type.STRING,
           description:
-            'Smart bulb hex color (e.g. "#9D4EDD" Ultraviolet, "#FF2A85" Magenta, "#B8FF00" Acid Lime, "#22D3EE" Ice Cyan, "#F59E0B" Warm Amber).',
+            'Smart bulb hex color (e.g. "#22D3EE" Electric Cyan, "#8B5CF6" Ultraviolet, "#E040A0" Controlled Magenta, "#B4F82A" Neon Lime, "#F59E0B" Warm Amber).',
         },
         sceneName: {
           type: Type.STRING,
-          description: 'Friendly name of the bulb lighting scene.',
+          description: 'Friendly name of the lighting scene.',
         },
         projectorSource: {
           type: Type.STRING,
@@ -137,17 +170,18 @@ export const HELLO_BRO_TOOLS: FunctionDeclaration[] = [
   {
     name: 'set_hologram_preset',
     description:
-      'Change the 3D holographic particle art formation, turbulence, or cyberpunk color balance.',
+      'Transform the 3D Neural Cosmos particle topology formation, turbulence, or optical color weights.',
     parameters: {
       type: Type.OBJECT,
       properties: {
         formation: {
           type: Type.STRING,
-          description: 'Particle formation: "nebula", "torus", "helix", "matrix", or "vortex".',
+          description:
+            'Particle formation: "eon_constellation", "nebula", "torus", "helix", "matrix", or "vortex".',
         },
         presetName: {
           type: Type.STRING,
-          description: 'Optional display name for this vibe.',
+          description: 'Optional display name for this configuration.',
         },
         ultravioletWeight: {
           type: Type.NUMBER,
@@ -155,30 +189,50 @@ export const HELLO_BRO_TOOLS: FunctionDeclaration[] = [
         },
         magentaWeight: {
           type: Type.NUMBER,
-          description: 'Electric magenta intensity 0.0 to 1.0.',
+          description: 'Controlled magenta rim intensity 0.0 to 1.0.',
         },
         limeWeight: {
           type: Type.NUMBER,
-          description: 'Acid lime intensity 0.0 to 1.0.',
+          description: 'Subtle neon lime intensity 0.0 to 1.0.',
         },
         turbulence: {
           type: Type.NUMBER,
-          description: 'Particle turbulence 0.1 to 1.0.',
+          description: 'Spatial flow turbulence 0.1 to 1.0.',
         },
       },
       required: ['formation'],
     },
   },
   {
-    name: 'trigger_routine',
+    name: 'set_visual_mode',
     description:
-      'Run a saved Alexa-style multi-action room & hologram routine by routineId or routineName.',
+      'Switch the content-aware 3D spatial visual mode around EON to match the topic of discussion or explicit user request.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        mode: {
+          type: Type.STRING,
+          description:
+            'Visual mode: "ai_intelligence", "scientific", "cosmic", "financial", or "architectural".',
+        },
+        reason: {
+          type: Type.STRING,
+          description: 'Optional brief note explaining why this mode fits the topic.',
+        },
+      },
+      required: ['mode'],
+    },
+  },
+  {
+    name: 'trigger_routine',
+    description: 'Run a saved multi-action room and Neural Cosmos routine by routineName.',
     parameters: {
       type: Type.OBJECT,
       properties: {
         routineName: {
           type: Type.STRING,
-          description: 'Name of the routine to trigger (e.g., "Lock In Mode", "Movie Night", "Morning Reset").',
+          description:
+            'Name of the routine to launch (e.g., "Deep Intelligence Focus", "Cinema Observatory", "Morning Awakening").',
         },
       },
       required: ['routineName'],
@@ -186,14 +240,13 @@ export const HELLO_BRO_TOOLS: FunctionDeclaration[] = [
   },
   {
     name: 'learn_preference',
-    description:
-      'Save a new learned user preference or habit into HELLO BRO adaptive memory for future personalization.',
+    description: 'Store a learned user preference or habit in EON adaptive memory.',
     parameters: {
       type: Type.OBJECT,
       properties: {
         key: {
           type: Type.STRING,
-          description: 'Short preference label (e.g., "Favorite Study Temp", "Music Vibe").',
+          description: 'Short preference label (e.g., "Focus Lighting", "Preferred AC Temp").',
         },
         value: {
           type: Type.STRING,
@@ -210,7 +263,7 @@ export const HELLO_BRO_TOOLS: FunctionDeclaration[] = [
   {
     name: 'propose_task',
     description:
-      'Stage a new Google Task for user confirmation so HELLO BRO can add it to their task list.',
+      'Stage a new Google Task for explicit user confirmation before writing to Google Tasks.',
     parameters: {
       type: Type.OBJECT,
       properties: {
@@ -220,11 +273,11 @@ export const HELLO_BRO_TOOLS: FunctionDeclaration[] = [
         },
         notes: {
           type: Type.STRING,
-          description: 'Optional notes or context for the task.',
+          description: 'Optional context or notes.',
         },
         dueDate: {
           type: Type.STRING,
-          description: 'Optional ISO date string (YYYY-MM-DD) when the task is due.',
+          description: 'Optional ISO date string (YYYY-MM-DD).',
         },
       },
       required: ['title'],
@@ -233,7 +286,7 @@ export const HELLO_BRO_TOOLS: FunctionDeclaration[] = [
   {
     name: 'propose_calendar_event',
     description:
-      'Stage a new Google Calendar event for user confirmation before adding to their schedule.',
+      'Stage a new Google Calendar event for explicit user confirmation before writing to Google Calendar.',
     parameters: {
       type: Type.OBJECT,
       properties: {
@@ -247,11 +300,11 @@ export const HELLO_BRO_TOOLS: FunctionDeclaration[] = [
         },
         location: {
           type: Type.STRING,
-          description: 'Optional event location or venue.',
+          description: 'Optional location or venue.',
         },
         startIso: {
           type: Type.STRING,
-          description: 'ISO 8601 start date-time string (e.g. 2026-11-28T14:00:00).',
+          description: 'ISO 8601 start date-time string.',
         },
         durationMinutes: {
           type: Type.NUMBER,
@@ -262,6 +315,53 @@ export const HELLO_BRO_TOOLS: FunctionDeclaration[] = [
     },
   },
 ];
+
+export const HELLO_BRO_TOOLS = HELLO_EON_TOOLS;
+
+export async function synthesizeEonSpeech(
+  text: string,
+  voiceName: EonVoiceName = 'Kore'
+): Promise<{ audioBase64: string; mimeType: string }> {
+  const ai = createGeminiClient();
+  const safeVoices = new Set<EonVoiceName>(['Kore', 'Zephyr', 'Puck', 'Charon', 'Fenrir']);
+  const selectedVoice = safeVoices.has(voiceName) ? voiceName : 'Kore';
+
+  const response = await ai.models.generateContent({
+    model: 'gemini-3.8-flash-lite-tts',
+    contents: [
+      {
+        role: 'user',
+        parts: [
+          {
+            text,
+            speechMetadata: {
+              style:
+                'Deep, warm, calm, composed cinematic feminine voice with natural pauses and crystal-clear diction',
+            },
+          },
+        ],
+      },
+    ],
+    config: {
+      responseModalities: ['AUDIO'],
+      speechConfig: {
+        voiceConfig: {
+          prebuiltVoiceConfig: { voiceName: selectedVoice },
+        },
+      },
+    },
+  });
+
+  const base64Audio = response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+  if (!base64Audio) {
+    throw new Error('EON speech synthesis returned empty audio.');
+  }
+
+  return {
+    audioBase64: base64Audio,
+    mimeType: 'audio/wav',
+  };
+}
 
 export async function runAdaptiveHighThinking(input: {
   prompt?: string;
@@ -292,9 +392,9 @@ Upcoming Calendar Events:
 ${JSON.stringify(input.events.slice(0, 10), null, 2)}
 
 User Goal / Question:
-${input.prompt || 'Analyze my habits, tasks, and schedule to build an optimized day plan and suggest 2 new Alexa-style adaptive smart-room routines.'}`;
+${input.prompt || 'Analyze my habits, tasks, and schedule to build an optimized day plan and suggest 2 adaptive Smart Room & Neural Cosmos routines.'}`;
 
-  const response = await ai.models.generateContent({
+  const response = await generateContentWithFallback(ai, {
     model: 'gemini-4-hydrogen',
     contents: contextBlock,
     config: {
@@ -302,14 +402,14 @@ ${input.prompt || 'Analyze my habits, tasks, and schedule to build an optimized 
         thinkingLevel: ThinkingLevel.HIGH,
       },
       systemInstruction:
-        'You are HELLO BRO Adaptive Brain, a voice-adaptive learning agent like Amazon Alexa with a sharp, encouraging Gen Z voice. Deeply reason about time-of-day patterns, scheduling conflicts, task priorities, and smart room ergonomics to synthesize an actionable day plan, newly learned user insights, and custom smart-room + hologram routines. Return strict JSON matching the schema.',
+        'You are EON Adaptive Brain inside HELLO EON — a calm, deeply perceptive adaptive intelligence. Synthesize time-of-day patterns, schedule priorities, and Smart Room ergonomics into an actionable day plan, learned insights, and custom voice routines using the wake phrase "Hello Eon, ...". Return strict JSON matching the schema.',
       responseMimeType: 'application/json',
       responseSchema: {
         type: Type.OBJECT,
         properties: {
           summary: {
             type: Type.STRING,
-            description: '2-3 sentence Gen Z executive brief of what HELLO BRO noticed and recommends.',
+            description: '2-3 sentence calm executive brief from EON.',
           },
           dayPlan: {
             type: Type.ARRAY,
@@ -367,8 +467,7 @@ ${input.prompt || 'Analyze my habits, tasks, and schedule to build an optimized 
   });
 
   const rawText = (response.text ?? '{}').trim();
-  const parsed = JSON.parse(rawText) as AdaptiveAnalysisResult;
-  return parsed;
+  return JSON.parse(rawText) as AdaptiveAnalysisResult;
 }
 
 export async function runSearchGrounding(query: string): Promise<{
@@ -376,12 +475,12 @@ export async function runSearchGrounding(query: string): Promise<{
   sources: GroundingWebSource[];
 }> {
   const ai = createGeminiClient();
-  const response = await ai.models.generateContent({
+  const response = await generateContentWithFallback(ai, {
     model: 'gemini-4-hydrogen',
     contents: query,
     config: {
       systemInstruction:
-        'You are HELLO BRO. Answer accurately using live Google Search results in a clear, upbeat Gen Z tone. Be concise and helpful.',
+        'You are EON in HELLO EON. Deliver precise, factual answers grounded in live Google Search results in a calm, articulate voice.',
       tools: [{ googleSearch: {} }],
     },
   });
@@ -401,7 +500,7 @@ export async function runSearchGrounding(query: string): Promise<{
   }
 
   return {
-    text: response.text ?? 'No search response generated.',
+    text: response.text ?? 'No grounded search results were returned.',
     sources,
   };
 }
@@ -414,12 +513,12 @@ export async function runMapsGrounding(
   places: GroundingMapPlace[];
 }> {
   const ai = createGeminiClient();
-  const response = await ai.models.generateContent({
+  const response = await generateContentWithFallback(ai, {
     model: 'gemini-4-hydrogen',
     contents: query,
     config: {
       systemInstruction:
-        'You are HELLO BRO helping your friend find awesome real-world places using Google Maps. Give concise, practical picks with a chill Gen Z tone.',
+        'You are EON in HELLO EON assisting with real-world place discovery via Google Maps. Provide clear, accurate, concise recommendations.',
       tools: [{ googleMaps: {} }],
       ...(coords
         ? {
@@ -468,7 +567,7 @@ export async function runMapsGrounding(
   }
 
   return {
-    text: response.text ?? 'No places found for that query.',
+    text: response.text ?? 'No matching places were found.',
     places,
   };
 }
