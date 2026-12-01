@@ -1,5 +1,5 @@
 import React from 'react';
-import { AlertTriangle, Calendar, CheckSquare, X } from 'lucide-react';
+import { AlertTriangle, Calendar, CheckSquare, Table2, X } from 'lucide-react';
 import type { PendingWorkspaceMutation } from '../types/eon';
 
 interface ConfirmMutationModalProps {
@@ -19,6 +19,7 @@ export const ConfirmMutationModal: React.FC<ConfirmMutationModalProps> = ({
 
   const isDelete = mutation.type === 'delete_event' || mutation.type === 'delete_task';
   const isEvent = mutation.type.includes('event');
+  const isSheet = mutation.type.includes('sheet');
 
   return (
     <div
@@ -34,11 +35,15 @@ export const ConfirmMutationModal: React.FC<ConfirmMutationModalProps> = ({
               className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${
                 isDelete
                   ? 'bg-[#E040A0]/20 text-[#E040A0]'
-                  : 'bg-[#22D3EE]/15 text-[#22D3EE]'
+                  : isSheet
+                    ? 'bg-[#10B981]/20 text-[#10B981]'
+                    : 'bg-[#22D3EE]/15 text-[#22D3EE]'
               }`}
             >
               {isDelete ? (
                 <AlertTriangle className="w-4 h-4" />
+              ) : isSheet ? (
+                <Table2 className="w-4 h-4" />
               ) : isEvent ? (
                 <Calendar className="w-4 h-4" />
               ) : (
@@ -54,8 +59,10 @@ export const ConfirmMutationModal: React.FC<ConfirmMutationModalProps> = ({
               </h3>
               <p className="text-xs text-[#8E9BB2]">
                 {mutation.requiresGoogleAuth
-                  ? 'Google Workspace Change'
-                  : 'Local Planner Change'}
+                  ? isSheet
+                    ? 'Google Sheets Action'
+                    : 'Google Workspace Action'
+                  : 'Local Preview Action'}
               </p>
             </div>
           </div>

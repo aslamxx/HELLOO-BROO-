@@ -88,6 +88,8 @@ export class LiveVoiceClient {
   private muted = false;
   private liveReady = false;
   private volume = 0.92;
+  private browserSpeechActive = false;
+  private browserSpeechStartedMs = 0;
   private spectrumFrame: AudioSpectrumFrame = {
     mic: 0,
     micBass: 0,
@@ -192,6 +194,88 @@ export class LiveVoiceClient {
     this.callbacks.onStatusChange('speaking', 'EON speaking...');
     source.start(ctx.currentTime + 0.01);
     return true;
+  }
+
+  /**
+   * Browser SpeechSynthesis fallback when Gemini TTS daily free-tier quota is exhausted.
+   * Drives EON's 3D speaking state, jaw cadence, and music auto-ducking synchronously.
+   */
+  speakWithBrowserSpeech(text: string): Promise<boolean> {
+    return new Promise((resolve) => {
+      if (typeof window === 'undefined' || !('speechSynthesis' in window) || !text.trim()) {
+        resolve(false);
+        return;
+      }
+
+      this.stopOutputPlayback();
+
+      try {
+        window.speechSynthesis.cancel();
+        const utterance = new SpeechSynthesisUtterance(text.trim());
+        utterance.volume = this.volume;
+        utterance.rate = 0.96;
+        utterance.pitch = 0.96;
+
+        const voices = window.speechSynthesis.getVoices();
+        const preferred =
+          voices.find((v) => /en/i.test(v.lang) && /female|samantha|victoria|karen|google uk english female|aria|zira/i.test(v.name)) ||
+          voices.find((v) => /en/i.test(v.lang));
+        if (preferred) {
+          utterance.voice = preferred;
+        }
+
+        let settled = false;
+        const finish = (started: boolean) => {
+          if (settled) return;
+          settled = true;
+          resolve(started);
+        };
+
+        const cleanupSpeech = () => {
+          this.browserSpeechActive = false;
+          if (this.activeSources.size === 0 && !this.ws) {
+            this.callbacks.onStatusChange('idle');
+          }
+        };
+
+        utterance.onstart = () => {
+          this.browserSpeechActive = true;
+          this.browserSpeechStartedMs = performance.now();
+          this.ensureLevelLoopRunning();
+          this.callbacks.onStatusChange('speaking', 'EON speaking...');
+          finish(true);
+        };
+
+        utterance.onend = () => {
+          cleanupSpeech();
+          finish(true);
+        };
+
+        utterance.onerror = () => {
+          cleanupSpeech();
+          finish(false);
+        };
+
+        window.speechSynthesis.speak(utterance);
+        // Safety resolve if browser delays firing onstart
+        window.setTimeout(() => {
+          if (!settled) {
+            if (window.speechSynthesis.speaking) {
+              this.browserSpeechActive = true;
+              this.browserSpeechStartedMs = performance.now();
+              this.ensureLevelLoopRunning();
+              this.callbacks.onStatusChange('speaking', 'EON speaking...');
+              finish(true);
+            } else {
+              finish(false);
+            }
+          }
+        }, 450);
+      } catch {
+        this.browserSpeechActive = false;
+        resolve(false);
+      }
+    });
   }
 
   async connect(
@@ -372,6 +456,15 @@ export class LiveVoiceClient {
   }
 
   stopOutputPlayback() {
+    if (this.browserSpeechActive && typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // ignore
+      }
+    }
+    this.browserSpeechActive = false;
+
     for (const src of this.activeSources) {
       try {
         src.stop();
@@ -390,6 +483,18 @@ export class LiveVoiceClient {
     const tick = () => {
       const micActive = Boolean(this.inputFft && this.mediaStream && !this.muted);
       const agentActive = Boolean(this.outputFft && this.activeSources.size > 0);
+      const synthActive =
+        this.browserSpeechActive &&
+        typeof window !== 'undefined' &&
+        'speechSynthesis' in window &&
+        window.speechSynthesis.speaking;
+
+      if (this.browserSpeechActive && !synthActive && performance.now() - this.browserSpeechStartedMs > 600) {
+        this.browserSpeechActive = false;
+        if (this.activeSources.size === 0 && !this.ws) {
+          this.callbacks.onStatusChange('idle');
+        }
+      }
 
       const micBands = this.inputFft ? this.inputFft.sample(micActive) : null;
       const agentBands = this.outputFft ? this.outputFft.sample(agentActive) : null;
@@ -399,11 +504,27 @@ export class LiveVoiceClient {
       this.spectrumFrame.micMid = micBands ? micBands.mid : 0;
       this.spectrumFrame.micTreble = micBands ? micBands.treble : 0;
 
-      this.spectrumFrame.agent = agentBands ? agentBands.overall : 0;
-      this.spectrumFrame.agentBass = agentBands ? agentBands.bass : 0;
-      this.spectrumFrame.agentMid = agentBands ? agentBands.mid : 0;
-      this.spectrumFrame.agentTreble = agentBands ? agentBands.treble : 0;
-      this.spectrumFrame.sibilance = agentBands ? agentBands.sibilance : 0;
+      if (agentActive && agentBands) {
+        this.spectrumFrame.agent = agentBands.overall;
+        this.spectrumFrame.agentBass = agentBands.bass;
+        this.spectrumFrame.agentMid = agentBands.mid;
+        this.spectrumFrame.agentTreble = agentBands.treble;
+        this.spectrumFrame.sibilance = agentBands.sibilance;
+      } else if (synthActive) {
+        const t = (performance.now() - this.browserSpeechStartedMs) / 1000;
+        const syll = Math.max(0.08, Math.abs(Math.sin(t * 7.8) * 0.55 + Math.sin(t * 13.4) * 0.35));
+        this.spectrumFrame.agent = Math.min(0.85, syll * 0.72);
+        this.spectrumFrame.agentBass = syll * 0.48;
+        this.spectrumFrame.agentMid = syll * 0.68;
+        this.spectrumFrame.agentTreble = syll * 0.42;
+        this.spectrumFrame.sibilance = Math.max(0, Math.sin(t * 19.2) * 0.3);
+      } else {
+        this.spectrumFrame.agent = 0;
+        this.spectrumFrame.agentBass = 0;
+        this.spectrumFrame.agentMid = 0;
+        this.spectrumFrame.agentTreble = 0;
+        this.spectrumFrame.sibilance = 0;
+      }
 
       const dominantBins =
         agentActive && agentBands
@@ -412,12 +533,21 @@ export class LiveVoiceClient {
             ? micBands.bins
             : null;
       for (let i = 0; i < 16; i++) {
-        this.spectrumFrame.bins[i] = dominantBins ? dominantBins[i] : 0;
+        if (dominantBins) {
+          this.spectrumFrame.bins[i] = dominantBins[i];
+        } else if (synthActive) {
+          const t = (performance.now() - this.browserSpeechStartedMs) / 1000;
+          const env = Math.sin(((i + 1) / 17) * Math.PI);
+          this.spectrumFrame.bins[i] =
+            Math.max(0.04, (Math.sin(t * (9 + i * 0.65) + i) * 0.5 + 0.5) * 0.55) * env;
+        } else {
+          this.spectrumFrame.bins[i] = 0;
+        }
       }
 
       this.callbacks.onAudioSpectrum(this.spectrumFrame);
 
-      if (this.ws || this.activeSources.size > 0) {
+      if (this.ws || this.activeSources.size > 0 || this.browserSpeechActive) {
         this.levelRaf = requestAnimationFrame(tick);
       } else {
         this.levelRaf = 0;

@@ -20,9 +20,17 @@ import {
   createEonProceduralAvatar,
   type EonAvatarHandle,
 } from '../engine/avatar/eonProceduralAvatar';
-import { loadCustomGlbAvatar } from '../engine/avatar/glbAvatarLoader';
+import {
+  loadCustomGlbAvatar,
+  loadDefaultGlbAvatar,
+} from '../engine/avatar/glbAvatarLoader';
 import { buildFormationPositions, SPATIAL_NODES } from '../engine/cosmos/formations';
 import { NeuralCosmosManager } from '../engine/cosmos/neuralCosmosManager';
+import {
+  SynapticNebulaNetwork,
+  SYNAPTIC_NEBULA_NODES,
+} from '../engine/cosmos/synapticNebulaNetwork';
+import { CinematicBackdropDome } from '../engine/cosmos/cinematicBackdropDome';
 import {
   CosmicEventDirector,
   type CosmicEventType,
@@ -124,6 +132,7 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
   const presetRef = useRef(preset);
   const smartRoomRef = useRef(smartRoom);
   const settingsRef = useRef(settings);
+  const customGlbUrlRef = useRef(customGlbUrl);
   const introActiveInitialRef = useRef(introActive);
   const onSelectNodeRef = useRef(onSelectNode);
   const onSpawnRippleRef = useRef(onSpawnRipple);
@@ -138,6 +147,7 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
   presetRef.current = preset;
   smartRoomRef.current = smartRoom;
   settingsRef.current = settings;
+  customGlbUrlRef.current = customGlbUrl;
   onSelectNodeRef.current = onSelectNode;
   onSpawnRippleRef.current = onSpawnRipple;
   onLocalCursorMoveRef.current = onLocalCursorMove;
@@ -152,7 +162,9 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
 
   // Imperative handles exposed from the Three.js mount effect
   const cosmosRef = useRef<NeuralCosmosManager | null>(null);
+  const synapticNetRef = useRef<SynapticNebulaNetwork | null>(null);
   const cosmicDirectorRef = useRef<CosmicEventDirector | null>(null);
+  const backdropDomeRef = useRef<CinematicBackdropDome | null>(null);
   const visualModeCtrlRef = useRef<VisualModeController | null>(null);
   const peerBeaconsRef = useRef<PeerBeaconsManager | null>(null);
   const introCtrlRef = useRef<AwakeningIntroController | null>(null);
@@ -166,9 +178,10 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
     null
   );
 
-  // Sync selected node highlight into 3D Neural Cosmos
+  // Sync selected node highlight into 3D Neural Cosmos & Synaptic Nebula Network
   useEffect(() => {
     cosmosRef.current?.setSelectedNode(selectedNodeId);
+    synapticNetRef.current?.setSelectedNode(selectedNodeId);
   }, [selectedNodeId]);
 
   // Sync camera idleOrbit & lock settings
@@ -177,11 +190,18 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
     cameraCtrlRef.current?.setLocked(settings.cameraLocked);
   }, [settings.idleOrbit, settings.cameraLocked]);
 
-  // Sync selective bloom toggle & graphics tier
+  // Sync selective bloom, motion blur toggle, backdrop scene & graphics tier
   useEffect(() => {
     const enableBloom = settings.bloomEnabled && settings.graphicsTier !== 'low';
+    const enableMotionBlur =
+      settings.motionBlurEnabled && !settings.reducedMotion && settings.graphicsTier !== 'low';
     bloomRef.current?.setEnabled(enableBloom);
-  }, [settings.bloomEnabled, settings.graphicsTier]);
+    bloomRef.current?.setMotionBlurEnabled(enableMotionBlur);
+  }, [settings.bloomEnabled, settings.motionBlurEnabled, settings.reducedMotion, settings.graphicsTier]);
+
+  useEffect(() => {
+    backdropDomeRef.current?.setBackdropScene(settings.backdropScene);
+  }, [settings.backdropScene]);
 
   // Trigger GPU formation morph when preset.formation changes
   const prevFormationRef = useRef<HologramFormation>(preset.formation);
@@ -212,9 +232,10 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
     );
   }, [incomingRipple]);
 
-  // Sync Content-Aware Visual Mode into 3D VisualModeController
+  // Sync Content-Aware Visual Mode into 3D VisualModeController & Cinematic Motion Backdrop
   useEffect(() => {
     visualModeCtrlRef.current?.setMode(visualMode);
+    backdropDomeRef.current?.setMode(visualMode);
   }, [visualMode]);
 
   // Upsert incoming 3D collaborative peer beacon
@@ -244,48 +265,15 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
     introCtrlRef.current?.start(settingsRef.current.reducedMotion);
   }, [replayIntroNonce]);
 
-  // Swap procedural EON avatar <-> custom GLB/GLTF avatar on demand without recreating renderer
+  // Load primary GLB avatar (custom upload override or default .glb), falling back silently to procedural EON
+  const sceneReadyVersionRef = useRef(0);
+  const avatarAbortRef = useRef<AbortController | null>(null);
+  const loadActiveAvatarRef = useRef<((urlOverride: string | null) => Promise<void>) | null>(null);
+
   useEffect(() => {
-    const scene = sceneRef.current;
-    if (!scene) return;
-    let cancelled = false;
-
-    const swapAvatar = async () => {
-      if (customGlbUrl) {
-        try {
-          const glbHandle = await loadCustomGlbAvatar(customGlbUrl, isSoftwareGlRef.current);
-          if (cancelled) {
-            glbHandle.dispose();
-            return;
-          }
-          if (avatarHandleRef.current) {
-            scene.remove(avatarHandleRef.current.group);
-            avatarHandleRef.current.dispose();
-          }
-          avatarHandleRef.current = glbHandle;
-          scene.add(glbHandle.group);
-        } catch (err) {
-          if (!cancelled) {
-            onGlbErrorRef.current?.(
-              err instanceof Error
-                ? `Custom avatar could not be loaded: ${err.message}`
-                : 'Custom GLB/GLTF avatar failed to load.'
-            );
-          }
-        }
-      } else if (avatarHandleRef.current?.isCustomGlb) {
-        scene.remove(avatarHandleRef.current.group);
-        avatarHandleRef.current.dispose();
-        const procedural = createEonProceduralAvatar(isSoftwareGlRef.current);
-        avatarHandleRef.current = procedural;
-        scene.add(procedural.group);
-      }
-    };
-
-    void swapAvatar();
-    return () => {
-      cancelled = true;
-    };
+    const loadAvatar = loadActiveAvatarRef.current;
+    if (!loadAvatar) return;
+    void loadAvatar(customGlbUrl);
   }, [customGlbUrl]);
 
   // Primary single-WebGLRenderer lifecycle
@@ -300,8 +288,8 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
     const height = container.clientHeight || window.innerHeight;
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x05060b);
-    scene.fog = new THREE.FogExp2(0x05060b, 0.032);
+    scene.background = new THREE.Color(0x060914);
+    scene.fog = new THREE.FogExp2(0x070b18, 0.022);
     sceneRef.current = scene;
 
     const camera = new THREE.PerspectiveCamera(46, width / Math.max(1, height), 0.1, 90);
@@ -321,53 +309,129 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
     renderer.setPixelRatio(pixelRatio);
     renderer.setSize(width, height);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.08;
+    renderer.toneMappingExposure = 1.02;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.shadowMap.enabled = !isSoftwareGl;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.domElement.style.touchAction = 'none';
     container.appendChild(renderer.domElement);
 
-    // Procedural studio PBR environment for porcelain clearcoat & rose-gold chrome reflections (all devices)
+    // Procedural studio PBR environment for porcelain clearcoat & rose-gold chrome reflections
     const pmrem = new THREE.PMREMGenerator(renderer);
     const roomEnv = new RoomEnvironment();
     const envRT: THREE.WebGLRenderTarget = pmrem.fromScene(roomEnv, 0.04);
     scene.environment = envRT.texture;
-    scene.environmentIntensity = 0.85;
+    scene.environmentIntensity = 0.72;
     roomEnv.dispose();
     pmrem.dispose();
 
-    // Balanced Studio Portrait + Obsidian-Cyan-Magenta Holographic Rig synced to Smart Room bulbs
-    const hemiLight = new THREE.HemisphereLight(0xf6efe6, 0x1a1432, 0.85);
-    const portraitKey = new THREE.DirectionalLight(0xfff4e8, 1.85);
-    portraitKey.position.set(1.8, 5.2, 4.6);
-    const portraitBackFill = new THREE.DirectionalLight(0xffe6d8, 0.72);
-    portraitBackFill.position.set(-2.4, 3.8, -4.2);
-    const holoUpLight = new THREE.PointLight(0x22d3ee, 2.4, 9, 1.5);
-    holoUpLight.position.set(0, 0.52, 0.95);
-    const keyLight = new THREE.PointLight(0x22d3ee, 2.0, 18, 1.5);
-    keyLight.position.set(-2.8, 4.2, 3.6);
-    const magentaRimLight = new THREE.PointLight(0xe040a0, 1.85, 16, 1.6);
-    magentaRimLight.position.set(3.2, 3.1, -2.1);
-    const crownFillLight = new THREE.PointLight(0x8b5cf6, 1.65, 16, 1.6);
-    crownFillLight.position.set(0, 5.4, -1.8);
-    scene.add(
-      hemiLight,
-      portraitKey,
-      portraitBackFill,
-      holoUpLight,
-      keyLight,
-      magentaRimLight,
-      crownFillLight
-    );
+    // Restrained Cinema Studio + Shadow-Casting Key Light + Smart Room Synced Lighting
+    const hemiLight = new THREE.HemisphereLight(0xcde4f8, 0x120d24, 0.42);
+    const shadowKeyLight = new THREE.DirectionalLight(0xffe9dc, 0.75);
+    shadowKeyLight.position.set(3.2, 8.6, 5.4);
+    shadowKeyLight.castShadow = !isSoftwareGl;
+    shadowKeyLight.shadow.mapSize.set(1024, 1024);
+    shadowKeyLight.shadow.camera.near = 1;
+    shadowKeyLight.shadow.camera.far = 24;
+    shadowKeyLight.shadow.camera.left = -7;
+    shadowKeyLight.shadow.camera.right = 7;
+    shadowKeyLight.shadow.camera.top = 7;
+    shadowKeyLight.shadow.camera.bottom = -7;
+    shadowKeyLight.shadow.bias = -0.0005;
+    shadowKeyLight.shadow.normalBias = 0.02;
 
-    // EON Procedural Synthetic Holographic Avatar
-    const avatarHandle = createEonProceduralAvatar(isSoftwareGl);
-    avatarHandleRef.current = avatarHandle;
-    scene.add(avatarHandle.group);
+    const keyLight = new THREE.PointLight(0x22d3ee, 1.35, 18, 1.6);
+    keyLight.position.set(-2.8, 4.2, 3.6);
+    const magentaRimLight = new THREE.PointLight(0xe040a0, 1.2, 16, 1.6);
+    magentaRimLight.position.set(3.2, 3.1, -2.1);
+    const crownFillLight = new THREE.PointLight(0x8b5cf6, 1.1, 16, 1.6);
+    crownFillLight.position.set(0, 5.4, -1.8);
+    scene.add(hemiLight, shadowKeyLight, keyLight, magentaRimLight, crownFillLight);
+
+    // 360° Living Cinematic Photo + Volumetric Motion Backdrop Dome behind the Neural Cosmos
+    const backdropDome = new CinematicBackdropDome();
+    backdropDome.setMode(visualModeRef.current);
+    backdropDome.setBackdropScene(settingsRef.current.backdropScene);
+    backdropDomeRef.current = backdropDome;
+    scene.add(backdropDome.mesh);
+
+    // Primary EON Avatar Loader: loads .glb model first, keeping procedural avatar strictly as silent fallback
+    let disposed = false;
+    const mountAvatarHandle = (nextHandle: EonAvatarHandle) => {
+      if (avatarHandleRef.current) {
+        scene.remove(avatarHandleRef.current.group);
+        avatarHandleRef.current.dispose();
+      }
+      avatarHandleRef.current = nextHandle;
+      scene.add(nextHandle.group);
+    };
+
+    const loadActiveAvatar = async (urlOverride: string | null) => {
+      avatarAbortRef.current?.abort();
+      const controller = new AbortController();
+      avatarAbortRef.current = controller;
+      const loadVersion = ++sceneReadyVersionRef.current;
+
+      const isStale = () =>
+        disposed || controller.signal.aborted || loadVersion !== sceneReadyVersionRef.current;
+
+      // 1. User-uploaded custom .glb override (if chosen in Settings)
+      if (urlOverride) {
+        try {
+          const customHandle = await loadCustomGlbAvatar(
+            urlOverride,
+            isSoftwareGl,
+            controller.signal
+          );
+          if (isStale()) {
+            customHandle.dispose();
+            return;
+          }
+          mountAvatarHandle(customHandle);
+          return;
+        } catch (err) {
+          if (isStale()) return;
+          onGlbErrorRef.current?.(
+            err instanceof Error
+              ? `Custom avatar could not be loaded: ${err.message}`
+              : 'Custom GLB/GLTF avatar failed to load.'
+          );
+          // Keep existing avatar if already mounted; otherwise fall through to default/procedural
+          if (avatarHandleRef.current) return;
+        }
+      }
+
+      // 2. Primary default .glb character avatar (public/models/eon-avatar.glb or VITE_EON_AVATAR_GLB_URL)
+      try {
+        const defaultGlbHandle = await loadDefaultGlbAvatar(isSoftwareGl, controller.signal);
+        if (isStale()) {
+          defaultGlbHandle.dispose();
+          return;
+        }
+        mountAvatarHandle(defaultGlbHandle);
+        return;
+      } catch {
+        if (isStale()) return;
+        // 3. Silent procedural avatar fallback if the GLB is absent or fails to load
+        if (!avatarHandleRef.current || avatarHandleRef.current.isCustomGlb) {
+          const proceduralFallback = createEonProceduralAvatar(isSoftwareGl);
+          mountAvatarHandle(proceduralFallback);
+        }
+      }
+    };
+
+    loadActiveAvatarRef.current = loadActiveAvatar;
+    void loadActiveAvatar(customGlbUrlRef.current);
 
     // Neural Cosmos Spatial FUI
     const cosmos = new NeuralCosmosManager(isSoftwareGl);
     cosmosRef.current = cosmos;
     scene.add(cosmos.group);
+
+    // Interactive Synaptic Nebula Network linking EON's 3D body anchors to the background nebula
+    const synapticNet = new SynapticNebulaNetwork(isSoftwareGl);
+    synapticNetRef.current = synapticNet;
+    scene.add(synapticNet.group);
 
     // Dynamic Cosmic Events Director (meteors, satellite, energy waves, bursts, vortices)
     const cosmicDirector = new CosmicEventDirector(isSoftwareGl);
@@ -478,13 +542,20 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
     cameraActionRef.current = {
       applyPreset: (p) => cameraCtrl.applyPreset(p),
       focusNode: (nodeId, dist) => {
-        const node = SPATIAL_NODES.find((n) => n.id === nodeId);
+        const node =
+          SPATIAL_NODES.find((n) => n.id === nodeId) ??
+          SYNAPTIC_NEBULA_NODES.find((n) => n.id === nodeId);
         if (node) {
-          cameraCtrl.focusOnPoint(node.position, dist ?? 2.75);
+          const isSynaptic = nodeId.startsWith('nebula-');
+          if (isSynaptic) {
+            synapticNet.triggerNodePulse(nodeId);
+          }
+          cameraCtrl.focusOnPoint(node.position, dist ?? (isSynaptic ? 4.8 : 2.75));
         }
       },
       resetCamera: () => {
         onSelectNodeRef.current(null);
+        avatarHandleRef.current?.resetPose();
         cameraCtrl.reset();
       },
       triggerCosmicEvent: (type) => {
@@ -493,7 +564,7 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
       },
     };
 
-    // GPU-gated Selective Bloom pipeline
+    // GPU-gated Selective Bloom + Camera-Velocity Motion Blur pipeline
     const bloomPipeline = new SelectiveBloomPipeline(
       renderer,
       scene,
@@ -501,7 +572,10 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
       width,
       height,
       isSoftwareGl,
-      settingsRef.current.bloomEnabled && settingsRef.current.graphicsTier !== 'low'
+      settingsRef.current.bloomEnabled && settingsRef.current.graphicsTier !== 'low',
+      settingsRef.current.motionBlurEnabled &&
+        !settingsRef.current.reducedMotion &&
+        settingsRef.current.graphicsTier !== 'low'
     );
     bloomRef.current = bloomPipeline;
 
@@ -513,12 +587,18 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
     rippleHitSphere.position.set(0, 2.38, 0);
     scene.add(rippleHitSphere);
 
-    // Raycaster & pointer drag-vs-tap arbitration
+    // Raycaster & pointer drag-vs-tap + direct EON avatar rotation arbitration
     const raycaster = new THREE.Raycaster();
     const pointerNdc = new THREE.Vector2();
     let pointerDownX = 0;
     let pointerDownY = 0;
     let pointerDownActive = false;
+    let isDraggingAvatar = false;
+    let avatarDragPointerId = -1;
+    let lastAvatarDragX = 0;
+    let lastAvatarDragY = 0;
+    let avatarSpinBlurX = 0;
+    let avatarSpinBlurY = 0;
 
     const updatePointerNdc = (clientX: number, clientY: number) => {
       const rect = renderer.domElement.getBoundingClientRect();
@@ -526,25 +606,102 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
       pointerNdc.y = -((clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1;
     };
 
+    const endAvatarDrag = (pointerId?: number) => {
+      if (!isDraggingAvatar) return;
+      if (pointerId !== undefined && pointerId !== avatarDragPointerId) return;
+      isDraggingAvatar = false;
+      if (
+        avatarDragPointerId >= 0 &&
+        renderer.domElement.hasPointerCapture?.(avatarDragPointerId)
+      ) {
+        try {
+          renderer.domElement.releasePointerCapture(avatarDragPointerId);
+        } catch {
+          // ignore if capture was already released
+        }
+      }
+      avatarDragPointerId = -1;
+      cameraCtrl.controls.enabled = !settingsRef.current.cameraLocked;
+      renderer.domElement.style.cursor = settingsRef.current.cameraLocked ? 'default' : 'grab';
+    };
+
+    // Capture phase ensures dragging directly on EON takes priority cleanly over OrbitControls
     const onPointerDown = (e: PointerEvent) => {
       pointerDownX = e.clientX;
       pointerDownY = e.clientY;
       pointerDownActive = true;
+
+      if (introCtrl.isActive() || !e.isPrimary || e.button !== 0) return;
+
+      const avatar = avatarHandleRef.current;
+      if (!avatar?.hitProxy) return;
+
+      updatePointerNdc(e.clientX, e.clientY);
+      raycaster.setFromCamera(pointerNdc, camera);
+      const avatarHits = raycaster.intersectObject(avatar.hitProxy, false);
+      if (avatarHits.length > 0) {
+        isDraggingAvatar = true;
+        avatarDragPointerId = e.pointerId;
+        lastAvatarDragX = e.clientX;
+        lastAvatarDragY = e.clientY;
+        cameraCtrl.controls.enabled = false;
+        renderer.domElement.style.cursor = 'grabbing';
+        try {
+          renderer.domElement.setPointerCapture(e.pointerId);
+        } catch {
+          // ignore synthetic pointer events
+        }
+        e.stopImmediatePropagation();
+      }
     };
 
     let lastBeaconEmitMs = 0;
     const onPointerMove = (e: PointerEvent) => {
-      if (isSoftwareGl || introCtrl.isActive()) return;
+      if (introCtrl.isActive()) return;
+
+      // Active manual EON avatar rotation drag
+      if (isDraggingAvatar && e.pointerId === avatarDragPointerId) {
+        const dx = e.clientX - lastAvatarDragX;
+        const dy = e.clientY - lastAvatarDragY;
+        lastAvatarDragX = e.clientX;
+        lastAvatarDragY = e.clientY;
+
+        avatarHandleRef.current?.addManualRotation(dx * 0.0095, dy * 0.0045);
+        avatarSpinBlurX = THREE.MathUtils.clamp(dx * 0.00055, -0.018, 0.018);
+        avatarSpinBlurY = THREE.MathUtils.clamp(-dy * 0.00035, -0.012, 0.012);
+        return;
+      }
+
+      if (isSoftwareGl) return;
       updatePointerNdc(e.clientX, e.clientY);
       raycaster.setFromCamera(pointerNdc, camera);
-      const hits = raycaster.intersectObjects(cosmos.hitMeshes, false);
-      if (hits.length > 0) {
-        const nodeId = hits[0].object.userData?.spatialNodeId as string | undefined;
-        cosmos.setHoveredNode(nodeId ?? null);
-        renderer.domElement.style.cursor = 'pointer';
-      } else {
+
+      // Affordance cursor when hovering EON directly, Cosmos nodes, or Synaptic Nebula nodes
+      const avatar = avatarHandleRef.current;
+      if (avatar?.hitProxy && raycaster.intersectObject(avatar.hitProxy, false).length > 0) {
         cosmos.setHoveredNode(null);
-        renderer.domElement.style.cursor = settingsRef.current.cameraLocked ? 'default' : 'grab';
+        synapticNet.setHoveredNode(null);
+        renderer.domElement.style.cursor = 'grab';
+      } else {
+        const hits = raycaster.intersectObjects(cosmos.hitMeshes, false);
+        if (hits.length > 0) {
+          const nodeId = hits[0].object.userData?.spatialNodeId as string | undefined;
+          cosmos.setHoveredNode(nodeId ?? null);
+          synapticNet.setHoveredNode(null);
+          renderer.domElement.style.cursor = 'pointer';
+        } else {
+          const synapticHits = raycaster.intersectObjects(synapticNet.hitMeshes, false);
+          if (synapticHits.length > 0) {
+            const synId = synapticHits[0].object.userData?.synapticNodeId as string | undefined;
+            cosmos.setHoveredNode(null);
+            synapticNet.setHoveredNode(synId ?? null);
+            renderer.domElement.style.cursor = 'pointer';
+          } else {
+            cosmos.setHoveredNode(null);
+            synapticNet.setHoveredNode(null);
+            renderer.domElement.style.cursor = settingsRef.current.cameraLocked ? 'default' : 'grab';
+          }
+        }
       }
 
       // Throttled 3D spatial presence beacon emission for collaborative room peers
@@ -560,11 +717,15 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
     };
 
     const onPointerUp = (e: PointerEvent) => {
+      const wasDraggingAvatar = isDraggingAvatar && e.pointerId === avatarDragPointerId;
+      endAvatarDrag(e.pointerId);
+
       if (!pointerDownActive) return;
       pointerDownActive = false;
       if (introCtrl.isActive()) return;
       const distMoved = Math.hypot(e.clientX - pointerDownX, e.clientY - pointerDownY);
-      if (distMoved > 8) return; // User was orbiting/panning camera
+      if (distMoved > 8) return; // User was rotating EON or orbiting/panning camera
+      if (wasDraggingAvatar) return; // Simple tap directly on EON keeps pose calm without spawning behind-her ripple
 
       updatePointerNdc(e.clientX, e.clientY);
       raycaster.setFromCamera(pointerNdc, camera);
@@ -582,6 +743,24 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
         }
       }
 
+      // Layer 1b: Interactive Synaptic Nebula Node selection + live burst pulse into EON
+      const synapticHits = raycaster.intersectObjects(synapticNet.hitMeshes, false);
+      if (synapticHits.length > 0) {
+        const synId = synapticHits[0].object.userData?.synapticNodeId as string | undefined;
+        const synNode = synapticNet.getNodeById(synId ?? null);
+        if (synNode) {
+          synapticNet.triggerNodePulse(synNode.id);
+          onSelectNodeRef.current(synNode);
+          pushRippleRef.current?.(
+            synNode.position[0],
+            synNode.position[1],
+            synNode.position[2],
+            synNode.colorHex
+          );
+          return;
+        }
+      }
+
       // Layer 2: Collaborative energy ripple in Neural Cosmos
       const sphereHits = raycaster.intersectObject(rippleHitSphere, false);
       if (sphereHits.length > 0) {
@@ -594,9 +773,28 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
       }
     };
 
-    renderer.domElement.addEventListener('pointerdown', onPointerDown);
+    const onPointerCancel = (e: PointerEvent) => {
+      endAvatarDrag(e.pointerId);
+      pointerDownActive = false;
+    };
+
+    // Double-click smoothly resets EON avatar rotation & default hero camera pose
+    const onDoubleClick = () => {
+      if (introCtrl.isActive()) return;
+      avatarHandleRef.current?.resetPose();
+      onSelectNodeRef.current(null);
+      cameraCtrl.reset();
+      const colorHex = smartRoomRef.current.bulbs.on
+        ? smartRoomRef.current.bulbs.colorHex
+        : '#22D3EE';
+      pushRippleRef.current?.(0, 2.38, 0, colorHex);
+    };
+
+    renderer.domElement.addEventListener('pointerdown', onPointerDown, { capture: true });
     renderer.domElement.addEventListener('pointermove', onPointerMove);
     renderer.domElement.addEventListener('pointerup', onPointerUp);
+    renderer.domElement.addEventListener('pointercancel', onPointerCancel);
+    renderer.domElement.addEventListener('dblclick', onDoubleClick);
 
     // ResizeObserver for crisp responsive viewport adaptation
     const handleResize = () => {
@@ -613,7 +811,6 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
 
     // Software WebGL fenceSync pacing helper
     const gl = renderer.getContext() as WebGL2RenderingContext;
-    let disposed = false;
     let rafId = 0;
     let timerId = 0;
 
@@ -647,6 +844,21 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
 
     const voiceDriver = new AvatarVoiceDriver();
     const bulbColor = new THREE.Color(0x22d3ee);
+    // Pre-allocated zero-GC anchor buffer for live Synaptic Nebula Network tethering to EON's 3D skeleton
+    const eonAnchors: THREE.Vector3[] = Array.from({ length: 8 }, () => new THREE.Vector3());
+    // Pre-allocated zero-GC vectors for per-frame camera-velocity motion blur computation
+    const prevCamPos = camera.position.clone();
+    const prevCamDir = new THREE.Vector3();
+    const currCamDir = new THREE.Vector3();
+    const camRight = new THREE.Vector3();
+    const camUp = new THREE.Vector3();
+    const camDelta = new THREE.Vector3();
+    const dirDelta = new THREE.Vector3();
+    camera.getWorldDirection(prevCamDir);
+    let smoothBlurVx = 0;
+    let smoothBlurVy = 0;
+    let smoothBlurZoom = 0;
+
     let lastTime = performance.now();
     let elapsed = 0;
     let lastIntroUiReport = 0;
@@ -750,15 +962,17 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
         curSettings.fftSensitivity,
         curSettings.reducedMotion
       );
+      const activeAccentHex = curRoom.bulbs.on ? curRoom.bulbs.colorHex : '#22D3EE';
       avatarHandleRef.current?.update(
         dt,
         elapsed,
         expr,
         spectrum,
         lodTier,
-        curRoom.bulbs.on ? curRoom.bulbs.colorHex : '#22D3EE',
+        activeAccentHex,
         curSettings.reducedMotion,
-        introState.reveal
+        introState.reveal,
+        camera.position
       );
 
       // 7. Update Neural Cosmos spatial nodes, synaptic web & floor emitter
@@ -771,13 +985,64 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
         introState.cosmosOpacityMul
       );
 
-      // 8. Update Dynamic Cosmic Events, Content-Aware Visual Modes & Collaborative Peer Beacons
+      // 8. Update Interactive Synaptic Nebula Network, Cinematic Backdrop, Cosmic Events, Visual Modes & Peer Beacons
       const audioEnergy = Math.max(spectrum.agent, spectrum.mic);
+      const anchorCount = avatarHandleRef.current?.getNeuralAnchors?.(eonAnchors) ?? 0;
+      synapticNet.update(
+        dt,
+        elapsed,
+        eonAnchors,
+        anchorCount,
+        avatarState,
+        audioEnergy,
+        activeAccentHex,
+        curSettings.reducedMotion,
+        introState.cosmosOpacityMul
+      );
+      backdropDome.update(dt, elapsed, audioEnergy, activeAccentHex, curSettings.reducedMotion);
       cosmicDirector.update(dt, elapsed, !introState.active, curSettings.reducedMotion);
       visualModeCtrl.update(dt, elapsed, audioEnergy, curSettings.reducedMotion);
       peerBeacons.update(dt, elapsed);
 
-      // 9. Render frame (Selective Bloom on GPU, direct render on software WebGL)
+      // 9. Compute real-time screen-space camera velocity for cinema Motion Blur pass (zero GC)
+      camera.getWorldDirection(currCamDir);
+      camRight.setFromMatrixColumn(camera.matrixWorld, 0).normalize();
+      camUp.setFromMatrixColumn(camera.matrixWorld, 1).normalize();
+      camDelta.copy(camera.position).sub(prevCamPos);
+      dirDelta.copy(currCamDir).sub(prevCamDir);
+
+      const invDt = 1 / Math.max(0.008, dt);
+      const panX = camDelta.dot(camRight) * invDt;
+      const panY = camDelta.dot(camUp) * invDt;
+      const dollyZ = camDelta.dot(currCamDir) * invDt;
+      const rotX = dirDelta.dot(camRight) * invDt;
+      const rotY = dirDelta.dot(camUp) * invDt;
+
+      // Project angular & translational camera motion + manual avatar spin into screen-space blur vector
+      const targetVx = -rotX * 0.0155 + panX * 0.0022 + avatarSpinBlurX;
+      const targetVy = -rotY * 0.0155 + panY * 0.0022 + avatarSpinBlurY;
+      const targetZoom = dollyZ * 0.0038;
+
+      avatarSpinBlurX *= Math.exp(-16 * dt);
+      avatarSpinBlurY *= Math.exp(-16 * dt);
+
+      const blurDecay = Math.min(1, dt * 14);
+      smoothBlurVx += (targetVx - smoothBlurVx) * blurDecay;
+      smoothBlurVy += (targetVy - smoothBlurVy) * blurDecay;
+      smoothBlurZoom += (targetZoom - smoothBlurZoom) * blurDecay;
+
+      prevCamPos.copy(camera.position);
+      prevCamDir.copy(currCamDir);
+
+      bloomPipeline.setBloomEnergy(audioEnergy, dt);
+      bloomPipeline.setMotionBlurVelocity(
+        smoothBlurVx,
+        smoothBlurVy,
+        smoothBlurZoom,
+        curSettings.reducedMotion ? 0 : 1.0
+      );
+
+      // 10. Render frame (HDR Selective Bloom + Camera Motion Blur on GPU, direct render on software WebGL)
       bloomPipeline.render();
 
       scheduleNext(tick);
@@ -791,15 +1056,19 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
       window.clearTimeout(timerId);
       resizeObserver.disconnect();
 
-      renderer.domElement.removeEventListener('pointerdown', onPointerDown);
+      renderer.domElement.removeEventListener('pointerdown', onPointerDown, { capture: true });
       renderer.domElement.removeEventListener('pointermove', onPointerMove);
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
+      renderer.domElement.removeEventListener('pointercancel', onPointerCancel);
+      renderer.domElement.removeEventListener('dblclick', onDoubleClick);
 
       cameraActionRef.current = null;
       triggerFormationMorphRef.current = null;
       pushRippleRef.current = null;
       cosmosRef.current = null;
+      synapticNetRef.current = null;
       cosmicDirectorRef.current = null;
+      backdropDomeRef.current = null;
       visualModeCtrlRef.current = null;
       peerBeaconsRef.current = null;
       introCtrlRef.current = null;
@@ -807,9 +1076,19 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
       bloomRef.current = null;
       sceneRef.current = null;
 
-      avatarHandleRef.current?.dispose();
-      avatarHandleRef.current = null;
+      avatarAbortRef.current?.abort();
+      avatarAbortRef.current = null;
+      loadActiveAvatarRef.current = null;
+      sceneReadyVersionRef.current++;
+
+      if (avatarHandleRef.current) {
+        scene.remove(avatarHandleRef.current.group);
+        avatarHandleRef.current.dispose();
+        avatarHandleRef.current = null;
+      }
+      backdropDome.dispose();
       cosmos.dispose();
+      synapticNet.dispose();
       cosmicDirector.dispose();
       visualModeCtrl.dispose();
       peerBeacons.dispose();

@@ -7,11 +7,12 @@ import {
   User,
 } from 'firebase/auth';
 import firebaseConfig from '../../firebase-applet-config.json';
-import type { CalendarEventItem, TaskItem } from '../types/eon';
+import type { CalendarEventItem, SheetTaskRow, TaskItem } from '../types/eon';
 
 export const SCOPES = [
   'https://www.googleapis.com/auth/calendar.events',
   'https://www.googleapis.com/auth/tasks',
+  'https://www.googleapis.com/auth/spreadsheets',
 ];
 
 const app = getApps().length ? getApps()[0] : initializeApp(firebaseConfig);
@@ -313,5 +314,214 @@ export async function deleteGoogleTask(listId: string, taskId: string): Promise<
   await googleFetch(
     `https://tasks.googleapis.com/tasks/v1/lists/${encodeURIComponent(listId)}/tasks/${encodeURIComponent(taskId)}`,
     { method: 'DELETE' }
+  );
+}
+
+// --- Google Sheets v4 (Daily Task & Problem-Solving Log) ---
+
+/** Extract a clean spreadsheet ID from either a full Google Sheets URL or raw ID */
+export function extractSpreadsheetId(input: string): string {
+  const trimmed = input.trim();
+  const match = trimmed.match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/);
+  return match ? match[1] : trimmed;
+}
+
+function escapeSheetTitle(title: string): string {
+  return `'${title.replace(/'/g, "''")}'`;
+}
+
+async function getSpreadsheetMeta(spreadsheetId: string): Promise<{
+  spreadsheetId: string;
+  spreadsheetUrl: string;
+  title: string;
+  firstSheetTitle: string;
+}> {
+  const meta = await googleFetch<{
+    spreadsheetId: string;
+    spreadsheetUrl?: string;
+    properties?: { title?: string };
+    sheets?: Array<{ properties?: { title?: string } }>;
+  }>(
+    `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
+      spreadsheetId
+    )}?fields=spreadsheetId,spreadsheetUrl,properties.title,sheets.properties.title`
+  );
+  const firstSheetTitle = meta.sheets?.[0]?.properties?.title || 'Daily Tasks';
+  return {
+    spreadsheetId: meta.spreadsheetId,
+    spreadsheetUrl:
+      meta.spreadsheetUrl ||
+      `https://docs.google.com/spreadsheets/d/${encodeURIComponent(meta.spreadsheetId)}/edit`,
+    title: meta.properties?.title || 'HELLO EON Daily Tasks',
+    firstSheetTitle,
+  };
+}
+
+export async function createDailyTaskSpreadsheet(
+  title = 'HELLO EON — Daily Tasks Log'
+): Promise<{
+  spreadsheetId: string;
+  spreadsheetUrl: string;
+  sheetTitle: string;
+  spreadsheetTitle: string;
+}> {
+  const sheetTitle = 'Daily Tasks';
+  const created = await googleFetch<{
+    spreadsheetId: string;
+    spreadsheetUrl?: string;
+    properties?: { title?: string };
+    sheets?: Array<{ properties?: { title?: string } }>;
+  }>('https://sheets.googleapis.com/v4/spreadsheets', {
+    method: 'POST',
+    body: JSON.stringify({
+      properties: { title },
+      sheets: [
+        {
+          properties: {
+            title: sheetTitle,
+            gridProperties: { frozenRowCount: 1 },
+          },
+        },
+      ],
+    }),
+  });
+
+  const resolvedTab = created.sheets?.[0]?.properties?.title || sheetTitle;
+  const headerRange = encodeURIComponent(`${escapeSheetTitle(resolvedTab)}!A1:F1`);
+
+  await googleFetch(
+    `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
+      created.spreadsheetId
+    )}/values/${headerRange}?valueInputOption=USER_ENTERED`,
+    {
+      method: 'PUT',
+      body: JSON.stringify({
+        values: [['Date', 'Task', 'Category', 'Priority', 'Status', 'Notes']],
+      }),
+    }
+  );
+
+  return {
+    spreadsheetId: created.spreadsheetId,
+    spreadsheetUrl:
+      created.spreadsheetUrl ||
+      `https://docs.google.com/spreadsheets/d/${encodeURIComponent(created.spreadsheetId)}/edit`,
+    sheetTitle: resolvedTab,
+    spreadsheetTitle: created.properties?.title || title,
+  };
+}
+
+export async function fetchSheetTasks(spreadsheetId: string): Promise<{
+  spreadsheetId: string;
+  spreadsheetUrl: string;
+  spreadsheetTitle: string;
+  sheetTitle: string;
+  rows: SheetTaskRow[];
+}> {
+  const meta = await getSpreadsheetMeta(spreadsheetId);
+  const range = encodeURIComponent(`${escapeSheetTitle(meta.firstSheetTitle)}!A2:F200`);
+  const data = await googleFetch<{ values?: string[][] }>(
+    `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
+      spreadsheetId
+    )}/values/${range}`
+  );
+
+  const rows: SheetTaskRow[] = (data.values || [])
+    .map((cols, idx) => {
+      const date = (cols[0] || '').trim();
+      const task = (cols[1] || '').trim();
+      const category = (cols[2] || 'General').trim() || 'General';
+      const rawPrio = (cols[3] || 'Medium').trim().toLowerCase();
+      const priority: 'Low' | 'Medium' | 'High' =
+        rawPrio === 'high' ? 'High' : rawPrio === 'low' ? 'Low' : 'Medium';
+      const rawStatus = (cols[4] || 'Pending').trim().toLowerCase();
+      const status: 'Pending' | 'Done' =
+        rawStatus === 'done' || rawStatus === 'completed' ? 'Done' : 'Pending';
+      const notes = (cols[5] || '').trim() || undefined;
+      return {
+        rowNumber: idx + 2,
+        date: date || new Date().toISOString().slice(0, 10),
+        task,
+        category,
+        priority,
+        status,
+        notes,
+        source: 'google_sheets' as const,
+      };
+    })
+    .filter((r) => Boolean(r.task));
+
+  return {
+    spreadsheetId: meta.spreadsheetId,
+    spreadsheetUrl: meta.spreadsheetUrl,
+    spreadsheetTitle: meta.title,
+    sheetTitle: meta.firstSheetTitle,
+    rows,
+  };
+}
+
+export async function appendSheetTaskRow(
+  spreadsheetId: string,
+  input: {
+    date?: string;
+    task: string;
+    category?: string;
+    priority?: 'Low' | 'Medium' | 'High';
+    status?: 'Pending' | 'Done';
+    notes?: string;
+  }
+): Promise<SheetTaskRow> {
+  const meta = await getSpreadsheetMeta(spreadsheetId);
+  const range = encodeURIComponent(`${escapeSheetTitle(meta.firstSheetTitle)}!A:F`);
+  const dateStr = input.date || new Date().toISOString().slice(0, 10);
+  const category = input.category?.trim() || 'Daily';
+  const priority = input.priority || 'Medium';
+  const status = input.status || 'Pending';
+  const notes = input.notes?.trim() || '';
+
+  const resp = await googleFetch<{ updates?: { updatedRange?: string } }>(
+    `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
+      spreadsheetId
+    )}/values/${range}:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        values: [[dateStr, input.task.trim(), category, priority, status, notes]],
+      }),
+    }
+  );
+
+  const rangeMatch = resp.updates?.updatedRange?.match(/!A(\d+)/);
+  const rowNumber = rangeMatch ? Number(rangeMatch[1]) : 2;
+
+  return {
+    rowNumber,
+    date: dateStr,
+    task: input.task.trim(),
+    category,
+    priority,
+    status,
+    notes: notes || undefined,
+    source: 'google_sheets',
+  };
+}
+
+export async function updateSheetTaskStatus(
+  spreadsheetId: string,
+  rowNumber: number,
+  status: 'Pending' | 'Done'
+): Promise<void> {
+  const meta = await getSpreadsheetMeta(spreadsheetId);
+  const range = encodeURIComponent(`${escapeSheetTitle(meta.firstSheetTitle)}!E${rowNumber}`);
+  await googleFetch(
+    `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(
+      spreadsheetId
+    )}/values/${range}?valueInputOption=USER_ENTERED`,
+    {
+      method: 'PUT',
+      body: JSON.stringify({
+        values: [[status]],
+      }),
+    }
   );
 }

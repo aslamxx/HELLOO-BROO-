@@ -136,20 +136,26 @@ const VERTEX_SHADER = /* glsl */ `
       col = mix(cLime, cCyan, 0.28);
     }
 
-    col = mix(col, uBulbTint, clamp(uBulbMix * 0.28, 0.0, 0.35));
-    col += vec3(0.28, 0.48, 0.55) * bandEnergy * 0.55;
+    // Harmonize peripheral dust with the deep cosmic nebula palette so particles & sky feel like one picture
+    vec3 nebulaTwilight = mix(vec3(0.09, 0.24, 0.42), vec3(0.28, 0.16, 0.46), fract(aSeed * 7.13));
+    float radialDistFromEon = length(pos - vec3(0.0, 2.38, 0.0));
+    float ambientBlend = smoothstep(2.4, 9.2, radialDistFromEon) * 0.42;
+    col = mix(col, nebulaTwilight, ambientBlend);
+
+    col = mix(col, uBulbTint, clamp(uBulbMix * 0.24, 0.0, 0.32));
+    col += vec3(0.32, 0.56, 0.68) * bandEnergy * 0.65;
     col += rippleColorBoost;
 
     vec4 mvPosition = modelViewMatrix * vec4(pos, 1.0);
     float distCam = max(1.0, -mvPosition.z);
 
-    float baseSize = mix(10.0, 24.0, aSeed) + bandEnergy * 11.0 + rippleGlow * 16.0;
-    gl_PointSize = clamp((baseSize * uPixelRatio) / distCam, 1.4, 34.0);
+    float baseSize = mix(11.0, 28.0, aSeed) + bandEnergy * 12.0 + rippleGlow * 16.0;
+    gl_PointSize = clamp((baseSize * uPixelRatio) / distCam, 1.5, 38.0);
     gl_Position = projectionMatrix * mvPosition;
 
-    // Depth-faded alpha so distant cosmic dust remains atmospheric
-    float depthFade = 1.0 - smoothstep(10.0, 26.0, distCam);
-    vAlpha = clamp((0.32 + aSeed * 0.42 + bandEnergy * 0.32 + rippleGlow * 0.45) * depthFade, 0.08, 0.96);
+    // Smooth atmospheric depth fade so distant cosmic dust dissolves organically into the nebula
+    float depthFade = 1.0 - smoothstep(9.0, 25.0, distCam);
+    vAlpha = clamp((0.28 + aSeed * 0.40 + bandEnergy * 0.34 + rippleGlow * 0.45) * depthFade, 0.05, 0.94);
     vColor = col;
   }
 `;
@@ -163,10 +169,14 @@ const FRAGMENT_SHADER = /* glsl */ `
     float d = length(centered);
     if (d > 0.5) discard;
 
-    float core = smoothstep(0.5, 0.04, d);
-    float hotCenter = exp(-d * d * 24.0);
-    vec3 finalColor = vColor + vec3(0.55, 0.85, 1.0) * hotCenter * 0.45;
-    gl_FragColor = vec4(finalColor, core * vAlpha);
+    // Soft optical bokeh mist halo + HDR pinpoint starlight core that triggers silky UnrealBloom
+    float mistHalo = exp(-d * d * 8.5) * 0.58;
+    float softBody = smoothstep(0.5, 0.05, d) * 0.65;
+    float hotCore = exp(-d * d * 34.0);
+
+    vec3 finalColor = vColor * (0.95 + hotCore * 0.55) + vec3(0.75, 0.92, 1.0) * hotCore * 0.58;
+    float alpha = clamp((mistHalo + softBody) * vAlpha, 0.0, 0.95);
+    gl_FragColor = vec4(finalColor, alpha);
   }
 `;
 

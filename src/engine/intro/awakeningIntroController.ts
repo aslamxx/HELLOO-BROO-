@@ -46,15 +46,15 @@ export class AwakeningIntroController {
   private duration = 7.0;
   private greetingDispatched = false;
 
-  private readonly startCamPos = new THREE.Vector3(0.45, 4.15, 13.8);
-  private readonly midCamPos = new THREE.Vector3(-0.65, 2.85, 8.9);
-  private readonly heroCamPos = new THREE.Vector3(0, 2.28, 6.45);
+  private readonly startCamPos = new THREE.Vector3(0.45, 4.25, 13.4);
+  private readonly midCamPos = new THREE.Vector3(-0.62, 2.95, 8.4);
+  private readonly heroCamPos = new THREE.Vector3(0, 2.46, 5.72);
 
-  private readonly startTarget = new THREE.Vector3(0, 2.3, -1.2);
-  private readonly heroTarget = new THREE.Vector3(0, 2.02, 0);
+  private readonly startTarget = new THREE.Vector3(0, 2.45, -1.2);
+  private readonly heroTarget = new THREE.Vector3(0, 2.34, 0);
 
-  private readonly camPosOut = new THREE.Vector3(0, 2.28, 6.45);
-  private readonly camTargetOut = new THREE.Vector3(0, 2.02, 0);
+  private readonly camPosOut = new THREE.Vector3(0, 2.46, 5.72);
+  private readonly camTargetOut = new THREE.Vector3(0, 2.34, 0);
 
   start(reducedMotion: boolean) {
     this.active = true;

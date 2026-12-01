@@ -8,11 +8,11 @@ interface CameraGoal {
 }
 
 const PRESET_VIEWS: Record<CameraPreset, { pos: [number, number, number]; target: [number, number, number] }> = {
-  overview: { pos: [0, 4.15, 11.4], target: [0, 2.02, 0] },
-  hero: { pos: [0, 2.28, 6.45], target: [0, 2.02, 0] },
-  closeup: { pos: [0.16, 3.34, 2.15], target: [0, 3.26, 0.04] },
-  top: { pos: [0.01, 10.6, 3.3], target: [0, 1.98, 0] },
-  orbit: { pos: [3.4, 2.55, 6.6], target: [0, 2.02, 0] },
+  overview: { pos: [0, 4.35, 11.2], target: [0, 2.32, 0] },
+  hero: { pos: [0, 2.46, 5.72], target: [0, 2.34, 0] },
+  closeup: { pos: [0.14, 3.88, 2.18], target: [0, 3.82, 0.04] },
+  top: { pos: [0.01, 10.8, 3.4], target: [0, 2.2, 0] },
+  orbit: { pos: [3.2, 2.65, 5.85], target: [0, 2.34, 0] },
 };
 
 export class HybridCameraController {

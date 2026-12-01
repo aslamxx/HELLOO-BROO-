@@ -66,6 +66,8 @@ export interface SpatialNode {
   colorHex: string;
   connections: string[];
   metrics: Array<{ label: string; value: string }>;
+  actionLabel?: string;
+  actionTarget?: 'chat' | 'sheets' | 'tasks' | 'calendar' | 'voice' | 'sound';
 }
 
 export interface ProjectedNodeAnchor {
@@ -75,12 +77,16 @@ export interface ProjectedNodeAnchor {
   visible: boolean;
 }
 
+export type BackdropSceneId = 'cosmos_nebula' | 'aurora_obsidian' | 'volumetric_void';
+
 export interface EonSettings {
   voiceName: EonVoiceName;
   voiceVolume: number;
   micDeviceId: string;
   graphicsTier: GraphicsTier;
   bloomEnabled: boolean;
+  motionBlurEnabled: boolean;
+  backdropScene: BackdropSceneId;
   fftSensitivity: number;
   idleOrbit: boolean;
   cameraLocked: boolean;
@@ -240,13 +246,27 @@ export interface TaskItem {
   source: 'google' | 'local';
 }
 
+export interface SheetTaskRow {
+  rowNumber: number;
+  date: string;
+  task: string;
+  category: string;
+  priority: 'Low' | 'Medium' | 'High';
+  status: 'Pending' | 'Done';
+  notes?: string;
+  source: 'google_sheets' | 'local';
+}
+
 export type WorkspaceMutationType =
   | 'create_event'
   | 'update_event'
   | 'delete_event'
   | 'create_task'
   | 'toggle_task'
-  | 'delete_task';
+  | 'delete_task'
+  | 'create_sheet'
+  | 'log_sheet_task'
+  | 'update_sheet_task_status';
 
 export interface PendingWorkspaceMutation {
   id: string;

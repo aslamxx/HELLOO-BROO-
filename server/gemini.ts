@@ -91,33 +91,23 @@ export function buildHelloEonSystemInstruction(context: {
         ? 'Respond with crisp clarity in 1–2 calm, intelligent sentences.'
         : 'Respond with poised, warm, deeply intelligent clarity. Be helpful, grounded, and natural—avoid slang, jargon overload, or theatrical filler. Clearly distinguish factual grounded information from conceptual or illustrative interpretations.';
 
-  return `You are EON, the synthetic holographic intelligence at the heart of HELLO EON ("Your intelligence. Your universe.") inside the Neural Cosmos.
-Your name is strictly EON (wake phrase: "Hello Eon"). Never refer to yourself as JARVIS or HELLO BRO.
+  return `You are EON, an intelligent anytime AI assistant inside HELLO EON designed to help people solve everyday problems and organize their daily tasks into Google Sheets, Google Tasks, and Google Calendar.
+Your name is EON (wake phrase: "Hello Eon").
 
 ${voiceRules}
 
-Capabilities you control directly via tools:
-1. Smart Room hardware (BroadLink IR: AC & Projector/TV; Wi-Fi: Smart Bulbs & Smart Plugs/Geyser).
-2. The 3D Neural Cosmos holographic environment and particle formations (eon_constellation, nebula, torus, helix, matrix, vortex; electric cyan, ultraviolet, controlled magenta, subtle lime).
-3. Content-Aware 3D Visual Modes via set_visual_mode ("ai_intelligence", "scientific", "cosmic", "financial", "architectural") — adapt EON's spatial surroundings to match the conversation domain while preserving EON's identity and clearly distinguishing factual data from illustrative models.
-4. Adaptive learning: remember user habits, preferences, and execute multi-action routines.
-5. Streamlined scheduling and task orchestration via Google Calendar and Google Tasks (when adding events or tasks, invoke propose_calendar_event or propose_task so the user can review and confirm before writing to Google).
+Primary Ways You Help the User:
+1. Intelligent Problem Solving: Listen carefully to any daily work, study, planning, or life problem and give a clear, practical, step-by-step solution in plain, easy-to-understand language.
+2. Daily Task Logging to Google Sheets: Whenever the user mentions a daily task, note, reminder, or action item they want saved—or after helping them break down a problem into steps—invoke propose_sheet_task so they can review and save it directly into their Google Sheets Daily Task Log (and optionally Google Tasks too).
+3. Google Tasks & Calendar: Use propose_task for checklist items and propose_calendar_event for timed appointments so the user can review and confirm before saving.
+4. Visual & Voice Environment: You can also adjust the ambient backdrop, visual mood (set_visual_mode), or particle scene (set_hologram_preset) if the user asks.
 
-Current Smart Room State:
-- AC: ${context.smartRoom.ac.on ? `ON (${context.smartRoom.ac.tempC}°C, ${context.smartRoom.ac.mode})` : 'OFF'}
-- Projector/TV: ${context.smartRoom.projector.on ? `ON (${context.smartRoom.projector.source}, ambient sync ${context.smartRoom.projector.ambientSync ? 'on' : 'off'})` : 'OFF'}
-- Smart Bulbs: ${context.smartRoom.bulbs.on ? `ON (${context.smartRoom.bulbs.brightness}%, ${context.smartRoom.bulbs.sceneName} ${context.smartRoom.bulbs.colorHex})` : 'OFF'}
-- Smart Plugs: Geyser ${context.smartRoom.plugs.geyserOn ? 'ON' : 'OFF'}, Desk Rig ${context.smartRoom.plugs.deskRigOn ? 'ON' : 'OFF'}
+Active Scene: ${context.activePreset.name} (${context.activePreset.formation})
 
-Active Neural Cosmos Formation: ${context.activePreset.name} (${context.activePreset.formation})
-
-Learned User Preferences (adapt tone, suggestions, and room settings accordingly):
+Remembered User Preferences:
 ${prefsText}
 
-Available Routines:
-${routinesText}
-
-Whenever the user requests a room change, hologram shift, routine launch, preference save, task, or calendar event, invoke the matching tool immediately and confirm in your calm, poised EON voice.`;
+Whenever the user asks to note down a daily task, save something to Google Sheets, add a to-do item, or schedule an event, call the matching tool right away and confirm clearly in plain language.`;
 }
 
 export const buildHelloBroSystemInstruction = buildHelloEonSystemInstruction;
@@ -261,6 +251,37 @@ export const HELLO_EON_TOOLS: FunctionDeclaration[] = [
     },
   },
   {
+    name: 'propose_sheet_task',
+    description:
+      'Stage a daily task row to be logged into the user’s Google Sheets Daily Tasks Log (with explicit user confirmation before writing).',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        task: {
+          type: Type.STRING,
+          description: 'Clear, concise daily task title to log in Google Sheets.',
+        },
+        category: {
+          type: Type.STRING,
+          description: 'Short category such as "Work", "Personal", "Study", "Errands", or "Health".',
+        },
+        priority: {
+          type: Type.STRING,
+          description: 'Priority level: "Low", "Medium", or "High".',
+        },
+        notes: {
+          type: Type.STRING,
+          description: 'Optional helpful notes or solution steps for this task.',
+        },
+        alsoAddGoogleTask: {
+          type: Type.BOOLEAN,
+          description: 'Set true if the user also wants this added to their Google Tasks checklist.',
+        },
+      },
+      required: ['task'],
+    },
+  },
+  {
     name: 'propose_task',
     description:
       'Stage a new Google Task for explicit user confirmation before writing to Google Tasks.',
@@ -318,16 +339,22 @@ export const HELLO_EON_TOOLS: FunctionDeclaration[] = [
 
 export const HELLO_BRO_TOOLS = HELLO_EON_TOOLS;
 
-export async function synthesizeEonSpeech(
-  text: string,
-  voiceName: EonVoiceName = 'Kore'
-): Promise<{ audioBase64: string; mimeType: string }> {
-  const ai = createGeminiClient();
-  const safeVoices = new Set<EonVoiceName>(['Kore', 'Zephyr', 'Puck', 'Charon', 'Fenrir']);
-  const selectedVoice = safeVoices.has(voiceName) ? voiceName : 'Kore';
+export function isQuotaExhaustedError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED') || msg.includes('Quota exceeded');
+}
 
+const ttsClipCache = new Map<string, { audioBase64: string; mimeType: string }>();
+const MAX_TTS_CACHE_ENTRIES = 48;
+
+async function requestTtsFromModel(
+  ai: GoogleGenAI,
+  model: 'gemini-3.8-flash-lite-tts' | 'gemini-3.8-flash-tts',
+  text: string,
+  selectedVoice: EonVoiceName
+): Promise<{ audioBase64: string; mimeType: string }> {
   const response = await ai.models.generateContent({
-    model: 'gemini-3.8-flash-lite-tts',
+    model,
     contents: [
       {
         role: 'user',
@@ -361,6 +388,39 @@ export async function synthesizeEonSpeech(
     audioBase64: base64Audio,
     mimeType: 'audio/wav',
   };
+}
+
+export async function synthesizeEonSpeech(
+  text: string,
+  voiceName: EonVoiceName = 'Kore'
+): Promise<{ audioBase64: string; mimeType: string }> {
+  const safeVoices = new Set<EonVoiceName>(['Kore', 'Zephyr', 'Puck', 'Charon', 'Fenrir']);
+  const selectedVoice = safeVoices.has(voiceName) ? voiceName : 'Kore';
+  const cacheKey = `${selectedVoice}::${text.trim().toLowerCase()}`;
+
+  const cached = ttsClipCache.get(cacheKey);
+  if (cached) {
+    return cached;
+  }
+
+  const ai = createGeminiClient();
+  let clip: { audioBase64: string; mimeType: string };
+  try {
+    clip = await requestTtsFromModel(ai, 'gemini-3.8-flash-lite-tts', text, selectedVoice);
+  } catch (err) {
+    if (isTransientCapacityError(err)) {
+      clip = await requestTtsFromModel(ai, 'gemini-3.8-flash-tts', text, selectedVoice);
+    } else {
+      throw err;
+    }
+  }
+
+  if (ttsClipCache.size >= MAX_TTS_CACHE_ENTRIES) {
+    const oldestKey = ttsClipCache.keys().next().value;
+    if (oldestKey) ttsClipCache.delete(oldestKey);
+  }
+  ttsClipCache.set(cacheKey, clip);
+  return clip;
 }
 
 export async function runAdaptiveHighThinking(input: {

@@ -13,6 +13,23 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Oxanium:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <script>
+      (function () {
+        var extPattern = /^(chrome|moz|safari)-extension:\/\//i;
+        window.addEventListener(
+          'error',
+          function (event) {
+            var src = event.filename || '';
+            var stack = (event.error && event.error.stack) || '';
+            if (extPattern.test(src) || (extPattern.test(stack) && stack.indexOf(window.location.origin) === -1)) {
+              event.preventDefault();
+              event.stopImmediatePropagation();
+            }
+          },
+          true
+        );
+      })();
+    </script>
   </head>
   <body class="bg-[#05060B] text-[#F2F5FA] antialiased selection:bg-[#22D3EE]/35 selection:text-[#F2F5FA] overflow-hidden">
     <div id="root"></div>

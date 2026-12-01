@@ -399,6 +399,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </label>
 
               <label className="flex cursor-pointer items-center justify-between rounded-xl border border-white/10 bg-[#141827]/70 px-3.5 py-2.5">
+                <span className="text-xs text-[#E2E8F0]">Camera Motion Blur (GPU)</span>
+                <input
+                  type="checkbox"
+                  checked={settings.motionBlurEnabled}
+                  onChange={(e) => onUpdateSettings({ motionBlurEnabled: e.target.checked })}
+                  className="h-4 w-4 accent-[#22D3EE]"
+                />
+              </label>
+
+              <label className="flex cursor-pointer items-center justify-between rounded-xl border border-white/10 bg-[#141827]/70 px-3.5 py-2.5">
                 <span className="flex items-center gap-1.5 text-xs text-[#E2E8F0]">
                   <Eye className="h-3.5 w-3.5 text-[#8E9BB2]" />
                   Reduced Motion

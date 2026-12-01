@@ -5,7 +5,11 @@ import type { AvatarIntroReveal } from '../intro/awakeningIntroController';
 
 export interface EonAvatarHandle {
   group: THREE.Group;
+  hitProxy: THREE.Object3D;
   isCustomGlb: boolean;
+  addManualRotation: (deltaYaw: number, deltaPitch?: number) => void;
+  resetPose: () => void;
+  getNeuralAnchors?: (out: THREE.Vector3[]) => number;
   update: (
     dt: number,
     elapsed: number,
@@ -14,1487 +18,1757 @@ export interface EonAvatarHandle {
     lodTier: CameraLodTier,
     accentHex: string,
     reducedMotion: boolean,
-    introReveal?: AvatarIntroReveal
+    introReveal?: AvatarIntroReveal,
+    cameraPos?: THREE.Vector3
   ) => void;
   dispose: () => void;
 }
 
-const REFERENCE_CHARACTER_URL = '/assets/aistudio/0000_187a0539.webp';
-
-function gaussian(dx: number, dy: number, sx: number, sy: number): number {
-  return Math.exp(-((dx * dx) / (2 * sx * sx) + (dy * dy) / (2 * sy * sy)));
-}
-
-function smoothstep(edge0: number, edge1: number, x: number): number {
-  const t = Math.max(0, Math.min(1, (x - edge0) / Math.max(0.0001, edge1 - edge0)));
-  return t * t * (3 - 2 * t);
+interface LoftRing {
+  y: number;
+  rx: number;
+  rz: number;
+  xOff?: number;
+  zOff?: number;
+  /** Optional polar shape modulation fn(angleRad) -> radius multiplier */
+  mod?: (theta: number) => number;
 }
 
 /**
- * Generates a seamless 1024x1024 porcelain skin + facial texture for the 360° head,
- * then loads the exact uploaded character image (/assets/aistudio/0000_187a0539.webp),
- * strips out its neutral grey studio background via chroma/luminance keying + feathered
- * oval face mask, and projects the cropped face cleanly onto the frontal 3D geometry.
+ * Builds a smooth, continuous, UV-mapped 3D anatomical loft BufferGeometry from ordered
+ * cross-section rings with optional polar sculpting modifiers (sternum groove, spine furrow,
+ * cheekbone/nose contour, gastrocnemius calf taper, etc.).
  */
-function createCroppedEonHeadTexture(): {
-  texture: THREE.CanvasTexture;
-  cancel: () => void;
-} {
-  const size = 1024;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d');
+function createAnatomicalLoft(
+  rings: LoftRing[],
+  radialSegments = 36,
+  capBottom = false,
+  capTop = false
+): THREE.BufferGeometry {
+  const ringCount = rings.length;
+  const cols = radialSegments + 1;
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
 
-  const drawPorcelainBase = (c: CanvasRenderingContext2D) => {
-    // Warm natural porcelain skin gradient wrapping seamlessly 360° around head
-    const bg = c.createLinearGradient(0, 0, 0, size);
-    bg.addColorStop(0, '#E4CFC4');
-    bg.addColorStop(0.28, '#EEDCD2');
-    bg.addColorStop(0.68, '#EAD5C9');
-    bg.addColorStop(1, '#DFC4B6');
-    c.fillStyle = bg;
-    c.fillRect(0, 0, size, size);
+  for (let i = 0; i < ringCount; i++) {
+    const r = rings[i];
+    const v = i / Math.max(1, ringCount - 1);
+    const xOff = r.xOff ?? 0;
+    const zOff = r.zOff ?? 0;
 
-    // Subtle soft rose-warm cheek & neck undertone shading
-    const cheekL = c.createRadialGradient(size * 0.44, size * 0.56, 8, size * 0.44, size * 0.56, 72);
-    cheekL.addColorStop(0, 'rgba(216, 154, 140, 0.28)');
-    cheekL.addColorStop(1, 'rgba(216, 154, 140, 0)');
-    c.fillStyle = cheekL;
-    c.fillRect(0, 0, size, size);
-
-    const cheekR = c.createRadialGradient(size * 0.56, size * 0.56, 8, size * 0.56, size * 0.56, 72);
-    cheekR.addColorStop(0, 'rgba(216, 154, 140, 0.28)');
-    cheekR.addColorStop(1, 'rgba(216, 154, 140, 0)');
-    c.fillStyle = cheekR;
-    c.fillRect(0, 0, size, size);
-
-    // Subtle auburn hairline tint at crown & nape so hair roots blend naturally 360°
-    const crownGrad = c.createLinearGradient(0, 0, 0, size * 0.25);
-    crownGrad.addColorStop(0, 'rgba(132, 52, 28, 0.85)');
-    crownGrad.addColorStop(0.55, 'rgba(132, 52, 28, 0.28)');
-    crownGrad.addColorStop(1, 'rgba(132, 52, 28, 0)');
-    c.fillStyle = crownGrad;
-    c.fillRect(0, 0, size, size * 0.25);
-
-    // Back-of-head hair shadow zone (left & right UV edges wrap to rear occiput)
-    const backL = c.createLinearGradient(0, 0, size * 0.26, 0);
-    backL.addColorStop(0, 'rgba(116, 44, 24, 0.92)');
-    backL.addColorStop(0.7, 'rgba(132, 54, 30, 0.45)');
-    backL.addColorStop(1, 'rgba(132, 54, 30, 0)');
-    c.fillStyle = backL;
-    c.fillRect(0, 0, size * 0.26, size * 0.78);
-
-    const backR = c.createLinearGradient(size, 0, size * 0.74, 0);
-    backR.addColorStop(0, 'rgba(116, 44, 24, 0.92)');
-    backR.addColorStop(0.7, 'rgba(132, 54, 30, 0.45)');
-    backR.addColorStop(1, 'rgba(132, 54, 30, 0)');
-    c.fillStyle = backR;
-    c.fillRect(size * 0.74, 0, size * 0.26, size * 0.78);
-
-    // Instant refined fallback facial features before webp finishes decoding
-    // Soft brows
-    c.strokeStyle = 'rgba(120, 56, 36, 0.65)';
-    c.lineWidth = 6;
-    c.lineCap = 'round';
-    c.beginPath();
-    c.moveTo(size * 0.42, size * 0.42);
-    c.quadraticCurveTo(size * 0.455, size * 0.402, size * 0.485, size * 0.422);
-    c.moveTo(size * 0.58, size * 0.42);
-    c.quadraticCurveTo(size * 0.545, size * 0.402, size * 0.515, size * 0.422);
-    c.stroke();
-
-    // Eyes
-    [0.455, 0.545].forEach((ex) => {
-      c.fillStyle = '#F7F2EE';
-      c.beginPath();
-      c.ellipse(size * ex, size * 0.465, 22, 11, 0, 0, Math.PI * 2);
-      c.fill();
-      c.fillStyle = '#6B5848';
-      c.beginPath();
-      c.arc(size * ex, size * 0.465, 9.5, 0, Math.PI * 2);
-      c.fill();
-      c.fillStyle = '#1B1614';
-      c.beginPath();
-      c.arc(size * ex, size * 0.465, 4.8, 0, Math.PI * 2);
-      c.fill();
-    });
-
-    // Subtle sculpted lips
-    c.fillStyle = 'rgba(182, 116, 108, 0.75)';
-    c.beginPath();
-    c.ellipse(size * 0.5, size * 0.675, 28, 9, 0, 0, Math.PI * 2);
-    c.fill();
-  };
-
-  if (ctx) {
-    drawPorcelainBase(ctx);
+    for (let j = 0; j <= radialSegments; j++) {
+      const u = j / radialSegments;
+      // theta = 0 -> +Z (front), PI/2 -> +X (left), PI -> -Z (back), -PI/2 -> -X (right)
+      const theta = u * Math.PI * 2;
+      const m = r.mod ? r.mod(theta) : 1.0;
+      const x = xOff + Math.sin(theta) * r.rx * m;
+      const z = zOff + Math.cos(theta) * r.rz * m;
+      positions.push(x, r.y, z);
+      uvs.push(u, v);
+    }
   }
 
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.wrapS = THREE.RepeatWrapping;
-  texture.wrapT = THREE.ClampToEdgeWrapping;
-  texture.anisotropy = 4;
-
-  let cancelled = false;
-  const img = new Image();
-  img.crossOrigin = 'anonymous';
-  img.onload = () => {
-    if (cancelled || !ctx) return;
-
-    // Extract the exact face from the uploaded 437x1024 full-body portrait
-    const iw = img.naturalWidth || img.width;
-    const ih = img.naturalHeight || img.height;
-    const cropX = Math.round(iw * 0.375);
-    const cropY = Math.round(ih * 0.036);
-    const cropW = Math.round(iw * 0.25);
-    const cropH = Math.round(ih * 0.104);
-
-    const scratch = document.createElement('canvas');
-    scratch.width = 512;
-    scratch.height = 512;
-    const sctx = scratch.getContext('2d');
-    if (!sctx) return;
-
-    sctx.drawImage(img, cropX, cropY, cropW, cropH, 0, 0, 512, 512);
-    const imgData = sctx.getImageData(0, 0, 512, 512);
-    const d = imgData.data;
-
-    // Key out neutral studio grey background + apply soft elliptical skin-blend alpha mask
-    for (let y = 0; y < 512; y++) {
-      const ny = (y / 511) * 2 - 1; // -1..1
-      for (let x = 0; x < 512; x++) {
-        const nx = (x / 511) * 2 - 1; // -1..1
-        const idx = (y * 512 + x) * 4;
-        const r = d[idx];
-        const g = d[idx + 1];
-        const b = d[idx + 2];
-
-        const maxC = Math.max(r, g, b);
-        const minC = Math.min(r, g, b);
-        const sat = maxC - minC;
-        const luma = 0.299 * r + 0.587 * g + 0.114 * b;
-
-        // Neutral grey studio background detector (high luma 160-220, very low saturation)
-        const isGreyBg = sat < 18 && luma > 155 && luma < 225;
-        // Soft anatomical face oval mask (preserves eyes, nose, lips, cheeks, jaw, forehead)
-        const rx = nx / 0.72;
-        const ry = (ny - 0.04) / 0.84;
-        const rad = Math.hypot(rx, ry);
-        const ovalAlpha = 1 - smoothstep(0.68, 1.0, rad);
-
-        // Keep top forehead clean so volumetric 3D auburn hair sits seamlessly above it
-        const topFeather = smoothstep(-0.92, -0.58, ny);
-        const bottomFeather = 1 - smoothstep(0.68, 0.96, ny);
-
-        let alpha = ovalAlpha * topFeather * bottomFeather;
-        if (isGreyBg && rad > 0.45) {
-          alpha *= 0.0;
-        } else if (isGreyBg) {
-          alpha *= 0.2;
-        }
-        d[idx + 3] = Math.round(Math.max(0, Math.min(1, alpha)) * 255);
-      }
+  for (let i = 0; i < ringCount - 1; i++) {
+    for (let j = 0; j < radialSegments; j++) {
+      const a = i * cols + j;
+      const b = (i + 1) * cols + j;
+      const c = (i + 1) * cols + (j + 1);
+      const d = i * cols + (j + 1);
+      // Outward CCW winding
+      indices.push(a, d, b);
+      indices.push(b, d, c);
     }
-    sctx.putImageData(imgData, 0, 0);
+  }
 
-    // Repaint clean porcelain skin base and composite the background-cropped portrait onto the front UV
-    drawPorcelainBase(ctx);
-    // Align cropped face onto front (+Z) UV region of our sculpted head geometry (u: 0.345..0.655, v: 0.18..0.84)
-    const destX = Math.round(size * 0.345);
-    const destY = Math.round(size * 0.19);
-    const destW = Math.round(size * 0.31);
-    const destH = Math.round(size * 0.65);
-    ctx.drawImage(scratch, 0, 0, 512, 512, destX, destY, destW, destH);
+  if (capBottom && ringCount > 0) {
+    const first = rings[0];
+    const centerIdx = positions.length / 3;
+    positions.push(first.xOff ?? 0, first.y, first.zOff ?? 0);
+    uvs.push(0.5, 0);
+    for (let j = 0; j < radialSegments; j++) {
+      indices.push(centerIdx, j, j + 1);
+    }
+  }
 
-    // Subtle warm rose-gold cybernetic jaw-seam accents at very bottom edge of neck join
-    const neckGrad = ctx.createLinearGradient(0, size * 0.87, 0, size);
-    neckGrad.addColorStop(0, 'rgba(196, 134, 102, 0)');
-    neckGrad.addColorStop(1, 'rgba(182, 114, 82, 0.55)');
-    ctx.fillStyle = neckGrad;
-    ctx.fillRect(0, size * 0.87, size, size * 0.13);
+  if (capTop && ringCount > 0) {
+    const last = rings[ringCount - 1];
+    const base = (ringCount - 1) * cols;
+    const centerIdx = positions.length / 3;
+    positions.push(last.xOff ?? 0, last.y, last.zOff ?? 0);
+    uvs.push(0.5, 1);
+    for (let j = 0; j < radialSegments; j++) {
+      indices.push(centerIdx, base + j + 1, base + j);
+    }
+  }
 
-    texture.needsUpdate = true;
-  };
-  img.src = REFERENCE_CHARACTER_URL;
-
-  return {
-    texture,
-    cancel: () => {
-      cancelled = true;
-    },
-  };
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
 }
 
 /**
- * Generates high-resolution paired albedo + metalness + roughness maps for EON's
- * 360° porcelain ivory & rose-gold filigree armored torso (front V-corset sternum
- * + back dorsal spine & seam lines), matching the uploaded reference design.
+ * Generates a high-resolution sculpted 3D female cranium & face mesh with anatomical brow,
+ * orbital recesses, nose bridge & tip, cheekbones, philtrum, upper lip contour, and soft jawline.
+ * UVs are cleanly aligned so u = 0.5 faces +Z (front center of face).
  */
-function createPorcelainCorsetTextures(): {
-  map: THREE.CanvasTexture;
-  metalnessMap: THREE.CanvasTexture;
-  roughnessMap: THREE.CanvasTexture;
-} {
+function createSculptedFemaleHeadGeometry(): THREE.BufferGeometry {
+  const latSegs = 56;
+  const lonSegs = 64;
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  const gauss = (x: number, mu: number, sigma: number) =>
+    Math.exp(-Math.pow((x - mu) / sigma, 2));
+
+  for (let iy = 0; iy <= latSegs; iy++) {
+    const v = iy / latSegs; // 0 = bottom of chin/neck, 1 = top of crown
+    const phi = (1 - v) * Math.PI; // PI at bottom -> 0 at top
+    const sinPhi = Math.sin(phi);
+    const cosPhi = Math.cos(phi);
+
+    for (let ix = 0; ix <= lonSegs; ix++) {
+      const u = ix / lonSegs; // u = 0.5 is dead front (+Z)
+      const theta = (u - 0.5) * Math.PI * 2; // 0 = +Z front, +-PI = -Z back
+      const sinT = Math.sin(theta);
+      const cosT = Math.cos(theta);
+
+      // Base female head proportions (head height ~0.46 units, width ~0.30, depth ~0.36)
+      let x = sinPhi * sinT * 0.148;
+      let y = cosPhi * 0.215;
+      let z = sinPhi * cosT * 0.175;
+
+      // Narrow graceful jawline and pointed delicate chin below cheekbones
+      if (y < 0.02) {
+        const lowerT = THREE.MathUtils.clamp((-y + 0.02) / 0.23, 0, 1);
+        const jawTaper = 1 - lowerT * lowerT * 0.34;
+        x *= jawTaper;
+        z *= 1 - lowerT * 0.12;
+      }
+
+      // Cranium fuller at upper back (occipital bone)
+      const backWeight = Math.max(0, -cosT);
+      z -= backWeight * gauss(y, 0.055, 0.13) * 0.028;
+      x *= 1 + backWeight * gauss(y, 0.075, 0.12) * 0.05;
+
+      // Sculpt facial features on the front hemisphere (cosT > 0)
+      const front = Math.pow(Math.max(0, cosT), 1.35);
+      if (front > 0.001) {
+        // Forehead smoothness
+        z += front * gauss(y, 0.115, 0.068) * gauss(theta, 0, 0.72) * 0.011;
+
+        // Subtle brow ridge above eyes
+        z += front * gauss(y, 0.052, 0.022) * gauss(Math.abs(theta), 0.36, 0.24) * 0.009;
+
+        // Orbital eye socket recesses (gives natural shadow and seats 3D eyeballs cleanly)
+        const eyeSocketL = gauss(theta, 0.34, 0.19) * gauss(y, 0.014, 0.028);
+        const eyeSocketR = gauss(theta, -0.34, 0.19) * gauss(y, 0.014, 0.028);
+        z -= front * (eyeSocketL + eyeSocketR) * 0.026;
+
+        // Sculpted delicate female nose bridge, tip & nostrils
+        const noseBridge = gauss(theta, 0, 0.095) * gauss(y, -0.004, 0.038);
+        const noseTip = gauss(theta, 0, 0.09) * gauss(y, -0.044, 0.02);
+        const nostrils = gauss(Math.abs(theta), 0.115, 0.055) * gauss(y, -0.051, 0.014);
+        z += front * (noseBridge * 0.026 + noseTip * 0.036 + nostrils * 0.011);
+        y -= front * noseTip * 0.005;
+
+        // High feminine cheekbones (zygomatic arch)
+        const cheek = gauss(Math.abs(theta), 0.56, 0.25) * gauss(y, -0.036, 0.042);
+        z += front * cheek * 0.016;
+        x += Math.sign(sinT) * front * cheek * 0.012;
+
+        // Soft cheek hollow below cheekbones
+        const cheekHollow = gauss(Math.abs(theta), 0.62, 0.22) * gauss(y, -0.105, 0.044);
+        x -= Math.sign(sinT) * front * cheekHollow * 0.009;
+
+        // Sculpted upper lip bow & subtle philtrum
+        const upperLip = gauss(theta, 0, 0.21) * gauss(y, -0.088, 0.013);
+        const lowerLipBase = gauss(theta, 0, 0.185) * gauss(y, -0.112, 0.014);
+        const mouthParting = gauss(theta, 0, 0.21) * gauss(y, -0.10, 0.006);
+        z += front * (upperLip * 0.016 + lowerLipBase * 0.013 - mouthParting * 0.01);
+
+        // Delicate sculpted chin prominence
+        const chin = gauss(theta, 0, 0.24) * gauss(y, -0.168, 0.032);
+        z += front * chin * 0.018;
+        y -= front * chin * 0.008;
+      }
+
+      positions.push(x, y, z);
+      uvs.push(u, v);
+    }
+  }
+
+  const stride = lonSegs + 1;
+  for (let iy = 0; iy < latSegs; iy++) {
+    for (let ix = 0; ix < lonSegs; ix++) {
+      const a = iy * stride + ix;
+      const b = (iy + 1) * stride + ix;
+      const c = (iy + 1) * stride + (ix + 1);
+      const d = iy * stride + (ix + 1);
+      indices.push(a, d, b);
+      indices.push(b, d, c);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Procedural 1024x1024 realistic skin albedo map aligned to createSculptedFemaleHeadGeometry
+ * (u = 0.5 center front, v = 0 chin -> 1 crown). Adds subtle porcelain-warm complexion,
+ * delicate copper-auburn arched eyebrows, soft warm eyeshadow, lash line, rosy cheek blush,
+ * and refined natural rose lips.
+ */
+function createFemaleFaceTexture(): THREE.CanvasTexture {
   const w = 1024;
   const h = 1024;
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d')!;
 
-  const albedoCanvas = document.createElement('canvas');
-  albedoCanvas.width = w;
-  albedoCanvas.height = h;
-  const actx = albedoCanvas.getContext('2d')!;
+  // Warm fair porcelain-peach base skin tone (calibrated below bloom threshold)
+  const baseGrad = ctx.createLinearGradient(0, 0, 0, h);
+  baseGrad.addColorStop(0, '#c89b86');
+  baseGrad.addColorStop(0.32, '#dcb4a0');
+  baseGrad.addColorStop(0.68, '#d9af9a');
+  baseGrad.addColorStop(1, '#c0927d');
+  ctx.fillStyle = baseGrad;
+  ctx.fillRect(0, 0, w, h);
 
-  const metalCanvas = document.createElement('canvas');
-  metalCanvas.width = w;
-  metalCanvas.height = h;
-  const mctx = metalCanvas.getContext('2d')!;
+  // Subtle forehead highlight & nose bridge illumination
+  const centerGlow = ctx.createRadialGradient(w * 0.5, h * 0.44, 16, w * 0.5, h * 0.48, 220);
+  centerGlow.addColorStop(0, 'rgba(244, 212, 196, 0.34)');
+  centerGlow.addColorStop(0.6, 'rgba(232, 192, 174, 0.14)');
+  centerGlow.addColorStop(1, 'rgba(216, 174, 154, 0)');
+  ctx.fillStyle = centerGlow;
+  ctx.fillRect(0, 0, w, h);
 
-  const roughCanvas = document.createElement('canvas');
-  roughCanvas.width = w;
-  roughCanvas.height = h;
-  const rctx = roughCanvas.getContext('2d')!;
-
-  // Base glossy porcelain ivory ceramic
-  const ivoryGrad = actx.createLinearGradient(0, 0, 0, h);
-  ivoryGrad.addColorStop(0, '#F5F0E6');
-  ivoryGrad.addColorStop(0.5, '#EFE9DD');
-  ivoryGrad.addColorStop(1, '#E7DFD2');
-  actx.fillStyle = ivoryGrad;
-  actx.fillRect(0, 0, w, h);
-
-  // Base low metalness (porcelain) & glossy low roughness
-  mctx.fillStyle = '#181818';
-  mctx.fillRect(0, 0, w, h);
-  rctx.fillStyle = '#2B2B2B';
-  rctx.fillRect(0, 0, w, h);
-
-  // Helper to paint rose-gold filigree simultaneously across albedo, metalness, and roughness
-  const paintFiligree = (drawFn: (c: CanvasRenderingContext2D) => void, darkCore = false) => {
-    actx.save();
-    actx.fillStyle = darkCore ? '#2A2226' : '#C98A6B';
-    actx.strokeStyle = darkCore ? '#3A2B2A' : '#BA7A5B';
-    drawFn(actx);
-    actx.restore();
-
-    mctx.save();
-    mctx.fillStyle = darkCore ? '#C8C8C8' : '#F2F2F2';
-    mctx.strokeStyle = '#ECECEC';
-    drawFn(mctx);
-    mctx.restore();
-
-    rctx.save();
-    rctx.fillStyle = darkCore ? '#6A6A6A' : '#3C3C3C';
-    rctx.strokeStyle = '#404040';
-    drawFn(rctx);
-    rctx.restore();
-  };
-
-  // NOTE: In our torso UV mapping, u = 0.5 is Front Center (+Z), u = 0 / 1 is Back Center (-Z),
-  // v = 0 is top collarbone (y = 0 in canvas), v = 1 is pelvis base (y = h in canvas).
-
-  // 1. Front Sternum & Hourglass Rose-Gold V-Corset Plate (iconic centerpiece of Image 1 & 2)
-  paintFiligree((c) => {
-    c.beginPath();
-    c.moveTo(w * 0.44, h * 0.04);
-    c.lineTo(w * 0.56, h * 0.04);
-    c.bezierCurveTo(w * 0.55, h * 0.24, w * 0.58, h * 0.34, w * 0.555, h * 0.55);
-    c.bezierCurveTo(w * 0.54, h * 0.72, w * 0.515, h * 0.86, w * 0.5, h * 0.95);
-    c.bezierCurveTo(w * 0.485, h * 0.86, w * 0.46, h * 0.72, w * 0.445, h * 0.55);
-    c.bezierCurveTo(w * 0.42, h * 0.34, w * 0.45, h * 0.24, w * 0.44, h * 0.04);
-    c.closePath();
-    c.fill();
-  });
-
-  // Sculpted champagne highlight spine inside front V-corset
-  actx.save();
-  const sheen = actx.createLinearGradient(w * 0.46, 0, w * 0.54, 0);
-  sheen.addColorStop(0, 'rgba(128, 72, 48, 0.35)');
-  sheen.addColorStop(0.5, 'rgba(255, 226, 204, 0.65)');
-  sheen.addColorStop(1, 'rgba(128, 72, 48, 0.35)');
-  actx.fillStyle = sheen;
-  actx.fillRect(w * 0.475, h * 0.06, w * 0.05, h * 0.82);
-  actx.restore();
-
-  // 2. Sweeping Under-Bust & Ribcage Rose-Gold Filigree Arches
-  paintFiligree((c) => {
-    c.lineWidth = 18;
-    c.lineCap = 'round';
-    [-1, 1].forEach((side) => {
-      c.beginPath();
-      c.moveTo(w * 0.5, h * 0.14);
-      c.bezierCurveTo(
-        w * (0.5 + side * 0.09),
-        h * 0.12,
-        w * (0.5 + side * 0.16),
-        h * 0.22,
-        w * (0.5 + side * 0.14),
-        h * 0.36
-      );
-      c.bezierCurveTo(
-        w * (0.5 + side * 0.11),
-        h * 0.45,
-        w * (0.5 + side * 0.065),
-        h * 0.52,
-        w * (0.5 + side * 0.05),
-        h * 0.68
-      );
-      c.stroke();
-
-      // Secondary delicate waist rib filigree
-      c.lineWidth = 9;
-      c.beginPath();
-      c.moveTo(w * (0.5 + side * 0.055), h * 0.54);
-      c.quadraticCurveTo(
-        w * (0.5 + side * 0.16),
-        h * 0.58,
-        w * (0.5 + side * 0.22),
-        h * 0.46
-      );
-      c.stroke();
-      c.lineWidth = 18;
-    });
-  });
-
-  // 3. Exposed Mechanical Hip / Pelvic Cutouts (Dark Titanium Inner + Rose-Gold Frame)
+  // Soft warm rosy cheek blush on both sides
   [-1, 1].forEach((side) => {
-    paintFiligree((c) => {
-      c.beginPath();
-      c.moveTo(w * (0.5 + side * 0.04), h * 0.86);
-      c.bezierCurveTo(
-        w * (0.5 + side * 0.11),
-        h * 0.74,
-        w * (0.5 + side * 0.18),
-        h * 0.68,
-        w * (0.5 + side * 0.24),
-        h * 0.76
-      );
-      c.bezierCurveTo(
-        w * (0.5 + side * 0.2),
-        h * 0.88,
-        w * (0.5 + side * 0.12),
-        h * 0.94,
-        w * (0.5 + side * 0.04),
-        h * 0.94
-      );
-      c.closePath();
-      c.fill();
-    });
-
-    paintFiligree(
-      (c) => {
-        c.beginPath();
-        c.ellipse(w * (0.5 + side * 0.135), h * 0.82, w * 0.055, h * 0.042, side * -0.45, 0, Math.PI * 2);
-        c.fill();
-      },
-      true
-    );
-  });
-
-  // 4. Collarbone Filigree Band across top shoulder line (360° wrap)
-  paintFiligree((c) => {
-    c.fillRect(0, 0, w, h * 0.065);
-  });
-
-  // 5. Rear 360° Dorsal Spine & Scapula Rose-Gold Filigree (u near 0 and u near 1)
-  paintFiligree((c) => {
-    c.fillRect(0, h * 0.04, w * 0.042, h * 0.9);
-    c.fillRect(w * 0.958, h * 0.04, w * 0.042, h * 0.9);
-    c.lineWidth = 12;
-    // Left & right back scapula wing arches
-    c.beginPath();
-    c.moveTo(w * 0.03, h * 0.16);
-    c.bezierCurveTo(w * 0.15, h * 0.2, w * 0.18, h * 0.36, w * 0.05, h * 0.52);
-    c.moveTo(w * 0.97, h * 0.16);
-    c.bezierCurveTo(w * 0.85, h * 0.2, w * 0.82, h * 0.36, w * 0.95, h * 0.52);
-    c.stroke();
-  });
-
-  // Fine dark panel-line seams separating ceramic plates
-  actx.strokeStyle = 'rgba(72, 48, 38, 0.45)';
-  actx.lineWidth = 3;
-  [0.24, 0.76].forEach((ux) => {
-    actx.beginPath();
-    actx.moveTo(w * ux, h * 0.08);
-    actx.bezierCurveTo(w * (ux + (ux < 0.5 ? 0.03 : -0.03)), h * 0.45, w * ux, h * 0.72, w * ux, h * 0.96);
-    actx.stroke();
-  });
-
-  const map = new THREE.CanvasTexture(albedoCanvas);
-  map.colorSpace = THREE.SRGBColorSpace;
-  map.wrapS = THREE.RepeatWrapping;
-  map.anisotropy = 4;
-
-  const metalnessMap = new THREE.CanvasTexture(metalCanvas);
-  metalnessMap.wrapS = THREE.RepeatWrapping;
-
-  const roughnessMap = new THREE.CanvasTexture(roughCanvas);
-  roughnessMap.wrapS = THREE.RepeatWrapping;
-
-  return { map, metalnessMap, roughnessMap };
-}
-
-/**
- * Generates brushed auburn/copper hair strand texture for EON's 360° volumetric updo.
- */
-function createAuburnHairTexture(): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 512;
-  const ctx = canvas.getContext('2d')!;
-
-  const grad = ctx.createLinearGradient(0, 0, 0, 512);
-  grad.addColorStop(0, '#7B2B14');
-  grad.addColorStop(0.45, '#A94422');
-  grad.addColorStop(0.8, '#C4592F');
-  grad.addColorStop(1, '#7D2F18');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 512, 512);
-
-  for (let i = 0; i < 420; i++) {
-    const x = (i / 420) * 512;
-    const hueShift = Math.sin(i * 1.7) * 0.5 + 0.5;
-    ctx.strokeStyle =
-      hueShift > 0.65
-        ? 'rgba(224, 118, 66, 0.32)'
-        : hueShift < 0.3
-          ? 'rgba(78, 24, 12, 0.38)'
-          : 'rgba(176, 72, 34, 0.25)';
-    ctx.lineWidth = 1 + (i % 3);
+    const cx = w * (0.5 + side * 0.088);
+    const cy = h * 0.565;
+    const blush = ctx.createRadialGradient(cx, cy, 8, cx, cy, 64);
+    blush.addColorStop(0, 'rgba(205, 114, 102, 0.34)');
+    blush.addColorStop(0.55, 'rgba(196, 112, 100, 0.14)');
+    blush.addColorStop(1, 'rgba(196, 112, 100, 0)');
+    ctx.fillStyle = blush;
     ctx.beginPath();
-    ctx.moveTo(x, 0);
-    ctx.bezierCurveTo(
-      x + Math.sin(i * 0.7) * 12,
-      170,
-      x - Math.cos(i * 0.5) * 12,
-      340,
-      x + Math.sin(i * 0.9) * 8,
-      512
-    );
-    ctx.stroke();
-  }
+    ctx.arc(cx, cy, 66, 0, Math.PI * 2);
+    ctx.fill();
+  });
 
-  const tex = new THREE.CanvasTexture(canvas);
+  // Soft copper-taupe orbital eyeshadow & upper lash shading
+  [-1, 1].forEach((side) => {
+    const ex = w * (0.5 + side * 0.054);
+    const ey = h * 0.486;
+    const shadow = ctx.createRadialGradient(ex, ey, 4, ex, ey, 38);
+    shadow.addColorStop(0, 'rgba(104, 58, 48, 0.44)');
+    shadow.addColorStop(0.65, 'rgba(138, 82, 68, 0.18)');
+    shadow.addColorStop(1, 'rgba(138, 82, 68, 0)');
+    ctx.fillStyle = shadow;
+    ctx.beginPath();
+    ctx.ellipse(ex, ey, 38, 22, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Fine dark upper lash line
+    ctx.strokeStyle = 'rgba(46, 22, 18, 0.78)';
+    ctx.lineWidth = 4.2;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(ex - side * 22, ey + 2);
+    ctx.quadraticCurveTo(ex, ey - 10, ex + side * 24, ey + 1);
+    ctx.stroke();
+
+    // Refined arched copper-auburn eyebrows
+    ctx.strokeStyle = 'rgba(116, 52, 28, 0.84)';
+    ctx.lineWidth = 6.5;
+    ctx.beginPath();
+    ctx.moveTo(ex - side * 26, ey - 26);
+    ctx.quadraticCurveTo(ex + side * 4, ey - 37, ex + side * 32, ey - 21);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(84, 34, 18, 0.55)';
+    ctx.lineWidth = 2.8;
+    ctx.beginPath();
+    ctx.moveTo(ex - side * 23, ey - 26);
+    ctx.quadraticCurveTo(ex + side * 4, ey - 36, ex + side * 28, ey - 22);
+    ctx.stroke();
+  });
+
+  // Delicate nose shadow under tip & subtle nostrils
+  const noseShade = ctx.createRadialGradient(w * 0.5, h * 0.578, 2, w * 0.5, h * 0.578, 24);
+  noseShade.addColorStop(0, 'rgba(148, 96, 80, 0.34)');
+  noseShade.addColorStop(1, 'rgba(148, 96, 80, 0)');
+  ctx.fillStyle = noseShade;
+  ctx.beginPath();
+  ctx.ellipse(w * 0.5, h * 0.578, 24, 11, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  [-1, 1].forEach((side) => {
+    ctx.fillStyle = 'rgba(92, 52, 42, 0.48)';
+    ctx.beginPath();
+    ctx.ellipse(w * (0.5 + side * 0.015), h * 0.58, 7, 3.6, side * 0.25, 0, Math.PI * 2);
+    ctx.fill();
+  });
+
+  // Refined sculpted dusty-rose natural lips (centered around v ~ 0.36 -> canvas y ~ 0.645)
+  const lipCx = w * 0.5;
+  const lipCy = h * 0.646;
+  const lipGrad = ctx.createLinearGradient(lipCx, lipCy - 14, lipCx, lipCy + 16);
+  lipGrad.addColorStop(0, '#9f4f4a');
+  lipGrad.addColorStop(0.45, '#b6615b');
+  lipGrad.addColorStop(0.55, '#863c3a');
+  lipGrad.addColorStop(1, '#ba6b64');
+
+  ctx.fillStyle = lipGrad;
+  ctx.beginPath();
+  ctx.moveTo(lipCx - 34, lipCy + 1);
+  ctx.quadraticCurveTo(lipCx - 14, lipCy - 14, lipCx, lipCy - 7);
+  ctx.quadraticCurveTo(lipCx + 14, lipCy - 14, lipCx + 34, lipCy + 1);
+  ctx.quadraticCurveTo(lipCx + 15, lipCy + 16, lipCx, lipCy + 15);
+  ctx.quadraticCurveTo(lipCx - 15, lipCy + 16, lipCx - 34, lipCy + 1);
+  ctx.closePath();
+  ctx.fill();
+
+  // Subtle lip parting line
+  ctx.strokeStyle = 'rgba(72, 26, 26, 0.72)';
+  ctx.lineWidth = 2.6;
+  ctx.beginPath();
+  ctx.moveTo(lipCx - 31, lipCy + 1);
+  ctx.quadraticCurveTo(lipCx, lipCy + 3, lipCx + 31, lipCy + 1);
+  ctx.stroke();
+
+  // Subtle metallic rose-gold dermal micro-seam along lower temples/jawline tying head to cybernetic neck
+  ctx.strokeStyle = 'rgba(186, 126, 98, 0.34)';
+  ctx.lineWidth = 2.2;
+  [-1, 1].forEach((side) => {
+    ctx.beginPath();
+    ctx.moveTo(w * (0.5 + side * 0.16), h * 0.62);
+    ctx.quadraticCurveTo(w * (0.5 + side * 0.13), h * 0.76, w * (0.5 + side * 0.06), h * 0.86);
+    ctx.stroke();
+  });
+
+  const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = 4;
+  tex.needsUpdate = true;
   return tex;
 }
 
 /**
- * Builds an anatomical 360° feminine cranium & face BufferGeometry with 5 real-time
- * audio-driven morph targets (jawOpen, mouthWide, eyeBlink, browLift, smileSubtle).
- * UV u = 0.5 faces +Z (front center), v = 1 is crown, v = 0 is chin/neck join.
+ * Procedural radial iris texture (warm hazel-amber with delicate neural gold-cyan limbal ring).
  */
-function buildSculptedHeadGeometry(): THREE.BufferGeometry {
-  const radialSegs = 64;
-  const heightSegs = 56;
-  const vertCount = (radialSegs + 1) * (heightSegs + 1);
+function createIrisTexture(): THREE.CanvasTexture {
+  const s = 256;
+  const c = document.createElement('canvas');
+  c.width = s;
+  c.height = s;
+  const ctx = c.getContext('2d')!;
 
-  const basePositions = new Float32Array(vertCount * 3);
-  const uvs = new Float32Array(vertCount * 2);
+  // Sclera off-white
+  ctx.fillStyle = '#e7dfd8';
+  ctx.fillRect(0, 0, s, s);
 
-  const jawOpenPos = new Float32Array(vertCount * 3);
-  const mouthWidePos = new Float32Array(vertCount * 3);
-  const eyeBlinkPos = new Float32Array(vertCount * 3);
-  const browLiftPos = new Float32Array(vertCount * 3);
-  const smileSubtlePos = new Float32Array(vertCount * 3);
+  const cx = s * 0.5;
+  const cy = s * 0.5;
+  const irisR = s * 0.25;
 
-  const yMin = -0.21;
-  const yMax = 0.255;
+  // Limbal outer ring
+  const irisGrad = ctx.createRadialGradient(cx, cy, irisR * 0.22, cx, cy, irisR);
+  irisGrad.addColorStop(0, '#140c08');
+  irisGrad.addColorStop(0.36, '#7a5a32');
+  irisGrad.addColorStop(0.66, '#5c6e4e');
+  irisGrad.addColorStop(0.88, '#2b3e3c');
+  irisGrad.addColorStop(1, '#1a2024');
+  ctx.fillStyle = irisGrad;
+  ctx.beginPath();
+  ctx.arc(cx, cy, irisR, 0, Math.PI * 2);
+  ctx.fill();
 
-  for (let iy = 0; iy <= heightSegs; iy++) {
-    const v = iy / heightSegs; // 0 bottom chin -> 1 top crown
-    const y = yMin + v * (yMax - yMin);
-
-    for (let ix = 0; ix <= radialSegs; ix++) {
-      const u = ix / radialSegs; // u=0.5 faces +Z front center
-      const theta = (u - 0.5) * Math.PI * 2; // -PI..PI, 0 at front (+Z)
-      const sinT = Math.sin(theta);
-      const cosT = Math.cos(theta);
-      const frontMask = smoothstep(-0.15, 0.45, cosT);
-      const frontAngle = theta;
-
-      const spherePhase = Math.sin(Math.pow(Math.max(0.0001, Math.min(0.9999, v)), 0.78) * Math.PI);
-      const jawTaper = smoothstep(0.0, 0.46, v);
-      const templeFull = gaussian(v - 0.62, 0, 0.24, 1);
-
-      let rx = (0.088 + 0.082 * jawTaper + 0.011 * templeFull) * Math.max(0.04, Math.pow(spherePhase, 0.56));
-      let rz = (0.102 + 0.088 * jawTaper) * Math.max(0.04, Math.pow(spherePhase, 0.54));
-
-      // Back of cranium (occiput)
-      if (cosT < 0) {
-        rz += Math.abs(cosT) * 0.024 * gaussian(v - 0.56, 0, 0.24, 1);
-      }
-
-      // Delicate chin taper
-      const chinTighten = 1 - 0.34 * (1 - smoothstep(0.0, 0.26, v)) * Math.abs(sinT);
-      rx *= chinTighten;
-
-      let x = sinT * rx;
-      let z = cosT * rz + 0.012 * gaussian(v - 0.42, 0, 0.28, 1);
-
-      // Subtle anatomical facial landmarks aligned with the projected portrait UVs
-      if (frontMask > 0.01) {
-        const noseBridge =
-          gaussian(frontAngle, v - 0.51, 0.1, 0.09) * 0.018 +
-          gaussian(frontAngle, v - 0.43, 0.085, 0.045) * 0.022;
-        const eyeSockL = gaussian(frontAngle + 0.34, v - 0.54, 0.14, 0.055);
-        const eyeSockR = gaussian(frontAngle - 0.34, v - 0.54, 0.14, 0.055);
-        const browL = gaussian(frontAngle + 0.33, v - 0.62, 0.18, 0.036);
-        const browR = gaussian(frontAngle - 0.33, v - 0.62, 0.18, 0.036);
-        const cheekL = gaussian(frontAngle + 0.52, v - 0.45, 0.2, 0.085);
-        const cheekR = gaussian(frontAngle - 0.52, v - 0.45, 0.2, 0.085);
-        const upperLip = gaussian(frontAngle, v - 0.31, 0.19, 0.024) * 0.011;
-        const lowerLip = gaussian(frontAngle, v - 0.275, 0.16, 0.024) * 0.01;
-        const chinTip = gaussian(frontAngle, v - 0.14, 0.16, 0.065) * 0.014;
-
-        const dz =
-          (noseBridge +
-            (browL + browR) * 0.008 +
-            (cheekL + cheekR) * 0.01 +
-            upperLip +
-            lowerLip +
-            chinTip -
-            (eyeSockL + eyeSockR) * 0.012) *
-          frontMask;
-
-        z += dz * Math.max(0.25, cosT);
-        x += (cheekR - cheekL) * 0.008 * frontMask;
-      }
-
-      const idx = (iy * (radialSegs + 1) + ix) * 3;
-      const uvIdx = (iy * (radialSegs + 1) + ix) * 2;
-      basePositions[idx] = x;
-      basePositions[idx + 1] = y;
-      basePositions[idx + 2] = z;
-      uvs[uvIdx] = u;
-      uvs[uvIdx + 1] = v;
-
-      // Morph 0: jawOpen (lower lip & chin articulation)
-      const jawMask = frontMask * (1 - smoothstep(0.24, 0.34, v)) * smoothstep(0.02, 0.18, v);
-      const lowerLipMask = frontMask * gaussian(frontAngle, v - 0.27, 0.22, 0.045);
-      jawOpenPos[idx] = x;
-      jawOpenPos[idx + 1] = y - jawMask * 0.028 - lowerLipMask * 0.012;
-      jawOpenPos[idx + 2] = z - jawMask * 0.008;
-
-      // Morph 1: mouthWide (sibilance / speech width)
-      const cornerMask = frontMask * gaussian(Math.abs(frontAngle) - 0.18, v - 0.295, 0.12, 0.042);
-      mouthWidePos[idx] = x + Math.sign(frontAngle) * cornerMask * 0.012;
-      mouthWidePos[idx + 1] = y + cornerMask * 0.003;
-      mouthWidePos[idx + 2] = z - cornerMask * 0.004;
-
-      // Morph 2: eyeBlink (upper eyelid closure)
-      const upperLidL = frontMask * gaussian(frontAngle + 0.34, v - 0.56, 0.14, 0.028);
-      const upperLidR = frontMask * gaussian(frontAngle - 0.34, v - 0.56, 0.14, 0.028);
-      eyeBlinkPos[idx] = x;
-      eyeBlinkPos[idx + 1] = y - (upperLidL + upperLidR) * 0.016;
-      eyeBlinkPos[idx + 2] = z + (upperLidL + upperLidR) * 0.005;
-
-      // Morph 3: browLift (attentive expression)
-      const browMask =
-        frontMask *
-        (gaussian(frontAngle + 0.33, v - 0.62, 0.2, 0.045) +
-          gaussian(frontAngle - 0.33, v - 0.62, 0.2, 0.045));
-      browLiftPos[idx] = x;
-      browLiftPos[idx + 1] = y + browMask * 0.011;
-      browLiftPos[idx + 2] = z + browMask * 0.003;
-
-      // Morph 4: smileSubtle
-      const smileMask = frontMask * gaussian(Math.abs(frontAngle) - 0.2, v - 0.305, 0.14, 0.055);
-      smileSubtlePos[idx] = x + Math.sign(frontAngle) * smileMask * 0.008;
-      smileSubtlePos[idx + 1] = y + smileMask * 0.009;
-      smileSubtlePos[idx + 2] = z + smileMask * 0.004;
-    }
+  // Fine radial iris fibers
+  for (let i = 0; i < 64; i++) {
+    const a = (i / 64) * Math.PI * 2;
+    ctx.strokeStyle = i % 3 === 0 ? 'rgba(196, 152, 88, 0.34)' : 'rgba(92, 165, 162, 0.22)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(cx + Math.cos(a) * irisR * 0.36, cy + Math.sin(a) * irisR * 0.36);
+    ctx.lineTo(cx + Math.cos(a) * irisR * 0.9, cy + Math.sin(a) * irisR * 0.9);
+    ctx.stroke();
   }
 
-  const indices: number[] = [];
-  for (let iy = 0; iy < heightSegs; iy++) {
-    for (let ix = 0; ix < radialSegs; ix++) {
-      const a = iy * (radialSegs + 1) + ix;
-      const b = a + 1;
-      const c = (iy + 1) * (radialSegs + 1) + ix;
-      const d = c + 1;
-      indices.push(a, b, d, a, d, c);
-    }
-  }
+  // Deep black pupil
+  ctx.fillStyle = '#09090d';
+  ctx.beginPath();
+  ctx.arc(cx, cy, irisR * 0.42, 0, Math.PI * 2);
+  ctx.fill();
 
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(basePositions, 3));
-  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
-  geo.setIndex(indices);
-  geo.computeVertexNormals();
+  // Crisp studio catchlight
+  ctx.fillStyle = 'rgba(255, 248, 240, 0.88)';
+  ctx.beginPath();
+  ctx.arc(cx - irisR * 0.26, cy - irisR * 0.28, irisR * 0.14, 0, Math.PI * 2);
+  ctx.fill();
 
-  geo.morphAttributes.position = [
-    new THREE.BufferAttribute(jawOpenPos, 3),
-    new THREE.BufferAttribute(mouthWidePos, 3),
-    new THREE.BufferAttribute(eyeBlinkPos, 3),
-    new THREE.BufferAttribute(browLiftPos, 3),
-    new THREE.BufferAttribute(smileSubtlePos, 3),
-  ];
-
-  return geo;
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
 }
 
 /**
- * Builds a continuous sculpted 360° anatomical feminine hourglass torso
- * from pelvis base (y = 0) through slender waist to upper chest/clavicle (y = 1.18).
+ * Procedural fine copper-auburn hair strand texture for realistic silk-like highlights on the updo.
  */
-function buildSculptedTorsoGeometry(): THREE.BufferGeometry {
-  const radialSegs = 56;
-  const heightSegs = 44;
-  const vertCount = (radialSegs + 1) * (heightSegs + 1);
-  const positions = new Float32Array(vertCount * 3);
-  const uvs = new Float32Array(vertCount * 2);
+function createHairStrandTexture(): THREE.CanvasTexture {
+  const w = 256;
+  const h = 256;
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#6c2714';
+  ctx.fillRect(0, 0, w, h);
 
-  // Profile stations: [t (0=pelvis bottom..1=collar), halfWidthX, halfDepthZ, zCenterShift]
-  const stations: Array<[number, number, number, number]> = [
-    [0.0, 0.16, 0.145, -0.01], // pelvis base
-    [0.14, 0.305, 0.195, -0.012], // widest hip curve
-    [0.28, 0.285, 0.18, -0.006], // upper hip / iliac crest
-    [0.46, 0.195, 0.142, 0.012], // slender hourglass waist
-    [0.62, 0.232, 0.162, 0.018], // lower ribcage
-    [0.78, 0.278, 0.175, 0.014], // upper chest / bust line
-    [0.92, 0.315, 0.142, -0.004], // broad sculpted shoulders / clavicle
-    [1.0, 0.135, 0.112, -0.012], // neck collar join
-  ];
-
-  const sampleStation = (t: number) => {
-    for (let i = 0; i < stations.length - 1; i++) {
-      const a = stations[i];
-      const b = stations[i + 1];
-      if (t >= a[0] && t <= b[0]) {
-        const local = smoothstep(a[0], b[0], t);
-        return {
-          rx: a[1] + (b[1] - a[1]) * local,
-          rz: a[2] + (b[2] - a[2]) * local,
-          zc: a[3] + (b[3] - a[3]) * local,
-        };
-      }
-    }
-    const last = stations[stations.length - 1];
-    return { rx: last[1], rz: last[2], zc: last[3] };
-  };
-
-  const totalH = 1.18;
-  for (let iy = 0; iy <= heightSegs; iy++) {
-    const t = iy / heightSegs;
-    const y = t * totalH;
-    const prof = sampleStation(t);
-
-    for (let ix = 0; ix <= radialSegs; ix++) {
-      const u = ix / radialSegs; // u=0.5 front center (+Z)
-      const theta = (u - 0.5) * Math.PI * 2;
-      const sinT = Math.sin(theta);
-      const cosT = Math.cos(theta);
-
-      let rx = prof.rx;
-      let rz = prof.rz;
-      let zShift = prof.zc;
-
-      // Natural rear glute fullness at lower pelvis (cosT < 0)
-      if (cosT < 0) {
-        const glute = gaussian(t - 0.13, Math.abs(sinT) - 0.38, 0.14, 0.36);
-        rz += Math.abs(cosT) * glute * 0.068;
-        // Subtle spinal furrow down center back
-        const spineDip = gaussian(sinT, 0, 0.14, 1) * smoothstep(0.18, 0.85, t);
-        rz -= Math.abs(cosT) * spineDip * 0.018;
-      }
-
-      // Subtle front abdominal & sternum sculpting
-      if (cosT > 0) {
-        const sternumDip = gaussian(sinT, 0, 0.16, 1) * gaussian(t - 0.76, 0, 0.1, 1);
-        rz -= cosT * sternumDip * 0.012;
-      }
-
-      const x = sinT * rx;
-      const z = cosT * rz + zShift;
-
-      const idx = (iy * (radialSegs + 1) + ix) * 3;
-      const uvIdx = (iy * (radialSegs + 1) + ix) * 2;
-      positions[idx] = x;
-      positions[idx + 1] = y;
-      positions[idx + 2] = z;
-      uvs[uvIdx] = u;
-      uvs[uvIdx + 1] = 1 - t; // v=0 top collar, v=1 pelvis base
-    }
+  for (let i = 0; i < 240; i++) {
+    const y = (i / 240) * h;
+    const tone = i % 4 === 0 ? '#a84722' : i % 3 === 0 ? '#8a351a' : '#4d190b';
+    ctx.strokeStyle = tone;
+    ctx.lineWidth = 1.2 + (i % 3) * 0.6;
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.bezierCurveTo(w * 0.33, y + Math.sin(i * 0.5) * 8, w * 0.66, y - Math.cos(i * 0.4) * 8, w, y);
+    ctx.stroke();
   }
 
-  const indices: number[] = [];
-  for (let iy = 0; iy < heightSegs; iy++) {
-    for (let ix = 0; ix < radialSegs; ix++) {
-      const a = iy * (radialSegs + 1) + ix;
-      const b = a + 1;
-      const c = (iy + 1) * (radialSegs + 1) + ix;
-      const d = c + 1;
-      indices.push(a, b, d, a, d, c);
-    }
-  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(3, 2);
+  tex.needsUpdate = true;
+  return tex;
+}
 
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
-  geo.setIndex(indices);
-  geo.computeVertexNormals();
-  return geo;
+function createBootContactShadowTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const ctx = c.getContext('2d')!;
+  ctx.clearRect(0, 0, 256, 256);
+
+  const wide = ctx.createRadialGradient(128, 128, 10, 128, 128, 118);
+  wide.addColorStop(0, 'rgba(0, 0, 5, 0.72)');
+  wide.addColorStop(0.55, 'rgba(0, 0, 8, 0.32)');
+  wide.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = wide;
+  ctx.fillRect(0, 0, 256, 256);
+
+  [-28, 28].forEach((dx) => {
+    const g = ctx.createRadialGradient(128 + dx, 130, 4, 128 + dx, 130, 34);
+    g.addColorStop(0, 'rgba(0, 0, 2, 0.94)');
+    g.addColorStop(0.6, 'rgba(0, 0, 4, 0.48)');
+    g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 256, 256);
+  });
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
 }
 
 /**
- * Helper to build a smooth organic tapered limb segment using LatheGeometry
- * with elliptical front-to-back anatomical flattening.
+ * Creates a solid, museum-grade sculpted 3D female humanoid model of EON:
+ * - Warm glossy ivory-porcelain anatomical armor shells (zero white-bloom blowout)
+ * - Brushed metallic rose-gold sternum corset, hip harness, dorsal spinal vertebrae & filigree
+ * - Recessed dark-bronze cybernetic joints & flexible braided neural conduits
+ * - Sculpted 3D female head/face with blinking 3D eyelids, luminous hazel eyes,
+ *   articulated 3D moving jaw/lips for live speech, and volumetric copper-auburn chignon updo
+ * - True 360° solid geometry with real shadows, real Reflector mirror reflection,
+ *   and zero 2D image crossfade/dissolve artifacts during rotation.
  */
-function buildSculptedLimbGeometry(
-  profile: Array<[number, number]>, // [y, radius]
-  scaleX = 1.0,
-  scaleZ = 1.0,
-  radialSegs = 28
-): THREE.LatheGeometry {
-  const pts = profile.map(([y, r]) => new THREE.Vector2(Math.max(0.002, r), y));
-  const geo = new THREE.LatheGeometry(pts, radialSegs);
-  if (scaleX !== 1.0 || scaleZ !== 1.0) {
-    geo.scale(scaleX, 1, scaleZ);
-  }
-  geo.computeVertexNormals();
-  return geo;
-}
-
-/**
- * Creates the full-body 360° EON Cybernetic Humanoid Avatar faithfully matching the
- * uploaded porcelain-ivory & rose-gold woman AI character, cleanly isolated from its
- * studio background and positioned standing directly over the center hologram plinth,
- * surrounded by the orbital Neural Cosmos globes.
- */
-export function createEonProceduralAvatar(isSoftwareGl: boolean): EonAvatarHandle {
+export function createEonProceduralAvatar(_isSoftwareGl: boolean): EonAvatarHandle {
   const root = new THREE.Group();
-  // Feet rest flush on the top surface of the glowing center hologram plinth (y = 0.17)
-  root.position.set(0, 0.17, 0);
+  root.position.set(0, 0.168, 0);
 
   const disposables: Array<{ dispose: () => void }> = [];
-
-  // 1. Textures (exact background-cropped portrait face + porcelain/rose-gold corset + auburn hair)
-  const { texture: headTex, cancel: cancelHeadLoad } = createCroppedEonHeadTexture();
-  const corsetTextures = createPorcelainCorsetTextures();
-  const hairTex = createAuburnHairTexture();
-  disposables.push(
-    headTex,
-    corsetTextures.map,
-    corsetTextures.metalnessMap,
-    corsetTextures.roughnessMap,
-    hairTex
-  );
-
-  // 2. Signature PBR Materials matching uploaded reference images
-  const porcelainMat = new THREE.MeshPhysicalMaterial({
-    color: new THREE.Color(0xf3eee4),
-    roughness: 0.16,
-    metalness: 0.06,
-    clearcoat: isSoftwareGl ? 0.45 : 1.0,
-    clearcoatRoughness: 0.08,
-    reflectivity: 0.9,
-    envMapIntensity: 1.25,
-    transparent: true,
-    opacity: 1,
-  });
-
-  const torsoCorsetMat = new THREE.MeshPhysicalMaterial({
-    map: corsetTextures.map,
-    metalnessMap: corsetTextures.metalnessMap,
-    roughnessMap: corsetTextures.roughnessMap,
-    roughness: 1.0, // Driven by roughnessMap
-    metalness: 1.0, // Driven by metalnessMap
-    clearcoat: isSoftwareGl ? 0.4 : 0.88,
-    clearcoatRoughness: 0.1,
-    envMapIntensity: 1.35,
-    transparent: true,
-    opacity: 1,
-  });
-
-  const roseGoldMat = new THREE.MeshPhysicalMaterial({
-    color: new THREE.Color(0xd29273),
-    roughness: 0.21,
-    metalness: 0.92,
-    clearcoat: isSoftwareGl ? 0.25 : 0.55,
-    clearcoatRoughness: 0.12,
-    envMapIntensity: 1.55,
-    transparent: true,
-    opacity: 1,
-  });
-
-  const titaniumJointMat = new THREE.MeshStandardMaterial({
-    color: new THREE.Color(0x28242c),
-    roughness: 0.36,
-    metalness: 0.85,
-    envMapIntensity: 1.15,
-    transparent: true,
-    opacity: 1,
-  });
-
-  const conduitMat = new THREE.MeshStandardMaterial({
-    color: new THREE.Color(0x3a373f),
-    roughness: 0.46,
-    metalness: 0.72,
-    transparent: true,
-    opacity: 1,
-  });
-
-  const headSkinMat = new THREE.MeshPhysicalMaterial({
-    map: headTex,
-    roughness: 0.42,
-    metalness: 0.02,
-    clearcoat: 0.12,
-    clearcoatRoughness: 0.45,
-    envMapIntensity: 0.78,
-    transparent: true,
-    opacity: 1,
-  });
-
-  const hairMat = new THREE.MeshStandardMaterial({
-    map: hairTex,
-    color: new THREE.Color(0xdc9a7a),
-    roughness: 0.58,
-    metalness: 0.08,
-    envMapIntensity: 0.72,
-    transparent: true,
-    opacity: 1,
-  });
-
-  // Subtle holographic cyan/rose-gold wireframe scan layer (drives Awakening intro & micro-LOD)
-  const holoWireMat = new THREE.MeshBasicMaterial({
-    color: new THREE.Color(0x22d3ee),
-    wireframe: true,
-    transparent: true,
-    opacity: 0.12,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-  });
-
-  const holoAccentRingMat = new THREE.MeshBasicMaterial({
-    color: new THREE.Color(0x22d3ee),
-    transparent: true,
-    opacity: 0.55,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-  });
-
-  const spineGlowMat = new THREE.MeshBasicMaterial({
-    color: new THREE.Color(0x38e8ff),
-    transparent: true,
-    opacity: 0.78,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-  });
-
-  disposables.push(
-    porcelainMat,
-    torsoCorsetMat,
-    roseGoldMat,
-    titaniumJointMat,
-    conduitMat,
-    headSkinMat,
-    hairMat,
-    holoWireMat,
-    holoAccentRingMat,
-    spineGlowMat
-  );
-
-  // Track all solid physical materials for smooth Awakening Intro materialization
-  const bodySolidMaterials: THREE.Material[] = [
-    porcelainMat,
-    torsoCorsetMat,
-    roseGoldMat,
-    titaniumJointMat,
-    conduitMat,
-    headSkinMat,
-    hairMat,
-  ];
-
-  // Master body container for subtle breathing/poise
-  const bodyGroup = new THREE.Group();
-  root.add(bodyGroup);
-
-  // =========================================================================
-  // 3. LOWER BODY: BOOTS, CALVES, MECHANICAL KNEES, THIGHS (y = 0.00 .. 1.82)
-  // =========================================================================
-  const bootSoleGeo = new THREE.CylinderGeometry(0.068, 0.078, 0.04, 20);
-  const bootForefootGeo = new THREE.SphereGeometry(0.074, 20, 14);
-  const bootHeelGeo = new THREE.CylinderGeometry(0.032, 0.022, 0.11, 14);
-  const ankleCollarGeo = new THREE.TorusGeometry(0.066, 0.013, 10, 24);
-  const calfGeo = buildSculptedLimbGeometry(
-    [
-      [0.0, 0.062],
-      [0.14, 0.068],
-      [0.34, 0.098],
-      [0.54, 0.112],
-      [0.7, 0.096],
-      [0.78, 0.088],
-    ],
-    0.92,
-    1.08
-  );
-  const shinCrestGeo = new THREE.BoxGeometry(0.032, 0.42, 0.024);
-  const kneeCoreGeo = new THREE.CylinderGeometry(0.068, 0.068, 0.125, 20);
-  const kneeCapGeo = new THREE.SphereGeometry(0.082, 20, 16, 0, Math.PI * 2, 0, Math.PI * 0.6);
-  const kneeRingGeo = new THREE.TorusGeometry(0.086, 0.012, 10, 24);
-  const thighGeo = buildSculptedLimbGeometry(
-    [
-      [0.0, 0.09],
-      [0.18, 0.118],
-      [0.42, 0.146],
-      [0.64, 0.162],
-      [0.78, 0.158],
-    ],
-    0.94,
-    1.04
-  );
-
-  disposables.push(
-    bootSoleGeo,
-    bootForefootGeo,
-    bootHeelGeo,
-    ankleCollarGeo,
-    calfGeo,
-    shinCrestGeo,
-    kneeCoreGeo,
-    kneeCapGeo,
-    kneeRingGeo,
-    thighGeo
-  );
-
-  ([-1, 1] as const).forEach((side) => {
-    const legGroup = new THREE.Group();
-    bodyGroup.add(legGroup);
-
-    const footX = side * 0.155;
-    const kneeX = side * 0.162;
-    const hipX = side * 0.178;
-
-    // Sleek armored porcelain & rose-gold boot planted at y = 0.00
-    const bootGroup = new THREE.Group();
-    bootGroup.position.set(footX, 0.02, 0.02);
-    legGroup.add(bootGroup);
-
-    const sole = new THREE.Mesh(bootSoleGeo, titaniumJointMat);
-    sole.scale.set(0.88, 1, 1.85);
-    sole.position.set(0, 0.0, 0.03);
-    bootGroup.add(sole);
-
-    const forefoot = new THREE.Mesh(bootForefootGeo, porcelainMat);
-    forefoot.scale.set(0.92, 0.74, 1.85);
-    forefoot.position.set(0, 0.048, 0.055);
-    bootGroup.add(forefoot);
-
-    const toeCap = new THREE.Mesh(bootForefootGeo, roseGoldMat);
-    toeCap.scale.set(0.76, 0.56, 0.95);
-    toeCap.position.set(0, 0.036, 0.125);
-    bootGroup.add(toeCap);
-
-    const heel = new THREE.Mesh(bootHeelGeo, roseGoldMat);
-    heel.position.set(0, 0.055, -0.072);
-    bootGroup.add(heel);
-
-    const ankleCuff = new THREE.Mesh(ankleCollarGeo, roseGoldMat);
-    ankleCuff.rotation.x = Math.PI / 2;
-    ankleCuff.position.set(0, 0.16, -0.02);
-    bootGroup.add(ankleCuff);
-
-    // Sculpted Calf (y = 0.17 .. 0.95)
-    const calf = new THREE.Mesh(calfGeo, porcelainMat);
-    calf.position.set(footX, 0.17, -0.01);
-    legGroup.add(calf);
-
-    // Rose-gold anterior shin filigree plate & posterior seam
-    const shinPlate = new THREE.Mesh(shinCrestGeo, roseGoldMat);
-    shinPlate.position.set(footX, 0.62, 0.095);
-    shinPlate.rotation.x = -0.04;
-    legGroup.add(shinPlate);
-
-    const calfWire = new THREE.Mesh(calfGeo, holoWireMat);
-    calfWire.position.copy(calf.position);
-    calfWire.scale.setScalar(1.015);
-    legGroup.add(calfWire);
-
-    // Mechanical Knee Joint (y = 0.97)
-    const kneeGroup = new THREE.Group();
-    kneeGroup.position.set(kneeX, 0.97, 0.01);
-    legGroup.add(kneeGroup);
-
-    const kneeHinge = new THREE.Mesh(kneeCoreGeo, titaniumJointMat);
-    kneeHinge.rotation.z = Math.PI / 2;
-    kneeGroup.add(kneeHinge);
-
-    const kneeShield = new THREE.Mesh(kneeCapGeo, roseGoldMat);
-    kneeShield.rotation.x = Math.PI / 2;
-    kneeShield.position.set(0, 0.01, 0.032);
-    kneeShield.scale.set(0.95, 1.0, 1.12);
-    kneeGroup.add(kneeShield);
-
-    const kneePatellaIvory = new THREE.Mesh(kneeCapGeo, porcelainMat);
-    kneePatellaIvory.rotation.x = Math.PI / 2;
-    kneePatellaIvory.position.set(0, -0.01, 0.048);
-    kneePatellaIvory.scale.set(0.7, 0.65, 0.78);
-    kneeGroup.add(kneePatellaIvory);
-
-    const kneeTrimTop = new THREE.Mesh(kneeRingGeo, roseGoldMat);
-    kneeTrimTop.rotation.x = Math.PI / 2 + 0.16;
-    kneeTrimTop.position.set(0, 0.075, 0);
-    kneeGroup.add(kneeTrimTop);
-
-    // Sculpted Thigh (y = 1.02 .. 1.80)
-    const thigh = new THREE.Mesh(thighGeo, porcelainMat);
-    thigh.position.set((kneeX + hipX) * 0.5, 1.02, 0.0);
-    thigh.rotation.z = -side * 0.032;
-    legGroup.add(thigh);
-
-    // Sweeping Diagonal Rose-Gold Thigh Filigree Band (exact detail from Image 1)
-    const seamCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(hipX + side * 0.135, 1.72, 0.02),
-      new THREE.Vector3(hipX + side * 0.115, 1.46, 0.095),
-      new THREE.Vector3(kneeX + side * 0.04, 1.22, 0.105),
-      new THREE.Vector3(kneeX, 1.05, 0.08),
-    ]);
-    const seamGeo = new THREE.TubeGeometry(seamCurve, 24, 0.013, 8, false);
-    disposables.push(seamGeo);
-    legGroup.add(new THREE.Mesh(seamGeo, roseGoldMat));
-
-    // Rear Thigh Seam for 360° rear completeness
-    const backSeamCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(hipX + side * 0.09, 1.72, -0.115),
-      new THREE.Vector3(hipX + side * 0.06, 1.42, -0.125),
-      new THREE.Vector3(kneeX, 1.04, -0.08),
-    ]);
-    const backSeamGeo = new THREE.TubeGeometry(backSeamCurve, 18, 0.01, 7, false);
-    disposables.push(backSeamGeo);
-    legGroup.add(new THREE.Mesh(backSeamGeo, roseGoldMat));
-  });
-
-  // =========================================================================
-  // 4. UPPER BODY PIVOT (TORSO, BUST, SPINE, CONDUITS, ARMS, NECK, HEAD)
-  // =========================================================================
-  const upperBodyPivot = new THREE.Group();
-  upperBodyPivot.position.set(0, 1.66, 0);
-  bodyGroup.add(upperBodyPivot);
-
-  // Sculpted 360° Hourglass Torso with Porcelain + Rose-Gold V-Corset PBR Maps
-  const torsoGeo = buildSculptedTorsoGeometry();
-  disposables.push(torsoGeo);
-  const torsoMesh = new THREE.Mesh(torsoGeo, torsoCorsetMat);
-  upperBodyPivot.add(torsoMesh);
-
-  const torsoWire = new THREE.Mesh(torsoGeo, holoWireMat);
-  torsoWire.scale.setScalar(1.012);
-  upperBodyPivot.add(torsoWire);
-
-  // Sculpted Glossy Porcelain Bust Armor Domes + Swept Rose-Gold Trim (local y = 0.88)
-  const bustDomeGeo = new THREE.SphereGeometry(0.132, 28, 22);
-  const bustTrimGeo = new THREE.TorusGeometry(0.132, 0.011, 10, 32, Math.PI * 1.35);
-  disposables.push(bustDomeGeo, bustTrimGeo);
-
-  ([-1, 1] as const).forEach((side) => {
-    const dome = new THREE.Mesh(bustDomeGeo, porcelainMat);
-    dome.position.set(side * 0.125, 0.875, 0.118);
-    dome.scale.set(0.95, 0.92, 0.88);
-    upperBodyPivot.add(dome);
-
-    const trim = new THREE.Mesh(bustTrimGeo, roseGoldMat);
-    trim.position.set(side * 0.125, 0.868, 0.112);
-    trim.rotation.z = side > 0 ? -Math.PI * 0.82 : -Math.PI * 0.52;
-    trim.rotation.y = side * 0.28;
-    upperBodyPivot.add(trim);
-  });
-
-  // Raised 3D Central Rose-Gold Sternum Crest & Corset Spine (front)
-  const sternumCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(0, 1.13, 0.128),
-    new THREE.Vector3(0, 0.9, 0.168),
-    new THREE.Vector3(0, 0.64, 0.158),
-    new THREE.Vector3(0, 0.42, 0.152),
-    new THREE.Vector3(0, 0.14, 0.172),
-  ]);
-  const sternumTubeGeo = new THREE.TubeGeometry(sternumCurve, 28, 0.018, 10, false);
-  disposables.push(sternumTubeGeo);
-  upperBodyPivot.add(new THREE.Mesh(sternumTubeGeo, roseGoldMat));
-
-  // 360° Rear Dorsal Spine Vertebrae + Luminous Cyan Neural Core Strip (back)
-  const vertebraGeo = new THREE.BoxGeometry(0.056, 0.044, 0.028);
-  disposables.push(vertebraGeo);
-  for (let i = 0; i < 9; i++) {
-    const t = i / 8;
-    const vy = 0.26 + t * 0.82;
-    const vz = -0.148 - Math.sin(t * Math.PI) * 0.022;
-    const vMesh = new THREE.Mesh(vertebraGeo, roseGoldMat);
-    vMesh.position.set(0, vy, vz);
-    vMesh.scale.set(1 - Math.abs(t - 0.55) * 0.35, 1, 1);
-    upperBodyPivot.add(vMesh);
-  }
-  const backSpineLightCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(0, 1.08, -0.142),
-    new THREE.Vector3(0, 0.72, -0.172),
-    new THREE.Vector3(0, 0.3, -0.154),
-  ]);
-  const backSpineLightGeo = new THREE.TubeGeometry(backSpineLightCurve, 20, 0.008, 8, false);
-  disposables.push(backSpineLightGeo);
-  upperBodyPivot.add(new THREE.Mesh(backSpineLightGeo, spineGlowMat));
-
-  // Iconic Biomechanical Neural Conduit Cables looping from shoulders/arms & waist (Image 1 & 2)
-  ([-1, 1] as const).forEach((side) => {
-    // Upper underarm-to-ribcage conduit cable
-    const upperCable = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(side * 0.33, 1.02, -0.05),
-      new THREE.Vector3(side * 0.45, 0.82, -0.04),
-      new THREE.Vector3(side * 0.36, 0.62, 0.02),
-      new THREE.Vector3(side * 0.21, 0.56, 0.05),
-    ]);
-    const upperCableGeo = new THREE.TubeGeometry(upperCable, 24, 0.011, 8, false);
-    disposables.push(upperCableGeo);
-    upperBodyPivot.add(new THREE.Mesh(upperCableGeo, conduitMat));
-
-    // Lower waist-to-hip conduit loop
-    const lowerCable = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(side * 0.2, 0.48, -0.06),
-      new THREE.Vector3(side * 0.31, 0.42, -0.03),
-      new THREE.Vector3(side * 0.29, 0.3, 0.02),
-      new THREE.Vector3(side * 0.24, 0.24, 0.05),
-    ]);
-    const lowerCableGeo = new THREE.TubeGeometry(lowerCable, 20, 0.01, 8, false);
-    disposables.push(lowerCableGeo);
-    upperBodyPivot.add(new THREE.Mesh(lowerCableGeo, conduitMat));
-  });
-
-  // =========================================================================
-  // 5. ARTICULATED 360° ARMS, ELBOWS, FOREARMS & CYBERNETIC HANDS
-  // =========================================================================
-  const shoulderCapGeo = new THREE.SphereGeometry(0.112, 22, 18);
-  const shoulderRingGeo = new THREE.TorusGeometry(0.098, 0.013, 10, 24);
-  const upperArmGeo = buildSculptedLimbGeometry(
-    [
-      [0.0, 0.056],
-      [0.14, 0.068],
-      [0.32, 0.076],
-      [0.44, 0.084],
-    ],
-    0.95,
-    1.0
-  );
-  const elbowCoreGeo = new THREE.SphereGeometry(0.062, 16, 14);
-  const forearmGeo = buildSculptedLimbGeometry(
-    [
-      [0.0, 0.044],
-      [0.14, 0.054],
-      [0.32, 0.064],
-      [0.42, 0.06],
-    ],
-    0.92,
-    1.02
-  );
-  const wristCuffGeo = new THREE.TorusGeometry(0.048, 0.01, 8, 20);
-  const palmGeo = new THREE.BoxGeometry(0.068, 0.092, 0.03);
-  const fingerGeo = new THREE.CylinderGeometry(0.0085, 0.0065, 0.078, 8);
-  const thumbGeo = new THREE.CylinderGeometry(0.01, 0.0075, 0.058, 8);
-
-  disposables.push(
-    shoulderCapGeo,
-    shoulderRingGeo,
-    upperArmGeo,
-    elbowCoreGeo,
-    forearmGeo,
-    wristCuffGeo,
-    palmGeo,
-    fingerGeo,
-    thumbGeo
-  );
-
-  const armRig: Record<'left' | 'right', { shoulder: THREE.Group; elbow: THREE.Group }> = {
-    left: { shoulder: new THREE.Group(), elbow: new THREE.Group() },
-    right: { shoulder: new THREE.Group(), elbow: new THREE.Group() },
+  const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
+    disposables.push(g);
+    return g;
+  };
+  const trackMat = <T extends THREE.Material>(m: T): T => {
+    disposables.push(m);
+    return m;
   };
 
-  // Fingertip mini holographic ring inspired by Image 2 (lights up when EON listens/speaks/thinks)
-  const fingerHoloGroup = new THREE.Group();
-  const fingerHoloRingGeoA = new THREE.RingGeometry(0.07, 0.085, 36);
-  const fingerHoloRingGeoB = new THREE.RingGeometry(0.115, 0.125, 42);
-  const fingerHoloMat = new THREE.MeshBasicMaterial({
-    color: new THREE.Color(0x67e8f9),
-    transparent: true,
-    opacity: 0.0,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-  });
-  disposables.push(fingerHoloRingGeoA, fingerHoloRingGeoB, fingerHoloMat);
-  const fRingA = new THREE.Mesh(fingerHoloRingGeoA, fingerHoloMat);
-  const fRingB = new THREE.Mesh(fingerHoloRingGeoB, fingerHoloMat);
-  fingerHoloGroup.add(fRingA, fRingB);
-
-  ([-1, 1] as const).forEach((side) => {
-    const key = side < 0 ? 'left' : 'right';
-    const shoulderPivot = armRig[key].shoulder;
-    shoulderPivot.position.set(side * 0.35, 1.05, -0.015);
-    // Natural poised A-pose matching Image 1
-    shoulderPivot.rotation.z = side * 0.25;
-    upperBodyPivot.add(shoulderPivot);
-
-    // Porcelain Shoulder Pauldron + Rose-Gold Collar Ring
-    const pauldron = new THREE.Mesh(shoulderCapGeo, porcelainMat);
-    pauldron.scale.set(0.92, 1.05, 0.96);
-    shoulderPivot.add(pauldron);
-
-    const shoulderBand = new THREE.Mesh(shoulderRingGeo, roseGoldMat);
-    shoulderBand.rotation.x = Math.PI / 2;
-    shoulderBand.position.y = -0.055;
-    shoulderPivot.add(shoulderBand);
-
-    // Upper Arm (extends downward from shoulderPivot)
-    const upperArm = new THREE.Mesh(upperArmGeo, porcelainMat);
-    upperArm.position.y = -0.46;
-    shoulderPivot.add(upperArm);
-
-    // Rose-gold biceps trim strip
-    const armTrimCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(side * 0.075, -0.06, 0.02),
-      new THREE.Vector3(side * 0.068, -0.26, 0.03),
-      new THREE.Vector3(side * 0.055, -0.45, 0.01),
-    ]);
-    const armTrimGeo = new THREE.TubeGeometry(armTrimCurve, 14, 0.009, 7, false);
-    disposables.push(armTrimGeo);
-    shoulderPivot.add(new THREE.Mesh(armTrimGeo, roseGoldMat));
-
-    // Mechanical Elbow Pivot
-    const elbowPivot = armRig[key].elbow;
-    elbowPivot.position.set(0, -0.47, 0);
-    elbowPivot.rotation.z = side * 0.08;
-    elbowPivot.rotation.x = -0.1;
-    shoulderPivot.add(elbowPivot);
-
-    const elbowJoint = new THREE.Mesh(elbowCoreGeo, titaniumJointMat);
-    elbowPivot.add(elbowJoint);
-
-    const elbowTrim = new THREE.Mesh(wristCuffGeo, roseGoldMat);
-    elbowTrim.rotation.x = Math.PI / 2;
-    elbowTrim.scale.setScalar(1.25);
-    elbowPivot.add(elbowTrim);
-
-    // Sculpted Forearm
-    const forearm = new THREE.Mesh(forearmGeo, porcelainMat);
-    forearm.position.y = -0.43;
-    elbowPivot.add(forearm);
-
-    const wristCuff = new THREE.Mesh(wristCuffGeo, roseGoldMat);
-    wristCuff.rotation.x = Math.PI / 2;
-    wristCuff.position.y = -0.43;
-    elbowPivot.add(wristCuff);
-
-    // Cybernetic Hand & 5 Articulated Fingers
-    const handGroup = new THREE.Group();
-    handGroup.position.set(0, -0.49, 0.01);
-    elbowPivot.add(handGroup);
-
-    const palm = new THREE.Mesh(palmGeo, porcelainMat);
-    handGroup.add(palm);
-
-    const knuckleBar = new THREE.Mesh(
-      new THREE.BoxGeometry(0.072, 0.018, 0.034),
-      roseGoldMat
-    );
-    disposables.push(knuckleBar.geometry);
-    knuckleBar.position.set(0, -0.044, 0);
-    handGroup.add(knuckleBar);
-
-    for (let f = 0; f < 4; f++) {
-      const fx = (-0.024 + f * 0.016) * side;
-      const finger = new THREE.Mesh(fingerGeo, f % 2 === 0 ? porcelainMat : roseGoldMat);
-      finger.position.set(fx, -0.086, 0.008);
-      finger.rotation.x = -0.22;
-      finger.scale.y = f === 1 || f === 2 ? 1.08 : 0.92;
-      handGroup.add(finger);
-    }
-
-    const thumb = new THREE.Mesh(thumbGeo, roseGoldMat);
-    thumb.position.set(-side * 0.042, -0.035, 0.022);
-    thumb.rotation.z = side * 0.55;
-    thumb.rotation.x = -0.28;
-    handGroup.add(thumb);
-
-    // Attach fingertip holographic ring to EON's right hand (visible during active voice/thinking)
-    if (side === 1) {
-      fingerHoloGroup.position.set(0.02, -0.14, 0.06);
-      handGroup.add(fingerHoloGroup);
-    }
-  });
-
-  // =========================================================================
-  // 6. ORNATE CYBERNETIC NECK (local y = 1.15 .. 1.38)
-  // =========================================================================
-  const neckGeo = buildSculptedLimbGeometry(
-    [
-      [0.0, 0.118],
-      [0.06, 0.084],
-      [0.14, 0.076],
-      [0.24, 0.082],
-    ],
-    0.96,
-    1.02
+  // --- Calibrated PBR Materials (all below bloom threshold 0.94 so zero white washout) ---
+  const porcelainMat = trackMat(
+    new THREE.MeshPhysicalMaterial({
+      color: new THREE.Color(0xd7cdc0),
+      roughness: 0.17,
+      metalness: 0.06,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.08,
+      reflectivity: 0.9,
+      envMapIntensity: 0.82,
+    })
   );
-  const neckCollarGeo = new THREE.TorusGeometry(0.112, 0.012, 10, 28);
-  disposables.push(neckGeo, neckCollarGeo);
 
-  const neckMesh = new THREE.Mesh(neckGeo, roseGoldMat);
-  neckMesh.position.set(0, 1.13, -0.01);
-  upperBodyPivot.add(neckMesh);
+  const porcelainInsetMat = trackMat(
+    new THREE.MeshPhysicalMaterial({
+      color: new THREE.Color(0xc5b8a8),
+      roughness: 0.24,
+      metalness: 0.12,
+      clearcoat: 0.85,
+      clearcoatRoughness: 0.14,
+      envMapIntensity: 0.78,
+    })
+  );
 
-  const neckBaseRing = new THREE.Mesh(neckCollarGeo, roseGoldMat);
-  neckBaseRing.rotation.x = Math.PI / 2 + 0.14;
-  neckBaseRing.position.set(0, 1.15, 0.0);
-  upperBodyPivot.add(neckBaseRing);
+  const roseGoldMat = trackMat(
+    new THREE.MeshPhysicalMaterial({
+      color: new THREE.Color(0xc8896a),
+      roughness: 0.2,
+      metalness: 0.91,
+      clearcoat: 0.88,
+      clearcoatRoughness: 0.12,
+      envMapIntensity: 1.15,
+    })
+  );
 
-  // Vertical Cybernetic Neck Filigree Tendons wrapping 360° (exact signature of Image 1 & 2)
-  for (let i = 0; i < 10; i++) {
-    const ang = (i / 10) * Math.PI * 2;
-    const c = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(Math.sin(ang) * 0.115, 1.14, Math.cos(ang) * 0.11 - 0.01),
-      new THREE.Vector3(Math.sin(ang) * 0.082, 1.24, Math.cos(ang) * 0.082 - 0.01),
-      new THREE.Vector3(Math.sin(ang) * 0.086, 1.37, Math.cos(ang) * 0.086 - 0.005),
-    ]);
-    const g = new THREE.TubeGeometry(c, 12, 0.0065, 6, false);
-    disposables.push(g);
-    upperBodyPivot.add(new THREE.Mesh(g, i % 2 === 0 ? titaniumJointMat : roseGoldMat));
+  const darkBronzeMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: new THREE.Color(0x2c201e),
+      roughness: 0.34,
+      metalness: 0.8,
+      envMapIntensity: 0.92,
+    })
+  );
+
+  const conduitMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: new THREE.Color(0x3a2e2b),
+      roughness: 0.4,
+      metalness: 0.72,
+      envMapIntensity: 0.85,
+    })
+  );
+
+  const faceTex = createFemaleFaceTexture();
+  const irisTex = createIrisTexture();
+  const hairTex = createHairStrandTexture();
+  disposables.push(faceTex, irisTex, hairTex);
+
+  const skinMat = trackMat(
+    new THREE.MeshPhysicalMaterial({
+      map: faceTex,
+      color: new THREE.Color(0xf6e6dc),
+      roughness: 0.44,
+      metalness: 0.01,
+      sheen: 0.34,
+      sheenRoughness: 0.65,
+      sheenColor: new THREE.Color(0xf4c4ae),
+      clearcoat: 0.06,
+      clearcoatRoughness: 0.5,
+      envMapIntensity: 0.55,
+    })
+  );
+
+  const plainSkinMat = trackMat(
+    new THREE.MeshPhysicalMaterial({
+      color: new THREE.Color(0xd7ae9a),
+      roughness: 0.45,
+      metalness: 0.01,
+      sheen: 0.32,
+      sheenColor: new THREE.Color(0xf0bfa8),
+      envMapIntensity: 0.52,
+    })
+  );
+
+  const lipMat = trackMat(
+    new THREE.MeshPhysicalMaterial({
+      color: new THREE.Color(0xb25f58),
+      roughness: 0.28,
+      metalness: 0.02,
+      clearcoat: 0.45,
+      clearcoatRoughness: 0.24,
+      envMapIntensity: 0.65,
+    })
+  );
+
+  const eyeMat = trackMat(
+    new THREE.MeshPhysicalMaterial({
+      map: irisTex,
+      roughness: 0.06,
+      metalness: 0.0,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.03,
+      envMapIntensity: 1.05,
+    })
+  );
+
+  const hairMat = trackMat(
+    new THREE.MeshPhysicalMaterial({
+      map: hairTex,
+      color: new THREE.Color(0x9a3d1c),
+      roughness: 0.42,
+      metalness: 0.08,
+      sheen: 0.82,
+      sheenRoughness: 0.42,
+      sheenColor: new THREE.Color(0xe0763e),
+      envMapIntensity: 0.72,
+    })
+  );
+
+  const neuralCoreMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: new THREE.Color(0x22d3ee),
+      emissive: new THREE.Color(0x22d3ee),
+      emissiveIntensity: 0.9,
+      roughness: 0.15,
+      metalness: 0.2,
+    })
+  );
+
+  const addSolid = (
+    parent: THREE.Object3D,
+    geo: THREE.BufferGeometry,
+    mat: THREE.Material,
+    pos?: [number, number, number],
+    rot?: [number, number, number],
+    scale?: [number, number, number]
+  ) => {
+    const mesh = new THREE.Mesh(geo, mat);
+    if (pos) mesh.position.set(pos[0], pos[1], pos[2]);
+    if (rot) mesh.rotation.set(rot[0], rot[1], rot[2]);
+    if (scale) mesh.scale.set(scale[0], scale[1], scale[2]);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    parent.add(mesh);
+    return mesh;
+  };
+
+  const addTube = (
+    parent: THREE.Object3D,
+    pts: Array<[number, number, number]>,
+    radius: number,
+    mat: THREE.Material,
+    tubularSegs = 24,
+    radialSegs = 8
+  ) => {
+    const curve = new THREE.CatmullRomCurve3(pts.map((p) => new THREE.Vector3(p[0], p[1], p[2])));
+    const geo = trackGeo(new THREE.TubeGeometry(curve, tubularSegs, radius, radialSegs, false));
+    return addSolid(parent, geo, mat);
+  };
+
+  // --- Root Articulated Hierarchy (Total sculpted height ~4.18 units) ---
+  const modelPivot = new THREE.Group();
+  root.add(modelPivot);
+
+  const bodyRoot = new THREE.Group();
+  modelPivot.add(bodyRoot);
+
+  // ============================================================================
+  // 1. LOWER BODY: HIPS, PELVIS, GLUTES, SCULPTED LEGS & HIGH-HEELED BOOTS
+  // ============================================================================
+  const hipsGroup = new THREE.Group();
+  hipsGroup.position.set(0, 2.04, 0);
+  bodyRoot.add(hipsGroup);
+
+  // Continuous sculpted pelvis & lower abdomen porcelain armor
+  const pelvisGeo = trackGeo(
+    createAnatomicalLoft(
+      [
+        { y: -0.24, rx: 0.125, rz: 0.13, zOff: -0.005 },
+        {
+          y: -0.15,
+          rx: 0.275,
+          rz: 0.225,
+          zOff: -0.02,
+          mod: (t) => 1 + Math.max(0, -Math.cos(t)) * 0.12 * Math.pow(Math.sin(t), 2) - Math.pow(Math.max(0, -Math.cos(t)), 5) * 0.11,
+        },
+        {
+          y: -0.03,
+          rx: 0.345,
+          rz: 0.245,
+          zOff: -0.025,
+          mod: (t) => 1 + Math.max(0, -Math.cos(t)) * 0.14 * (0.4 + 0.6 * Math.sin(t) * Math.sin(t)) - Math.pow(Math.max(0, -Math.cos(t)), 6) * 0.12,
+        },
+        {
+          y: 0.10,
+          rx: 0.325,
+          rz: 0.215,
+          zOff: -0.015,
+          mod: (t) => 1 + Math.max(0, -Math.cos(t)) * 0.06,
+        },
+        { y: 0.24, rx: 0.245, rz: 0.175, zOff: -0.006 },
+      ],
+      40,
+      true,
+      false
+    )
+  );
+  addSolid(hipsGroup, pelvisGeo, porcelainMat);
+
+  // Sculpted paired porcelain gluteal armor shells on back (matches rear turnaround!)
+  const gluteGeo = trackGeo(new THREE.SphereGeometry(0.175, 28, 22));
+  ([-1, 1] as const).forEach((side) => {
+    addSolid(hipsGroup, gluteGeo, porcelainMat, [side * 0.145, -0.075, -0.105], [0.12, 0, side * -0.08], [0.98, 1.05, 0.96]);
+    // Rose-gold hip-crest & inguinal mechanical harness bands (front & back)
+    addTube(
+      hipsGroup,
+      [
+        [side * 0.02, -0.22, 0.14],
+        [side * 0.15, -0.08, 0.205],
+        [side * 0.285, 0.07, 0.145],
+        [side * 0.345, 0.14, 0.0],
+        [side * 0.305, 0.06, -0.165],
+        [side * 0.17, -0.17, -0.225],
+        [side * 0.02, -0.19, -0.16],
+      ],
+      0.019,
+      roseGoldMat,
+      36,
+      10
+    );
+    // Dark recessed hip-joint trim line
+    addTube(
+      hipsGroup,
+      [
+        [side * 0.04, -0.2, 0.152],
+        [side * 0.16, -0.06, 0.21],
+        [side * 0.28, 0.08, 0.12],
+      ],
+      0.011,
+      darkBronzeMat,
+      18,
+      8
+    );
+    // Lateral waist braided intake conduits
+    addTube(
+      hipsGroup,
+      [
+        [side * 0.225, 0.22, -0.08],
+        [side * 0.315, 0.32, -0.12],
+        [side * 0.24, 0.42, -0.06],
+      ],
+      0.013,
+      conduitMat,
+      18,
+      8
+    );
+  });
+
+  // --- Sculpted Legs (Left & Right, standing cleanly from y = 0 up to hip sockets at y = 1.98) ---
+  const createLeg = (side: -1 | 1) => {
+    const legGroup = new THREE.Group();
+    legGroup.position.set(side * 0.175, 1.98, 0);
+    bodyRoot.add(legGroup);
+
+    // Sculpted upper thigh (high-craft anatomical taper from hip down to knee)
+    const thighGeo = trackGeo(
+      createAnatomicalLoft(
+        [
+          { y: -0.92, rx: 0.095, rz: 0.098, xOff: side * -0.022, zOff: 0.006 },
+          { y: -0.76, rx: 0.118, rz: 0.124, xOff: side * -0.018, zOff: 0.01 },
+          { y: -0.52, rx: 0.148, rz: 0.158, xOff: side * -0.008, zOff: 0.014 },
+          { y: -0.26, rx: 0.172, rz: 0.178, xOff: side * 0.01, zOff: 0.006 },
+          { y: -0.06, rx: 0.176, rz: 0.184, xOff: side * 0.015, zOff: -0.008 },
+          { y: 0.08, rx: 0.145, rz: 0.155, xOff: side * -0.01, zOff: -0.01 },
+        ],
+        34,
+        true,
+        true
+      )
+    );
+    addSolid(legGroup, thighGeo, porcelainMat);
+
+    // Sweeping outer-thigh rose-gold metallic blade strip & front seam
+    addTube(
+      legGroup,
+      [
+        [side * 0.175, -0.12, 0.03],
+        [side * 0.158, -0.38, 0.045],
+        [side * 0.118, -0.68, 0.03],
+        [side * 0.075, -0.89, 0.045],
+      ],
+      0.017,
+      roseGoldMat,
+      24,
+      8
+    );
+    addTube(
+      legGroup,
+      [
+        [side * -0.015, -0.14, 0.168],
+        [side * -0.02, -0.48, 0.156],
+        [side * -0.022, -0.86, 0.104],
+      ],
+      0.007,
+      roseGoldMat,
+      18,
+      6
+    );
+    // Rear thigh rose-gold seam
+    addTube(
+      legGroup,
+      [
+        [side * 0.01, -0.14, -0.172],
+        [side * -0.01, -0.48, -0.146],
+        [side * -0.022, -0.88, -0.095],
+      ],
+      0.008,
+      roseGoldMat,
+      18,
+      6
+    );
+
+    // Articulated Knee Assembly (bronze inner hinge + rose-gold patella arch + ivory cap)
+    const kneeY = -0.94;
+    const kneeX = side * -0.022;
+    addSolid(
+      legGroup,
+      trackGeo(new THREE.CylinderGeometry(0.084, 0.082, 0.135, 22)),
+      darkBronzeMat,
+      [kneeX, kneeY, 0.005],
+      [0, 0, Math.PI / 2]
+    );
+    addSolid(
+      legGroup,
+      trackGeo(new THREE.SphereGeometry(0.088, 22, 18)),
+      porcelainMat,
+      [kneeX, kneeY - 0.01, 0.048],
+      undefined,
+      [0.92, 1.05, 0.78]
+    );
+    // Upper & lower rose-gold knee guard collars
+    addSolid(
+      legGroup,
+      trackGeo(new THREE.TorusGeometry(0.096, 0.014, 10, 28, Math.PI * 1.15)),
+      roseGoldMat,
+      [kneeX, kneeY + 0.06, 0.02],
+      [Math.PI * 0.45, 0, -Math.PI * 0.08]
+    );
+    addSolid(
+      legGroup,
+      trackGeo(new THREE.TorusGeometry(0.088, 0.014, 10, 28, Math.PI * 1.15)),
+      roseGoldMat,
+      [kneeX, kneeY - 0.075, 0.018],
+      [Math.PI * 0.55, 0, -Math.PI * 0.08]
+    );
+
+    // Sculpted Lower Leg / Calf (anatomical gastrocnemius silhouette down to slender ankle)
+    const calfGeo = trackGeo(
+      createAnatomicalLoft(
+        [
+          { y: -1.78, rx: 0.056, rz: 0.064, xOff: side * -0.025, zOff: -0.014 },
+          { y: -1.62, rx: 0.068, rz: 0.08, xOff: side * -0.024, zOff: -0.022 },
+          { y: -1.38, rx: 0.104, rz: 0.122, xOff: side * -0.018, zOff: -0.028 },
+          { y: -1.16, rx: 0.112, rz: 0.126, xOff: side * -0.016, zOff: -0.018 },
+          { y: -0.98, rx: 0.092, rz: 0.098, xOff: side * -0.022, zOff: 0.002 },
+        ],
+        32,
+        true,
+        true
+      )
+    );
+    addSolid(legGroup, calfGeo, porcelainMat);
+
+    // Rose-gold anterior shin crest & Achilles ridge
+    addTube(
+      legGroup,
+      [
+        [kneeX, -1.03, 0.098],
+        [side * -0.018, -1.24, 0.104],
+        [side * -0.022, -1.56, 0.064],
+        [side * -0.025, -1.78, 0.052],
+      ],
+      0.013,
+      roseGoldMat,
+      20,
+      8
+    );
+    addTube(
+      legGroup,
+      [
+        [kneeX, -1.01, -0.092],
+        [side * -0.018, -1.32, -0.148],
+        [side * -0.025, -1.76, -0.082],
+      ],
+      0.009,
+      roseGoldMat,
+      18,
+      6
+    );
+
+    // Sculpted High-Heeled Cybernetic Porcelain & Rose-Gold Boot (resting cleanly at y = -1.98 -> world y = 0!)
+    const footX = side * -0.026;
+    // Foot instep/vamp
+    const bootUpperGeo = trackGeo(
+      createAnatomicalLoft(
+        [
+          { y: -1.98, rx: 0.074, rz: 0.12, xOff: footX, zOff: 0.078 },
+          { y: -1.93, rx: 0.072, rz: 0.135, xOff: footX, zOff: 0.068 },
+          { y: -1.86, rx: 0.062, rz: 0.098, xOff: footX, zOff: 0.028 },
+          { y: -1.77, rx: 0.06, rz: 0.072, xOff: footX, zOff: -0.01 },
+        ],
+        24,
+        true,
+        true
+      )
+    );
+    addSolid(legGroup, bootUpperGeo, porcelainMat);
+
+    // Sleek metallic rose-gold ankle collar & heel counter
+    addSolid(
+      legGroup,
+      trackGeo(new THREE.TorusGeometry(0.064, 0.011, 10, 24)),
+      roseGoldMat,
+      [footX, -1.78, -0.008],
+      [Math.PI / 2, 0, 0]
+    );
+    // Slender metallic stiletto heel resting cleanly on plinth (y = -1.98)
+    addSolid(
+      legGroup,
+      trackGeo(new THREE.CylinderGeometry(0.024, 0.011, 0.16, 14)),
+      roseGoldMat,
+      [footX, -1.9, -0.062],
+      [0.1, 0, 0]
+    );
+    // Thin sole plate at y = -1.976
+    addSolid(
+      legGroup,
+      trackGeo(new THREE.CylinderGeometry(0.072, 0.074, 0.016, 20)),
+      darkBronzeMat,
+      [footX, -1.972, 0.088],
+      undefined,
+      [1.0, 1.0, 1.48]
+    );
+
+    return legGroup;
+  };
+
+  createLeg(-1);
+  createLeg(1);
+
+  // ============================================================================
+  // 2. UPPER TORSO: HOURGLASS WAIST, RIBCAGE, BUST, ROSE-GOLD CORSET & DORSAL SPINE
+  // ============================================================================
+  const torsoGroup = new THREE.Group();
+  torsoGroup.position.set(0, 0.24, 0); // local to hipsGroup -> world y = 2.28
+  hipsGroup.add(torsoGroup);
+
+  // Continuous sculpted porcelain torso (waist -> ribcage -> upper chest -> clavicles)
+  const torsoGeo = trackGeo(
+    createAnatomicalLoft(
+      [
+        { y: -0.04, rx: 0.248, rz: 0.175, zOff: -0.006 },
+        { y: 0.14, rx: 0.212, rz: 0.158, zOff: -0.004 }, // slender waist at world y ~ 2.42
+        { y: 0.34, rx: 0.248, rz: 0.182, zOff: 0.004 },
+        {
+          y: 0.56,
+          rx: 0.295,
+          rz: 0.212,
+          zOff: 0.012,
+          // Subtle central sternal valley & spinal furrow
+          mod: (t) => 1 - Math.pow(Math.max(0, Math.cos(t)), 8) * 0.08 - Math.pow(Math.max(0, -Math.cos(t)), 8) * 0.08,
+        },
+        {
+          y: 0.78,
+          rx: 0.335,
+          rz: 0.215,
+          zOff: 0.006,
+          mod: (t) => 1 - Math.pow(Math.max(0, -Math.cos(t)), 8) * 0.09,
+        },
+        { y: 0.96, rx: 0.365, rz: 0.185, zOff: -0.008 }, // shoulders at world y ~ 3.24
+        { y: 1.08, rx: 0.22, rz: 0.135, zOff: -0.014 },
+        { y: 1.15, rx: 0.112, rz: 0.105, zOff: -0.012 }, // base of neck at world y ~ 3.43
+      ],
+      44,
+      false,
+      true
+    )
+  );
+  addSolid(torsoGroup, torsoGeo, porcelainMat);
+
+  // Sculpted paired glossy ivory porcelain bust shells seamlessly contoured into chest
+  const bustGeo = trackGeo(new THREE.SphereGeometry(0.152, 32, 26));
+  ([-1, 1] as const).forEach((side) => {
+    addSolid(
+      torsoGroup,
+      bustGeo,
+      porcelainMat,
+      [side * 0.136, 0.68, 0.132],
+      [0.14, side * 0.22, 0],
+      [0.98, 0.95, 0.94]
+    );
+    // Delicate rose-gold under-bust & outer-ribcage corset arcs
+    addTube(
+      torsoGroup,
+      [
+        [side * 0.015, 0.62, 0.222],
+        [side * 0.12, 0.53, 0.238],
+        [side * 0.245, 0.57, 0.155],
+        [side * 0.315, 0.72, 0.055],
+        [side * 0.35, 0.92, 0.03],
+      ],
+      0.014,
+      roseGoldMat,
+      28,
+      8
+    );
+    // Clavicle & upper-chest filigree arch sweeping from throat to shoulder
+    addTube(
+      torsoGroup,
+      [
+        [side * 0.015, 0.96, 0.155],
+        [side * 0.125, 1.01, 0.138],
+        [side * 0.265, 1.03, 0.088],
+        [side * 0.38, 0.98, 0.01],
+      ],
+      0.015,
+      roseGoldMat,
+      24,
+      8
+    );
+    // Waist hourglass rose-gold corset frame ribs
+    addTube(
+      torsoGroup,
+      [
+        [side * 0.02, -0.06, 0.188],
+        [side * 0.135, 0.14, 0.168],
+        [side * 0.185, 0.38, 0.188],
+        [side * 0.095, 0.56, 0.232],
+      ],
+      0.016,
+      roseGoldMat,
+      24,
+      8
+    );
+    // Sculpted rear porcelain scapula wing & rose-gold rim (back view craftsmanship!)
+    addSolid(
+      torsoGroup,
+      trackGeo(new THREE.SphereGeometry(0.14, 24, 18)),
+      porcelainInsetMat,
+      [side * 0.175, 0.78, -0.128],
+      [-0.12, side * -0.25, side * 0.18],
+      [0.92, 1.24, 0.54]
+    );
+    addTube(
+      torsoGroup,
+      [
+        [side * 0.05, 0.96, -0.165],
+        [side * 0.195, 0.95, -0.178],
+        [side * 0.285, 0.76, -0.165],
+        [side * 0.17, 0.52, -0.195],
+        [side * 0.06, 0.34, -0.18],
+      ],
+      0.014,
+      roseGoldMat,
+      28,
+      8
+    );
+  });
+
+  // Ornate central sternum rose-gold biomechanical spine/corset plate on front
+  const sternumGeo = trackGeo(
+    createAnatomicalLoft(
+      [
+        { y: -0.12, rx: 0.018, rz: 0.022, zOff: 0.178 },
+        { y: 0.06, rx: 0.055, rz: 0.026, zOff: 0.166 },
+        { y: 0.24, rx: 0.072, rz: 0.024, zOff: 0.165 },
+        { y: 0.44, rx: 0.088, rz: 0.025, zOff: 0.182 },
+        { y: 0.64, rx: 0.044, rz: 0.028, zOff: 0.205 },
+        { y: 0.88, rx: 0.062, rz: 0.024, zOff: 0.175 },
+        { y: 1.04, rx: 0.048, rz: 0.022, zOff: 0.132 },
+      ],
+      18,
+      true,
+      true
+    )
+  );
+  addSolid(torsoGroup, sternumGeo, roseGoldMat);
+
+  // Subtle recessed luminous neural sternum core gem (pulses gently when speaking/thinking)
+  const sternumCore = addSolid(
+    torsoGroup,
+    trackGeo(new THREE.OctahedronGeometry(0.036, 1)),
+    neuralCoreMat,
+    [0, 0.78, 0.214],
+    undefined,
+    [0.75, 1.35, 0.45]
+  );
+
+  // Intricate 11-segment Sculpted Rose-Gold Dorsal Spinal Vertebrae Column on Back!
+  const vertebraGeo = trackGeo(new THREE.BoxGeometry(0.095, 0.056, 0.055));
+  const vertebraPinGeo = trackGeo(new THREE.CylinderGeometry(0.016, 0.022, 0.062, 10));
+  for (let i = 0; i < 11; i++) {
+    const t = i / 10; // 0 = lower lumbar -> 1 = upper cervical nape
+    const y = -0.02 + t * 1.18;
+    const zCurve = -0.175 - Math.sin(t * Math.PI) * 0.048 + Math.sin(t * Math.PI * 2) * 0.018;
+    const widthScale = 0.65 + Math.sin(t * Math.PI * 0.85) * 0.6;
+    addSolid(
+      torsoGroup,
+      vertebraGeo,
+      roseGoldMat,
+      [0, y, zCurve],
+      [0.24, 0, 0],
+      [widthScale, 0.88, 0.82]
+    );
+    addSolid(
+      torsoGroup,
+      vertebraPinGeo,
+      darkBronzeMat,
+      [0, y, zCurve - 0.018],
+      [Math.PI / 2, 0, 0],
+      [0.8, 0.8, 0.8]
+    );
   }
 
-  // =========================================================================
-  // 7. SCULPTED 360° HEAD + CROPPED FACE PORTRAIT + VOLUMETRIC AUBURN UPDO
-  // =========================================================================
-  const headPivot = new THREE.Group();
-  headPivot.position.set(0, 1.56, 0.01); // World y ≈ 3.22 (crown ≈ 3.70)
-  upperBodyPivot.add(headPivot);
+  // ============================================================================
+  // 3. ARTICULATED ARMS, SHOULDERS, ELBOWS, HANDS & BRAIDED CONDUITS
+  // ============================================================================
+  interface ArmRig {
+    shoulderGroup: THREE.Group;
+    forearmGroup: THREE.Group;
+    handGroup: THREE.Group;
+  }
 
-  const headGeo = buildSculptedHeadGeometry();
-  disposables.push(headGeo);
+  const createArm = (side: -1 | 1): ArmRig => {
+    const shoulderGroup = new THREE.Group();
+    shoulderGroup.position.set(side * 0.395, 0.96, -0.01);
+    torsoGroup.add(shoulderGroup);
 
-  const headMesh = new THREE.Mesh(headGeo, headSkinMat);
-  headPivot.add(headMesh);
+    // Sculpted glossy porcelain deltoid pauldron + rose-gold filigree cap + bronze socket
+    addSolid(
+      shoulderGroup,
+      trackGeo(new THREE.SphereGeometry(0.118, 26, 20)),
+      darkBronzeMat,
+      [0, 0, 0]
+    );
+    addSolid(
+      shoulderGroup,
+      trackGeo(new THREE.SphereGeometry(0.132, 26, 20, 0, Math.PI * 2, 0, Math.PI * 0.62)),
+      porcelainMat,
+      [side * 0.018, 0.015, 0],
+      [0, 0, side * -0.45],
+      [1.04, 1.08, 0.96]
+    );
+    addSolid(
+      shoulderGroup,
+      trackGeo(new THREE.TorusGeometry(0.118, 0.014, 10, 26)),
+      roseGoldMat,
+      [side * 0.025, -0.055, 0],
+      [Math.PI * 0.5, side * 0.35, 0]
+    );
 
-  // Synced topological wireframe overlay (follows facial morph targets 1:1!)
-  const headWireMesh = new THREE.Mesh(headGeo, holoWireMat);
-  headWireMesh.scale.setScalar(1.012);
-  headPivot.add(headWireMesh);
+    // Sculpted upper arm (bicep/tricep contour)
+    const upperArmGeo = trackGeo(
+      createAnatomicalLoft(
+        [
+          { y: -0.62, rx: 0.068, rz: 0.072 },
+          { y: -0.42, rx: 0.082, rz: 0.088 },
+          { y: -0.18, rx: 0.095, rz: 0.098 },
+          { y: -0.03, rx: 0.102, rz: 0.104 },
+        ],
+        24,
+        true,
+        true
+      )
+    );
+    addSolid(shoulderGroup, upperArmGeo, porcelainMat, [side * 0.035, 0, 0]);
 
-  // Sculpted Ears (left & right)
-  const earGeo = new THREE.SphereGeometry(0.036, 14, 12);
-  disposables.push(earGeo);
-  ([-1, 1] as const).forEach((side) => {
-    const ear = new THREE.Mesh(earGeo, headSkinMat);
-    ear.position.set(side * 0.148, -0.012, -0.01);
-    ear.scale.set(0.36, 1.15, 0.68);
-    ear.rotation.y = side * 0.25;
-    headPivot.add(ear);
-  });
+    // Delicate hanging cybernetic shoulder-to-elbow conduit loop (signature silhouette detail!)
+    addTube(
+      shoulderGroup,
+      [
+        [side * 0.11, -0.06, -0.02],
+        [side * 0.215, -0.28, -0.045],
+        [side * 0.135, -0.56, -0.015],
+      ],
+      0.013,
+      conduitMat,
+      20,
+      8
+    );
 
-  // Subtle Luminous Cyan Optical Shimmer Points on Eyes (awakens cleanly during intro & speech)
-  const eyeShimmerGeo = new THREE.CircleGeometry(0.014, 16);
-  const eyeShimmerMat = new THREE.MeshBasicMaterial({
-    color: new THREE.Color(0x67e8f9),
-    transparent: true,
-    opacity: 0.25,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-  });
-  disposables.push(eyeShimmerGeo, eyeShimmerMat);
-  const eyeShimmerL = new THREE.Mesh(eyeShimmerGeo, eyeShimmerMat);
-  eyeShimmerL.position.set(-0.058, 0.025, 0.168);
-  eyeShimmerL.rotation.y = -0.22;
-  const eyeShimmerR = new THREE.Mesh(eyeShimmerGeo, eyeShimmerMat);
-  eyeShimmerR.position.set(0.058, 0.025, 0.168);
-  eyeShimmerR.rotation.y = 0.22;
-  headPivot.add(eyeShimmerL, eyeShimmerR);
+    // Articulated Forearm Group pivoted at elbow
+    const forearmGroup = new THREE.Group();
+    forearmGroup.position.set(side * 0.035, -0.64, 0);
+    shoulderGroup.add(forearmGroup);
 
-  // True 360° Volumetric Auburn / Copper-Red Tousled Updo Hairstyle
-  const hairGroup = new THREE.Group();
-  headPivot.add(hairGroup);
+    // Rose-gold + dark-bronze mechanical elbow joint
+    addSolid(
+      forearmGroup,
+      trackGeo(new THREE.SphereGeometry(0.074, 20, 16)),
+      darkBronzeMat
+    );
+    addSolid(
+      forearmGroup,
+      trackGeo(new THREE.TorusGeometry(0.076, 0.013, 10, 24)),
+      roseGoldMat,
+      [0, 0.02, 0.01],
+      [Math.PI * 0.45, 0, 0]
+    );
 
-  const hairCrownGeo = new THREE.SphereGeometry(0.184, 28, 22, 0, Math.PI * 2, 0, Math.PI * 0.64);
-  const hairWaveGeo = new THREE.SphereGeometry(0.105, 18, 14);
-  const hairBunGeo = new THREE.SphereGeometry(0.125, 22, 18);
-  disposables.push(hairCrownGeo, hairWaveGeo, hairBunGeo);
+    // Sculpted tapered porcelain forearm
+    const forearmGeo = trackGeo(
+      createAnatomicalLoft(
+        [
+          { y: -0.58, rx: 0.044, rz: 0.048 },
+          { y: -0.38, rx: 0.06, rz: 0.066 },
+          { y: -0.16, rx: 0.076, rz: 0.08 },
+          { y: -0.02, rx: 0.068, rz: 0.072 },
+        ],
+        24,
+        true,
+        true
+      )
+    );
+    addSolid(forearmGroup, forearmGeo, porcelainMat);
 
-  // Main upper cranium hair volume (shifted slightly back so full face stays cleanly exposed)
-  const hairCap = new THREE.Mesh(hairCrownGeo, hairMat);
-  hairCap.position.set(0, 0.072, -0.036);
-  hairCap.scale.set(1.04, 1.06, 1.08);
-  hairCap.rotation.x = -0.22;
-  hairGroup.add(hairCap);
+    // Rose-gold dorsal forearm ridge & ornate wrist cuff
+    addTube(
+      forearmGroup,
+      [
+        [side * 0.055, -0.04, -0.025],
+        [side * 0.058, -0.28, -0.028],
+        [side * 0.042, -0.55, -0.015],
+      ],
+      0.011,
+      roseGoldMat,
+      16,
+      8
+    );
+    addSolid(
+      forearmGroup,
+      trackGeo(new THREE.TorusGeometry(0.05, 0.011, 10, 22)),
+      roseGoldMat,
+      [0, -0.57, 0],
+      [Math.PI / 2, 0, 0]
+    );
 
-  // High messy auburn updo crown bun (iconic silhouette from Image 1 & 2)
-  const topBunMain = new THREE.Mesh(hairBunGeo, hairMat);
-  topBunMain.position.set(0, 0.255, -0.045);
-  topBunMain.scale.set(1.25, 0.88, 1.15);
-  hairGroup.add(topBunMain);
+    // Articulated Sculpted Hand & Curved Cybernetic Fingers
+    const handGroup = new THREE.Group();
+    handGroup.position.set(0, -0.6, 0);
+    forearmGroup.add(handGroup);
 
-  const topBunAccentL = new THREE.Mesh(hairWaveGeo, hairMat);
-  topBunAccentL.position.set(-0.095, 0.225, -0.02);
-  topBunAccentL.scale.set(0.95, 0.78, 0.92);
-  hairGroup.add(topBunAccentL);
+    // Sculpted palm
+    addSolid(
+      handGroup,
+      trackGeo(new THREE.BoxGeometry(0.072, 0.115, 0.036)),
+      porcelainMat,
+      [0, -0.055, 0.004],
+      undefined,
+      [1.0, 1.0, 1.0]
+    );
+    addSolid(
+      handGroup,
+      trackGeo(new THREE.SphereGeometry(0.042, 16, 12)),
+      roseGoldMat,
+      [0, -0.01, 0],
+      undefined,
+      [0.95, 0.6, 0.72]
+    );
 
-  const topBunAccentR = new THREE.Mesh(hairWaveGeo, hairMat);
-  topBunAccentR.position.set(0.095, 0.218, -0.028);
-  topBunAccentR.scale.set(0.98, 0.8, 0.94);
-  hairGroup.add(topBunAccentR);
-
-  // Back chignon & side temple waves wrapping 360° around occiput
-  const backChignon = new THREE.Mesh(hairBunGeo, hairMat);
-  backChignon.position.set(0, 0.06, -0.155);
-  backChignon.scale.set(1.18, 1.12, 0.78);
-  hairGroup.add(backChignon);
-
-  ([-1, 1] as const).forEach((side) => {
-    const templeWave = new THREE.Mesh(hairWaveGeo, hairMat);
-    templeWave.position.set(side * 0.142, 0.115, -0.012);
-    templeWave.scale.set(0.55, 0.92, 0.98);
-    templeWave.rotation.z = side * 0.24;
-    hairGroup.add(templeWave);
-
-    const earTuckWave = new THREE.Mesh(hairWaveGeo, hairMat);
-    earTuckWave.position.set(side * 0.145, 0.02, -0.088);
-    earTuckWave.scale.set(0.58, 0.85, 0.75);
-    hairGroup.add(earTuckWave);
-
-    // Delicate framing copper hair wisps/tendrils curving past temples & jawline
-    const wispCurves = [
-      new THREE.CatmullRomCurve3([
-        new THREE.Vector3(side * 0.125, 0.16, 0.05),
-        new THREE.Vector3(side * 0.165, 0.06, 0.03),
-        new THREE.Vector3(side * 0.145, -0.07, 0.015),
-        new THREE.Vector3(side * 0.12, -0.16, 0.03),
-      ]),
-      new THREE.CatmullRomCurve3([
-        new THREE.Vector3(side * 0.08, 0.23, 0.065),
-        new THREE.Vector3(side * 0.14, 0.18, 0.06),
-        new THREE.Vector3(side * 0.17, 0.1, 0.01),
-      ]),
-      new THREE.CatmullRomCurve3([
-        new THREE.Vector3(side * 0.09, 0.04, -0.16),
-        new THREE.Vector3(side * 0.12, -0.08, -0.14),
-        new THREE.Vector3(side * 0.095, -0.18, -0.09),
-      ]),
+    // 4 curved articulated fingers + opposable thumb
+    const fingerSpecs = [
+      { x: side * -0.028, len: 0.105, curl: 0.24 },
+      { x: side * -0.01, len: 0.118, curl: 0.28 },
+      { x: side * 0.009, len: 0.112, curl: 0.34 },
+      { x: side * 0.027, len: 0.092, curl: 0.42 },
     ];
-    wispCurves.forEach((curve, wi) => {
-      const geo = new THREE.TubeGeometry(curve, 14, wi === 0 ? 0.0085 : 0.011, 6, false);
-      disposables.push(geo);
-      hairGroup.add(new THREE.Mesh(geo, hairMat));
-    });
+    for (const f of fingerSpecs) {
+      addTube(
+        handGroup,
+        [
+          [f.x, -0.105, 0.004],
+          [f.x * 1.04, -0.105 - f.len * 0.55, 0.012 + f.curl * 0.02],
+          [f.x * 0.92, -0.105 - f.len, 0.025 + f.curl * 0.055],
+        ],
+        0.0095,
+        porcelainInsetMat,
+        10,
+        7
+      );
+      // Knuckle rose-gold ring
+      addSolid(
+        handGroup,
+        trackGeo(new THREE.SphereGeometry(0.011, 8, 8)),
+        roseGoldMat,
+        [f.x, -0.108, 0.005]
+      );
+    }
+    // Opposable thumb
+    addTube(
+      handGroup,
+      [
+        [side * -0.036, -0.042, 0.016],
+        [side * -0.068, -0.088, 0.036],
+        [side * -0.062, -0.132, 0.052],
+      ],
+      0.0115,
+      porcelainInsetMat,
+      10,
+      7
+    );
+
+    return { shoulderGroup, forearmGroup, handGroup };
+  };
+
+  const leftArm = createArm(1);
+  const rightArm = createArm(-1);
+  // Natural relaxed A-pose rest stance matching the turnaround sheet
+  leftArm.shoulderGroup.rotation.set(0.04, 0, 0.27);
+  leftArm.forearmGroup.rotation.set(-0.14, 0, -0.06);
+  rightArm.shoulderGroup.rotation.set(0.04, 0, -0.27);
+  rightArm.forearmGroup.rotation.set(-0.14, 0, 0.06);
+
+  // ============================================================================
+  // 4. NECK, SCULPTED 3D FEMALE HEAD, EYES, BLINKING EYELIDS, SPEAKING JAW & HAIR
+  // ============================================================================
+  const neckGroup = new THREE.Group();
+  neckGroup.position.set(0, 1.13, -0.01); // world y ~ 3.41
+  torsoGroup.add(neckGroup);
+
+  // Ornate cybernetic neck column (porcelain inner core + vertical rose-gold tendon filigree)
+  const neckGeo = trackGeo(
+    createAnatomicalLoft(
+      [
+        { y: -0.03, rx: 0.114, rz: 0.106 },
+        { y: 0.07, rx: 0.09, rz: 0.09 },
+        { y: 0.19, rx: 0.084, rz: 0.086 },
+        { y: 0.28, rx: 0.096, rz: 0.102 },
+      ],
+      28,
+      false,
+      false
+    )
+  );
+  addSolid(neckGroup, neckGeo, porcelainMat);
+
+  // Rose-gold vertical neck filigree tendons (6 sculpted ribs around throat & nape)
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2 + Math.PI / 6;
+    const s = Math.sin(a);
+    const c = Math.cos(a);
+    addTube(
+      neckGroup,
+      [
+        [s * 0.115, -0.02, c * 0.108],
+        [s * 0.091, 0.11, c * 0.092],
+        [s * 0.094, 0.24, c * 0.098],
+      ],
+      0.009,
+      roseGoldMat,
+      14,
+      6
+    );
+  }
+  // Subtle throat vocal resonance ring
+  const throatRing = addSolid(
+    neckGroup,
+    trackGeo(new THREE.TorusGeometry(0.089, 0.006, 8, 28)),
+    neuralCoreMat,
+    [0, 0.12, 0.004],
+    [Math.PI / 2, 0, 0]
+  );
+
+  // Sculpted 3D Female Head Pivot (centered around world y ~ 3.84)
+  const headGroup = new THREE.Group();
+  headGroup.position.set(0, 0.42, 0.018);
+  neckGroup.add(headGroup);
+
+  const headGeo = trackGeo(createSculptedFemaleHeadGeometry());
+  addSolid(headGroup, headGeo, skinMat);
+
+  // Sculpted 3D Ears
+  const earGeo = trackGeo(new THREE.SphereGeometry(0.038, 16, 14));
+  ([-1, 1] as const).forEach((side) => {
+    addSolid(
+      headGroup,
+      earGeo,
+      plainSkinMat,
+      [side * 0.142, -0.015, -0.012],
+      [0.08, side * 0.28, side * -0.14],
+      [0.42, 1.25, 0.72]
+    );
   });
 
-  // =========================================================================
-  // 8. HOLOGRAPHIC BASE RING & LATERAL VOICE WAVEFORM RIBBONS
-  // =========================================================================
-  const footHoloRingGeo = new THREE.RingGeometry(0.42, 0.52, 64);
-  const footHoloRing = new THREE.Mesh(footHoloRingGeo, holoAccentRingMat);
-  footHoloRing.rotation.x = -Math.PI / 2;
-  footHoloRing.position.y = 0.012;
-  disposables.push(footHoloRingGeo);
-  root.add(footHoloRing);
+  // Realistic 3D Eyes + Articulated 3D Blinking Eyelids
+  const eyeBallGeo = trackGeo(new THREE.SphereGeometry(0.0235, 22, 18));
+  const eyelidGeo = trackGeo(
+    new THREE.SphereGeometry(0.0258, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.56)
+  );
+  const eyelids: THREE.Object3D[] = [];
+  const eyes: THREE.Object3D[] = [];
 
-  // Subtle lateral voice waveform ribbons flanking EON's shoulders during active audio
-  const ribbonSegments = 40;
+  ([-1, 1] as const).forEach((side) => {
+    const eyeSocket = new THREE.Group();
+    eyeSocket.position.set(side * 0.053, 0.012, 0.132);
+    headGroup.add(eyeSocket);
+
+    const eyeMesh = new THREE.Mesh(eyeBallGeo, eyeMat);
+    // Orient iris texture center (+Z) directly forward
+    eyeMesh.rotation.y = -Math.PI * 0.5;
+    eyeSocket.add(eyeMesh);
+    eyes.push(eyeMesh);
+
+    // Upper eyelid pivot that rotates smoothly down to close over eye during blinks!
+    const lidPivot = new THREE.Group();
+    const lidMesh = new THREE.Mesh(eyelidGeo, plainSkinMat);
+    lidMesh.rotation.x = -0.32;
+    lidPivot.add(lidMesh);
+    eyeSocket.add(lidPivot);
+    eyelids.push(lidPivot);
+  });
+
+  // Articulated 3D Speaking Lower Jaw & Sculpted Rose Lip Assembly!
+  // Rotates gently around the mandibular hinge when EON speaks so her 3D mouth genuinely moves!
+  const jawGroup = new THREE.Group();
+  jawGroup.position.set(0, -0.072, 0.055);
+  headGroup.add(jawGroup);
+
+  // Subtle dark inner-mouth recess revealed cleanly when lower jaw opens
+  const mouthCavity = addSolid(
+    headGroup,
+    trackGeo(new THREE.SphereGeometry(0.036, 16, 12)),
+    darkBronzeMat,
+    [0, -0.098, 0.128],
+    undefined,
+    [1.15, 0.42, 0.55]
+  );
+
+  // Sculpted 3D lower lip & chin cap moving with jawGroup
+  const lowerLipGeo = trackGeo(new THREE.CapsuleGeometry(0.011, 0.044, 8, 16));
+  addSolid(
+    jawGroup,
+    lowerLipGeo,
+    lipMat,
+    [0, -0.036, 0.096],
+    [0, 0, Math.PI / 2],
+    [1.0, 1.0, 0.78]
+  );
+  // Upper lip subtle 3D sculpted volume (fixed on headGroup)
+  const upperLipGeo = trackGeo(new THREE.CapsuleGeometry(0.01, 0.046, 8, 16));
+  addSolid(
+    headGroup,
+    upperLipGeo,
+    lipMat,
+    [0, -0.09, 0.153],
+    [0, 0, Math.PI / 2],
+    [1.0, 1.0, 0.72]
+  );
+  // Subtle sculpted chin-shell extension attached to jaw so lower chin tracks speech naturally
+  addSolid(
+    jawGroup,
+    trackGeo(new THREE.SphereGeometry(0.058, 18, 14)),
+    plainSkinMat,
+    [0, -0.088, 0.072],
+    undefined,
+    [1.1, 0.85, 0.88]
+  );
+
+  // --- Volumetric Sculpted Copper-Auburn Hair Updo (Chignon Bun + Swept Waves + Face-Framing Curls) ---
+  const hairGroup = new THREE.Group();
+  headGroup.add(hairGroup);
+
+  // Base contoured scalp/crown hair cap
+  const hairCapGeo = trackGeo(
+    new THREE.SphereGeometry(0.168, 32, 24, 0, Math.PI * 2, 0, Math.PI * 0.62)
+  );
+  addSolid(hairGroup, hairCapGeo, hairMat, [0, 0.048, -0.022], [-0.28, 0, 0], [1.0, 1.04, 1.12]);
+
+  // High volumetric braided chignon bun at crown/back (iconic turnaround silhouette!)
+  addSolid(
+    hairGroup,
+    trackGeo(new THREE.SphereGeometry(0.118, 28, 22)),
+    hairMat,
+    [0, 0.185, -0.092],
+    [-0.25, 0, 0],
+    [1.14, 0.92, 1.05]
+  );
+  // Twisted chignon coil wraps around the bun
+  addSolid(
+    hairGroup,
+    trackGeo(new THREE.TorusGeometry(0.098, 0.036, 12, 28)),
+    hairMat,
+    [0, 0.175, -0.095],
+    [1.18, 0.14, 0.2]
+  );
+  addSolid(
+    hairGroup,
+    trackGeo(new THREE.TorusGeometry(0.076, 0.032, 12, 24)),
+    hairMat,
+    [0.012, 0.228, -0.086],
+    [1.35, -0.18, 0.35]
+  );
+
+  // Sculpted sweeping crown & temple hair waves flowing gracefully back into the chignon
+  const hairWavePaths: Array<{ pts: Array<[number, number, number]>; r: number }> = [
+    // Front hairline soft swept crest
+    {
+      pts: [
+        [-0.125, 0.085, 0.082],
+        [-0.07, 0.178, 0.095],
+        [0.02, 0.218, 0.052],
+        [0.04, 0.215, -0.055],
+      ],
+      r: 0.038,
+    },
+    {
+      pts: [
+        [0.125, 0.085, 0.082],
+        [0.078, 0.176, 0.092],
+        [-0.015, 0.215, 0.048],
+        [-0.04, 0.212, -0.06],
+      ],
+      r: 0.036,
+    },
+    // Swept temple-to-bun waves (both sides)
+    {
+      pts: [
+        [-0.146, 0.045, 0.048],
+        [-0.158, 0.115, -0.025],
+        [-0.105, 0.182, -0.092],
+        [-0.02, 0.195, -0.125],
+      ],
+      r: 0.034,
+    },
+    {
+      pts: [
+        [0.146, 0.045, 0.048],
+        [0.158, 0.115, -0.025],
+        [0.105, 0.182, -0.092],
+        [0.02, 0.195, -0.125],
+      ],
+      r: 0.034,
+    },
+    // Nape-to-bun upward sweeps (clean rear neckline)
+    {
+      pts: [
+        [-0.085, -0.075, -0.125],
+        [-0.105, 0.035, -0.165],
+        [-0.065, 0.145, -0.152],
+        [0.0, 0.185, -0.115],
+      ],
+      r: 0.036,
+    },
+    {
+      pts: [
+        [0.085, -0.075, -0.125],
+        [0.105, 0.035, -0.165],
+        [0.065, 0.145, -0.152],
+        [0.0, 0.185, -0.115],
+      ],
+      r: 0.036,
+    },
+    {
+      pts: [
+        [0.0, -0.088, -0.135],
+        [0.0, 0.03, -0.182],
+        [0.0, 0.15, -0.155],
+      ],
+      r: 0.042,
+    },
+    // Delicate loose face-framing auburn curls around temples & jawline
+    {
+      pts: [
+        [-0.138, 0.055, 0.068],
+        [-0.158, -0.015, 0.065],
+        [-0.145, -0.088, 0.048],
+        [-0.154, -0.142, 0.034],
+      ],
+      r: 0.012,
+    },
+    {
+      pts: [
+        [0.138, 0.055, 0.068],
+        [0.158, -0.015, 0.065],
+        [0.145, -0.088, 0.048],
+        [0.154, -0.142, 0.034],
+      ],
+      r: 0.012,
+    },
+    // Soft wispy nape tendrils
+    {
+      pts: [
+        [-0.095, -0.045, -0.115],
+        [-0.112, -0.115, -0.095],
+        [-0.098, -0.168, -0.08],
+      ],
+      r: 0.01,
+    },
+    {
+      pts: [
+        [0.095, -0.045, -0.115],
+        [0.112, -0.115, -0.095],
+        [0.098, -0.168, -0.08],
+      ],
+      r: 0.01,
+    },
+  ];
+
+  for (const w of hairWavePaths) {
+    addTube(hairGroup, w.pts, w.r, hairMat, 22, 10);
+  }
+
+  // ============================================================================
+  // 5. LIVE 3D NEURAL ANCHOR SOCKETS (Tether Synaptic Nebula Network to EON's body!)
+  // ============================================================================
+  const neuralAnchors: THREE.Object3D[] = [];
+  const registerAnchor = (parent: THREE.Object3D, pos: [number, number, number]) => {
+    const socket = new THREE.Object3D();
+    socket.position.set(pos[0], pos[1], pos[2]);
+    parent.add(socket);
+    neuralAnchors.push(socket);
+  };
+
+  registerAnchor(headGroup, [0, 0.28, -0.04]);       // 0: Crown Apex
+  registerAnchor(torsoGroup, [-0.42, 0.98, -0.02]);  // 1: Right Shoulder Conduit
+  registerAnchor(torsoGroup, [0.42, 0.98, -0.02]);   // 2: Left Shoulder Conduit
+  registerAnchor(torsoGroup, [0, 0.78, 0.22]);       // 3: Sternum Neural Core
+  registerAnchor(torsoGroup, [0, 0.88, -0.22]);      // 4: Upper Dorsal Spine
+  registerAnchor(torsoGroup, [0, 0.42, -0.22]);      // 5: Mid Dorsal Spine
+  registerAnchor(hipsGroup, [-0.33, 0.14, -0.06]);   // 6: Right Hip Conduit
+  registerAnchor(hipsGroup, [0.33, 0.14, -0.06]);    // 7: Left Hip Conduit
+
+  // ============================================================================
+  // 6. RAYCAST PROXY, BOOT SHADOW, PLINTH RINGS, VITRUVIAN HALO & VOICE FX
+  // ============================================================================
+  const hitProxyGeo = trackGeo(new THREE.CylinderGeometry(0.68, 0.58, 4.18, 16));
+  const hitProxyMat = trackMat(new THREE.MeshBasicMaterial({ visible: false }));
+  const hitProxy = new THREE.Mesh(hitProxyGeo, hitProxyMat);
+  hitProxy.position.set(0, 2.09, 0);
+  hitProxy.userData = { isEonAvatar: true };
+  root.add(hitProxy);
+
+  // Grounded Dual-Boot Contact Shadow directly beneath her heels on the obsidian plinth
+  const bootShadowTex = createBootContactShadowTexture();
+  disposables.push(bootShadowTex);
+  const bootShadowGeo = trackGeo(new THREE.PlaneGeometry(1.55, 1.25));
+  const bootShadowMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      map: bootShadowTex,
+      transparent: true,
+      opacity: 0.88,
+      depthWrite: false,
+    })
+  );
+  const bootShadow = new THREE.Mesh(bootShadowGeo, bootShadowMat);
+  bootShadow.rotation.x = -Math.PI / 2;
+  bootShadow.position.y = 0.004;
+  modelPivot.add(bootShadow);
+
+  // Precision rose-gold & electric-cyan holographic rings framing her boots
+  const baseRingInnerGeo = trackGeo(new THREE.RingGeometry(0.56, 0.595, 72));
+  const baseRingOuterGeo = trackGeo(new THREE.RingGeometry(0.9, 0.925, 72));
+  const baseRingInnerMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: new THREE.Color(0xd29273),
+      transparent: true,
+      opacity: 0.68,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    })
+  );
+  const baseRingOuterMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: new THREE.Color(0x22d3ee),
+      transparent: true,
+      opacity: 0.48,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    })
+  );
+  const baseRingInner = new THREE.Mesh(baseRingInnerGeo, baseRingInnerMat);
+  baseRingInner.rotation.x = -Math.PI / 2;
+  baseRingInner.position.y = 0.008;
+  const baseRingOuter = new THREE.Mesh(baseRingOuterGeo, baseRingOuterMat);
+  baseRingOuter.rotation.x = -Math.PI / 2;
+  baseRingOuter.position.y = 0.014;
+  root.add(baseRingInner, baseRingOuter);
+
+  // Soft volumetric holographic back-aura unifying EON's silhouette with the glowing cosmic nebula
+  const auraCanvas = document.createElement('canvas');
+  auraCanvas.width = 256;
+  auraCanvas.height = 256;
+  const auraCtx = auraCanvas.getContext('2d');
+  if (auraCtx) {
+    const grad = auraCtx.createRadialGradient(128, 128, 10, 128, 128, 126);
+    grad.addColorStop(0, 'rgba(34, 211, 238, 0.42)');
+    grad.addColorStop(0.36, 'rgba(210, 146, 115, 0.20)');
+    grad.addColorStop(0.68, 'rgba(139, 92, 246, 0.09)');
+    grad.addColorStop(1, 'rgba(5, 6, 11, 0)');
+    auraCtx.fillStyle = grad;
+    auraCtx.fillRect(0, 0, 256, 256);
+  }
+  const auraTex = new THREE.CanvasTexture(auraCanvas);
+  auraTex.colorSpace = THREE.SRGBColorSpace;
+  disposables.push(auraTex);
+  const auraMat = trackMat(
+    new THREE.SpriteMaterial({
+      map: auraTex,
+      transparent: true,
+      opacity: 0.62,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+  );
+  const eonBackAura = new THREE.Sprite(auraMat);
+  eonBackAura.position.set(0, 2.75, -0.58);
+  eonBackAura.scale.set(5.4, 6.2, 1);
+  modelPivot.add(eonBackAura);
+
+  // Vitruvian holographic halo ring behind EON (HDR luminous so UnrealBloom creates an authentic light halo)
+  const haloRingGeo = trackGeo(new THREE.TorusGeometry(1.86, 0.014, 12, 96));
+  const haloRingMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: new THREE.Color(0xd29273).multiplyScalar(1.38),
+      transparent: true,
+      opacity: 0.42,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false,
+    })
+  );
+  const vitruvianHalo = new THREE.Mesh(haloRingGeo, haloRingMat);
+  vitruvianHalo.position.set(0, 2.86, -0.44);
+  modelPivot.add(vitruvianHalo);
+
+  // 3 Concentric 3D Vocal Resonance Pulse Rings radiating from her voice when speaking
+  const vocalRings: Array<{ mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial; phaseOffset: number }> = [];
+  const vocalRingGeo = trackGeo(new THREE.RingGeometry(0.28, 0.31, 64));
+  for (let i = 0; i < 3; i++) {
+    const mat = trackMat(
+      new THREE.MeshBasicMaterial({
+        color: new THREE.Color(i === 1 ? 0xd29273 : 0x22d3ee).multiplyScalar(1.35),
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        toneMapped: false,
+      })
+    );
+    const mesh = new THREE.Mesh(vocalRingGeo, mat);
+    mesh.position.set(0, 3.68, 0.05);
+    modelPivot.add(mesh);
+    vocalRings.push({ mesh, mat, phaseOffset: i / 3 });
+  }
+
+  // Lateral voice-reactive acoustic waveform ribbons flanking her shoulders
+  const ribbonSegments = 36;
   const ribbonLines: Array<{
     line: THREE.Line;
     side: -1 | 1;
@@ -1502,122 +1776,200 @@ export function createEonProceduralAvatar(isSoftwareGl: boolean): EonAvatarHandl
     positions: Float32Array;
   }> = [];
 
-  const ribbonColors = [0x22d3ee, 0xd29273, 0x8b5cf6];
+  const ribbonColors = [0x22d3ee, 0xd29273];
   ([-1, 1] as const).forEach((side) => {
     for (let strand = 0; strand < 2; strand++) {
       const positions = new Float32Array((ribbonSegments + 1) * 3);
-      const geo = new THREE.BufferGeometry();
+      const geo = trackGeo(new THREE.BufferGeometry());
       geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-      const mat = new THREE.LineBasicMaterial({
-        color: new THREE.Color(ribbonColors[strand]),
-        transparent: true,
-        opacity: 0.42 - strand * 0.14,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      });
-      disposables.push(geo, mat);
+      const mat = trackMat(
+        new THREE.LineBasicMaterial({
+          color: new THREE.Color(ribbonColors[strand]),
+          transparent: true,
+          opacity: 0.0,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      );
       const line = new THREE.Line(geo, mat);
-      root.add(line);
+      modelPivot.add(line);
       ribbonLines.push({ line, side, strand, positions });
     }
   });
 
-  const accentColor = new THREE.Color(0x22d3ee);
+  // ============================================================================
+  // 7. ANIMATION, REAL 3D ROTATION & ANCHOR PROJECTION
+  // ============================================================================
+  const accentColor = new THREE.Color('#22D3EE');
+  let smoothedSpeak = 0;
+  let smoothedJaw = 0;
+  let targetManualYaw = 0;
+  let currentManualYaw = 0;
+  let targetManualPitch = 0;
+  let currentManualPitch = 0;
 
-  // =========================================================================
-  // 9. REAL-TIME ANIMATION & AUDIO-DRIVEN UPDATE LOOP
-  // =========================================================================
+  const addManualRotation = (deltaYaw: number, deltaPitch = 0) => {
+    targetManualYaw += deltaYaw;
+    targetManualPitch = THREE.MathUtils.clamp(targetManualPitch + deltaPitch, -0.32, 0.32);
+  };
+
+  const resetPose = () => {
+    let norm = ((currentManualYaw + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
+    if (Number.isNaN(norm)) norm = 0;
+    currentManualYaw = norm;
+    targetManualYaw = 0;
+    targetManualPitch = 0;
+  };
+
+  const getNeuralAnchors = (out: THREE.Vector3[]): number => {
+    root.updateMatrixWorld(false);
+    for (let i = 0; i < neuralAnchors.length; i++) {
+      if (!out[i]) out[i] = new THREE.Vector3();
+      neuralAnchors[i].getWorldPosition(out[i]);
+    }
+    return neuralAnchors.length;
+  };
+
   const update = (
     dt: number,
     elapsed: number,
     expr: AvatarExpressionOutput,
     spectrum: AudioSpectrumFrame,
-    lodTier: CameraLodTier,
+    _lodTier: CameraLodTier,
     accentHex: string,
     reducedMotion: boolean,
     introReveal?: AvatarIntroReveal
   ) => {
-    const solidMul = introReveal ? introReveal.glassOpacityMul : 1;
-    const wireMul = introReveal ? introReveal.wireOpacityMul : 1;
-    const eyeMul = introReveal ? introReveal.eyeGlowMul : 1;
-    const motion = reducedMotion ? 0.2 : 1.0;
+    const motion = reducedMotion ? 0.18 : 1.0;
+    const safeDt = Math.min(0.05, Math.max(0.001, dt));
+    const agentEnergy = Math.min(1, spectrum.agent * 1.45 + spectrum.agentMid * 0.65);
+    const audioEnergy = Math.min(1, Math.max(agentEnergy, spectrum.mic));
 
-    // 1. Graceful breathing & subtle torso poise
-    upperBodyPivot.position.y = 1.66 + expr.breathOffset * 0.55;
-    upperBodyPivot.rotation.x = Math.sin(elapsed * 0.55) * 0.015 * motion;
-    upperBodyPivot.rotation.y = expr.headYaw * 0.28;
+    const targetSpeak = expr.jawOpen > 0.04 || agentEnergy > 0.05 ? 1 : 0;
+    smoothedSpeak += (targetSpeak - smoothedSpeak) * Math.min(1, safeDt * 7.5);
 
-    // 2. Expressive head tracking & audio-driven facial morph targets
-    headPivot.rotation.x = expr.headPitch;
-    headPivot.rotation.y = expr.headYaw;
-    headPivot.rotation.z = expr.headRoll;
+    const syllableRipple =
+      targetSpeak > 0.5
+        ? Math.max(0, Math.sin(elapsed * 14.2) * 0.24 + Math.sin(elapsed * 20.6) * 0.14 + 0.22)
+        : 0;
+    const targetJaw = Math.min(
+      1,
+      Math.max(expr.jawOpen * 1.32, agentEnergy * 1.18 + syllableRipple * agentEnergy)
+    );
+    smoothedJaw += (targetJaw - smoothedJaw) * Math.min(1, safeDt * 18);
 
-    const weights = [
-      expr.jawOpen,
-      expr.mouthWide,
-      expr.eyeBlink,
-      expr.browLift,
-      expr.smileSubtle,
-    ];
-    for (let i = 0; i < weights.length; i++) {
-      if (headMesh.morphTargetInfluences) headMesh.morphTargetInfluences[i] = weights[i];
-      if (headWireMesh.morphTargetInfluences) headWireMesh.morphTargetInfluences[i] = weights[i];
+    // Real 3D manual rotation (ZERO image dissolving!)
+    const dampLambda = reducedMotion ? 18 : 10.5;
+    currentManualYaw = THREE.MathUtils.damp(currentManualYaw, targetManualYaw, dampLambda, safeDt);
+    currentManualPitch = THREE.MathUtils.damp(currentManualPitch, targetManualPitch, dampLambda, safeDt);
+
+    modelPivot.rotation.y = currentManualYaw;
+    modelPivot.rotation.x = currentManualPitch;
+
+    // Awakening Intro smooth emergence scale
+    const revealMul = introReveal
+      ? Math.max(0.001, Math.max(introReveal.glassOpacityMul, introReveal.wireOpacityMul * 0.55))
+      : 1;
+    const scaleEmergence = 0.86 + 0.14 * revealMul;
+    bodyRoot.scale.setScalar(scaleEmergence);
+    bodyRoot.visible = revealMul > 0.03;
+
+    // 1. Living breathing & subtle organic contrapposto sway
+    const breath = (Math.sin(elapsed * 1.48) * 0.5 + 0.5) * motion;
+    const sway = (Math.sin(elapsed * 0.76) * 0.018 + Math.sin(elapsed * 0.34 + 1.1) * 0.01) * motion;
+
+    hipsGroup.position.x = sway * 0.65;
+    hipsGroup.position.y = 2.04 + (breath * 0.012 + expr.breathOffset * 0.28) * motion;
+    hipsGroup.rotation.z = -sway * 0.55;
+    hipsGroup.rotation.y = Math.sin(elapsed * 0.52) * 0.035 * motion;
+
+    torsoGroup.rotation.z = sway * 0.95;
+    torsoGroup.rotation.x = (-0.015 + breath * 0.022 + smoothedSpeak * 0.035) * motion;
+    torsoGroup.scale.set(
+      1 + (breath * 0.012 + audioEnergy * 0.015) * motion,
+      1,
+      1 + (breath * 0.022 + audioEnergy * 0.024) * motion
+    );
+
+    // 2. Expressive Head Look, Speaking Cadence Nod & Natural Curiosity Micro-Motion
+    const idleHeadYaw = (Math.sin(elapsed * 0.58) * 0.085 + Math.sin(elapsed * 0.24 + 1.7) * 0.05) * motion;
+    const idleHeadPitch = Math.sin(elapsed * 0.82 + 0.6) * 0.028 * motion;
+    const speakNod = Math.sin(elapsed * 4.1) * 0.038 * smoothedSpeak * motion;
+
+    neckGroup.rotation.y = (idleHeadYaw * 0.35 + expr.headYaw * 0.35) * motion;
+    headGroup.rotation.y = (idleHeadYaw * 0.65 + expr.headYaw * 0.72) * motion;
+    headGroup.rotation.x = (idleHeadPitch + expr.headPitch * 0.7 + speakNod) * motion;
+    headGroup.rotation.z = (expr.headRoll * 0.75 + Math.sin(elapsed * 0.45) * 0.026) * motion;
+
+    // 3. Real 3D Eyelid Blinking & Subtle Living Eye Micro-Saccades
+    const blinkRot = THREE.MathUtils.clamp(expr.eyeBlink, 0, 1) * 0.92;
+    const gazeYaw = Math.sin(elapsed * 0.65) * 0.08 * motion;
+    for (const lid of eyelids) {
+      lid.rotation.x = blinkRot;
+    }
+    for (const eye of eyes) {
+      eye.rotation.y = -Math.PI * 0.5 + gazeYaw;
     }
 
-    // 3. Natural poised arm breathing + Image-2 inspired right-hand holographic gesture when active
-    const audioPower = Math.max(spectrum.agent, spectrum.mic);
-    const activeGesture = Math.min(1, Math.max(0, (expr.energyIntensity - 0.35) * 1.45));
+    // 4. Real 3D Speaking Jaw Articulation
+    jawGroup.rotation.x = smoothedJaw * 0.24 * motion;
+    jawGroup.position.y = -0.072 - smoothedJaw * 0.012 * motion;
+    mouthCavity.scale.y = 0.22 + smoothedJaw * 0.78;
 
-    armRig.left.shoulder.rotation.z = -0.24 - Math.sin(elapsed * 1.15) * 0.018 * motion;
-    armRig.left.shoulder.rotation.x = Math.sin(elapsed * 0.65) * 0.025 * motion;
-    armRig.left.elbow.rotation.x = -0.12 - audioPower * 0.14 * motion;
+    // 5. Living Expressive Arm & Hand Gestures (relaxed idle drift + graceful conversational gestures)
+    const armIdleL = Math.sin(elapsed * 0.96) * 0.035 * motion;
+    const armIdleR = Math.sin(elapsed * 0.96 + 1.4) * 0.035 * motion;
+    const speakGesture = smoothedSpeak * motion;
 
-    armRig.right.shoulder.rotation.z = 0.24 + Math.sin(elapsed * 1.15 + 0.5) * 0.018 * motion;
-    armRig.right.shoulder.rotation.x =
-      -activeGesture * 0.42 * motion + Math.cos(elapsed * 0.65) * 0.022 * motion;
-    armRig.right.elbow.rotation.x = -0.14 - activeGesture * 0.62 * motion;
+    leftArm.shoulderGroup.rotation.z = 0.26 + armIdleL + speakGesture * 0.06;
+    leftArm.shoulderGroup.rotation.x =
+      0.04 + Math.cos(elapsed * 0.85) * 0.035 * motion - speakGesture * (0.28 + Math.sin(elapsed * 2.8) * 0.1);
+    leftArm.forearmGroup.rotation.x =
+      -0.14 - speakGesture * (0.48 + Math.sin(elapsed * 3.2 + 0.5) * 0.14);
+    leftArm.handGroup.rotation.x = speakGesture * 0.18;
+    leftArm.handGroup.rotation.y = -speakGesture * 0.35;
 
-    // Right fingertip holographic ring rotates & brightens during active interaction
-    fRingA.rotation.z += dt * 0.9 * motion;
-    fRingB.rotation.z -= dt * 0.6 * motion;
-    fingerHoloMat.opacity = Math.min(0.85, (activeGesture * 0.68 + audioPower * 0.35) * solidMul);
+    rightArm.shoulderGroup.rotation.z = -0.26 - armIdleR - speakGesture * 0.05;
+    rightArm.shoulderGroup.rotation.x =
+      0.04 + Math.sin(elapsed * 0.85) * 0.035 * motion - speakGesture * (0.22 + Math.cos(elapsed * 2.5) * 0.09);
+    rightArm.forearmGroup.rotation.x =
+      -0.14 - speakGesture * (0.36 + Math.cos(elapsed * 2.9) * 0.12);
+    rightArm.handGroup.rotation.x = speakGesture * 0.15;
+    rightArm.handGroup.rotation.y = speakGesture * 0.32;
 
-    // 4. Awakening Intro materialization & progressive LOD topology reveal
-    const showSolids = solidMul > 0.01;
-    bodyGroup.visible = showSolids || wireMul > 0.01;
-    for (const mat of bodySolidMaterials) {
-      mat.opacity = solidMul;
-      mat.depthWrite = solidMul > 0.82;
+    // 6. Neural Core & Accent Telemetry Sync (HDR emissive radiance triggers selective UnrealBloom)
+    accentColor.set(accentHex || '#22D3EE');
+    neuralCoreMat.color.lerp(accentColor, 0.08);
+    neuralCoreMat.emissive.lerp(accentColor, 0.08);
+    neuralCoreMat.emissiveIntensity = (1.25 + smoothedSpeak * 0.95 + audioEnergy * 1.15) * revealMul;
+    sternumCore.rotation.y = elapsed * 0.85;
+    throatRing.scale.setScalar(1 + audioEnergy * 0.05);
+
+    // 7. Grounding Shadow, Plinth Rings, Volumetric Aura, Vitruvian Halo & Voice Resonance Rings
+    bootShadowMat.opacity = 0.86 * revealMul;
+    baseRingInner.rotation.z += safeDt * 0.25 * motion;
+    baseRingOuter.rotation.z -= safeDt * 0.18 * motion;
+    baseRingOuterMat.color.lerp(accentColor, 0.08);
+    baseRingInnerMat.opacity = (0.62 + audioEnergy * 0.28) * Math.max(0.2, revealMul);
+    baseRingOuterMat.opacity = (0.48 + audioEnergy * 0.34) * Math.max(0.2, revealMul);
+
+    auraMat.opacity = (0.54 + smoothedSpeak * 0.16 + audioEnergy * 0.22) * revealMul;
+    const auraBreath = 1 + Math.sin(elapsed * 1.15) * 0.04 * motion + audioEnergy * 0.12;
+    eonBackAura.scale.set(5.4 * auraBreath, 6.2 * auraBreath, 1);
+
+    vitruvianHalo.rotation.z += safeDt * (0.09 + smoothedSpeak * 0.25) * motion;
+    haloRingMat.opacity = (0.34 + audioEnergy * 0.34) * revealMul;
+
+    for (const vr of vocalRings) {
+      const cycle = (elapsed * 0.72 + vr.phaseOffset) % 1;
+      const scale = 0.65 + cycle * (3.1 + smoothedJaw * 1.4);
+      vr.mesh.scale.setScalar(scale);
+      vr.mat.opacity = (1 - cycle) * smoothedSpeak * (0.28 + smoothedJaw * 0.44) * revealMul;
     }
 
-    // Wireframe topology shines strongly during Awakening assembly & micro-LOD, subtle otherwise
-    const isIntroWirePhase = solidMul < 0.85;
-    const lodWireBase = isIntroWirePhase
-      ? 0.48
-      : lodTier === 'micro_topology'
-        ? 0.14
-        : 0.035;
-    holoWireMat.opacity = (lodWireBase + audioPower * 0.12) * wireMul;
-
-    accentColor.set(accentHex || '#22d3ee');
-    holoWireMat.color.lerp(accentColor, 0.08);
-    holoAccentRingMat.color.lerp(accentColor, 0.08);
-    holoAccentRingMat.opacity = (0.48 + audioPower * 0.32) * Math.max(wireMul, solidMul);
-    footHoloRing.rotation.z += dt * 0.35 * motion;
-
-    spineGlowMat.color.lerp(accentColor, 0.08);
-    spineGlowMat.opacity = (0.45 + expr.energyIntensity * 0.45) * Math.max(wireMul * 0.5, solidMul);
-
-    // Eye shimmer pulse synced to blink & voice energy
-    const eyeScaleY = Math.max(0.08, 1 - expr.eyeBlink * 0.92);
-    eyeShimmerL.scale.set(1, eyeScaleY, 1);
-    eyeShimmerR.scale.set(1, eyeScaleY, 1);
-    eyeShimmerMat.opacity = Math.min(0.65, (0.12 + audioPower * 0.42) * eyeMul);
-
-    // 5. Lateral acoustic waveform ribbons flanking EON's shoulders (y ≈ 2.95)
     for (const r of ribbonLines) {
       const mat = r.line.material as THREE.LineBasicMaterial;
-      mat.opacity = (0.14 + audioPower * 0.52 - r.strand * 0.08) * solidMul;
+      mat.opacity = Math.min(0.28, (audioEnergy * 0.32 + smoothedSpeak * 0.08) * revealMul);
       const posAttr = r.line.geometry.getAttribute('position') as THREE.BufferAttribute;
       for (let i = 0; i <= ribbonSegments; i++) {
         const t = i / ribbonSegments;
@@ -1625,14 +1977,14 @@ export function createEonProceduralAvatar(isSoftwareGl: boolean): EonAvatarHandl
         const binVal = spectrum.bins[binIdx] || 0;
         const envelope = Math.sin(t * Math.PI);
 
-        const x = r.side * (0.62 + t * 1.95);
+        const x = r.side * (0.76 + t * 1.85);
         const wave =
-          Math.sin(t * (9.0 + r.strand * 2.5) - elapsed * (2.5 + r.strand * 0.7)) *
-          (0.025 + binVal * 0.36 + audioPower * 0.18) *
+          Math.sin(t * (9.5 + r.strand * 2.4) - elapsed * (2.8 + r.strand * 0.7)) *
+          (0.025 + binVal * 0.36 + audioEnergy * 0.2) *
           envelope *
           motion;
-        const y = 3.05 - r.strand * 0.14 + wave + expr.breathOffset * 0.4;
-        const z = -0.18 - t * 0.42 + Math.cos(t * 4.2 + r.strand) * 0.07 * envelope;
+        const y = 3.28 - r.strand * 0.18 + wave + expr.breathOffset * 0.35;
+        const z = -0.18 - t * 0.3;
 
         const idx = i * 3;
         r.positions[idx] = x;
@@ -1644,13 +1996,16 @@ export function createEonProceduralAvatar(isSoftwareGl: boolean): EonAvatarHandl
   };
 
   const dispose = () => {
-    cancelHeadLoad();
     disposables.forEach((d) => d.dispose());
   };
 
   return {
     group: root,
+    hitProxy,
     isCustomGlb: false,
+    addManualRotation,
+    resetPose,
+    getNeuralAnchors,
     update,
     dispose,
   };

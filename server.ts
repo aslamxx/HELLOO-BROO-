@@ -9,6 +9,7 @@ import {
   createGeminiClient,
   generateContentWithFallback,
   HELLO_EON_TOOLS,
+  isQuotaExhaustedError,
   runAdaptiveHighThinking,
   runMapsGrounding,
   runSearchGrounding,
@@ -147,7 +148,7 @@ async function startServer() {
     res.json({ deleted });
   });
 
-  // --- EON Speech Synthesis (gemini-3.8-flash-lite-tts, Kore default) ---
+  // --- EON Speech Synthesis (gemini-3.8-flash-lite-tts with flash-tts fallback & cache) ---
   app.post('/api/tts', async (req, res) => {
     try {
       const { text, voiceName = 'Kore' } = req.body as {
@@ -161,9 +162,20 @@ async function startServer() {
       const clip = await synthesizeEonSpeech(text.trim().slice(0, 800), voiceName);
       res.json(clip);
     } catch (err) {
-      console.error('TTS API error:', err);
-      res.status(500).json({
-        error: err instanceof Error ? err.message : 'EON speech synthesis failed.',
+      if (isQuotaExhaustedError(err)) {
+        console.warn('TTS quota exhausted (429); signaling client browser-voice fallback.');
+        res.status(429).json({
+          code: 'QUOTA_EXHAUSTED',
+          error:
+            'Gemini TTS daily quota reached. Using browser voice fallback — add a billing-enabled API key in Settings > Secrets for higher quota.',
+        });
+        return;
+      }
+      const message = err instanceof Error ? err.message : 'EON speech synthesis failed.';
+      console.warn('TTS synthesis unavailable:', message);
+      res.status(502).json({
+        code: 'TTS_UNAVAILABLE',
+        error: message,
       });
     }
   });
