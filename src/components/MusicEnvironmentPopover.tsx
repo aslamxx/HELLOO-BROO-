@@ -46,17 +46,17 @@ export const MusicEnvironmentPopover: React.FC<MusicEnvironmentPopoverProps> = (
   if (!open) return null;
 
   return (
-    <div className="pointer-events-auto mb-2.5 w-full max-w-[700px] rounded-xl bg-[#0C0E18] border border-[#22D3EE]/30 p-4 shadow-2xl space-y-4">
+    <div className="pointer-events-auto mb-2.5 w-full max-w-[700px] rounded-xl uai-panel-strong p-4 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <Music className="w-4 h-4 text-[#22D3EE]" />
+        <div className="flex items-center gap-2.5">
+          <Music className="w-4 h-4 text-[#E879F9]" />
           <div>
-            <h3 className="font-display text-sm font-semibold text-[#F2F5FA]">
+            <div className="font-mono text-[10px] tracking-[0.2em] uppercase text-[#E879F9]">
+              [ AUDIO ENGINE ]
+            </div>
+            <h3 className="font-display text-sm font-semibold text-[#F5F3FF]">
               Neural Soundscapes
             </h3>
-            <p className="text-[11px] text-[#8E9BB2]">
-              5 generative ambient environments · Auto-ducks when EON listens or speaks
-            </p>
           </div>
         </div>
 
@@ -65,7 +65,7 @@ export const MusicEnvironmentPopover: React.FC<MusicEnvironmentPopoverProps> = (
             <button
               type="button"
               onClick={onUnlockAudio}
-              className="h-8 px-2.5 rounded-md bg-[#22D3EE] text-[#05060B] text-xs font-semibold hover:bg-[#67E8F9] transition-colors"
+              className="h-8 px-3 rounded-md uai-btn-primary text-xs font-semibold"
             >
               Unlock Audio
             </button>
@@ -75,8 +75,8 @@ export const MusicEnvironmentPopover: React.FC<MusicEnvironmentPopoverProps> = (
             onClick={onTogglePlay}
             className={`h-8 px-3 rounded-md text-xs font-semibold flex items-center gap-1.5 border transition-colors ${
               musicEnabled
-                ? 'bg-[#22D3EE]/18 border-[#22D3EE]/50 text-[#22D3EE]'
-                : 'bg-[#141827] border-white/12 text-[#F2F5FA] hover:border-[#22D3EE]/40'
+                ? 'bg-gradient-to-r from-[#A855F7]/28 to-[#D946EF]/28 border-[#E879F9]/55 text-[#F5F3FF]'
+                : 'bg-[#060609]/80 border-[rgba(217,70,239,0.22)] text-[#E4DFF2] hover:border-[#E879F9]'
             }`}
           >
             {musicEnabled ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
@@ -88,8 +88,8 @@ export const MusicEnvironmentPopover: React.FC<MusicEnvironmentPopoverProps> = (
             aria-label={musicMuted ? 'Unmute ambient music' : 'Mute ambient music'}
             className={`h-8 w-8 rounded-md border flex items-center justify-center transition-colors ${
               musicMuted
-                ? 'bg-[#E040A0]/20 border-[#E040A0]/50 text-[#E040A0]'
-                : 'bg-[#141827] border-white/12 text-[#8E9BB2] hover:text-[#F2F5FA]'
+                ? 'bg-[#D946EF]/22 border-[#E879F9]/55 text-[#E879F9]'
+                : 'bg-[#060609]/80 border-[rgba(217,70,239,0.22)] text-[#B8B0CE] hover:text-[#E879F9]'
             }`}
           >
             {musicMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
@@ -98,7 +98,7 @@ export const MusicEnvironmentPopover: React.FC<MusicEnvironmentPopoverProps> = (
             type="button"
             onClick={onClose}
             aria-label="Close Soundscapes"
-            className="h-8 w-8 rounded-md border border-white/10 bg-[#141827] text-[#8E9BB2] hover:text-[#F2F5FA] flex items-center justify-center"
+            className="h-8 w-8 rounded-md border border-[rgba(217,70,239,0.22)] bg-[#060609]/80 text-[#B8B0CE] hover:border-[#E879F9] hover:text-[#E879F9] flex items-center justify-center transition-colors"
           >
             <X className="w-3.5 h-3.5" />
           </button>
@@ -116,12 +116,12 @@ export const MusicEnvironmentPopover: React.FC<MusicEnvironmentPopoverProps> = (
               onClick={() => onSelectTrack(track.id)}
               className={`rounded-lg border p-2.5 text-left transition-colors ${
                 selected
-                  ? 'border-[#22D3EE] bg-[#172038]'
-                  : 'border-white/10 bg-[#141827] hover:border-white/25'
+                  ? 'border-[#E879F9] bg-[#241338]'
+                  : 'border-white/10 bg-[#0B0B11] hover:border-[#E879F9]/50'
               }`}
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-[#F2F5FA] truncate">
+                <span className="text-xs font-semibold text-[#F5F3FF] truncate">
                   {track.name}
                 </span>
                 <span
@@ -129,10 +129,10 @@ export const MusicEnvironmentPopover: React.FC<MusicEnvironmentPopoverProps> = (
                   style={{ backgroundColor: track.accentHex }}
                 />
               </div>
-              <div className="mt-0.5 text-[10px] font-mono uppercase tracking-wider text-[#22D3EE]">
+              <div className="mt-0.5 text-[10px] font-mono uppercase tracking-wider text-[#E879F9]">
                 {track.subtitle}
               </div>
-              <div className="mt-1 text-[11px] text-[#8E9BB2] leading-snug line-clamp-2">
+              <div className="mt-1 text-[11px] text-[#C7C3D8] leading-snug line-clamp-2">
                 {track.mood}
               </div>
             </button>
@@ -141,11 +141,11 @@ export const MusicEnvironmentPopover: React.FC<MusicEnvironmentPopoverProps> = (
       </div>
 
       {/* Independent Volume Controls + Speech Ducking Behavior */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-white/10 text-xs">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2.5 border-t border-[rgba(217,70,239,0.18)] text-xs">
         <label className="space-y-1">
-          <div className="flex justify-between text-[#8E9BB2]">
+          <div className="flex justify-between text-[#C7C3D8]">
             <span>Ambient Music</span>
-            <span className="font-mono-tabular text-[#22D3EE]">
+            <span className="font-mono-tabular text-[#E879F9]">
               {Math.round(musicVolume * 100)}%
             </span>
           </div>
@@ -161,9 +161,9 @@ export const MusicEnvironmentPopover: React.FC<MusicEnvironmentPopoverProps> = (
         </label>
 
         <label className="space-y-1">
-          <div className="flex justify-between text-[#8E9BB2]">
+          <div className="flex justify-between text-[#C7C3D8]">
             <span>EON Voice</span>
-            <span className="font-mono-tabular text-[#8B5CF6]">
+            <span className="font-mono-tabular text-[#A855F7]">
               {Math.round(voiceVolume * 100)}%
             </span>
           </div>
@@ -179,15 +179,15 @@ export const MusicEnvironmentPopover: React.FC<MusicEnvironmentPopoverProps> = (
         </label>
 
         <div className="space-y-1">
-          <div className="text-[#8E9BB2]">During EON Speech</div>
-          <div className="grid grid-cols-2 gap-1 bg-[#141827] p-0.5 rounded-md border border-white/10">
+          <div className="text-[#C7C3D8]">During EON Speech</div>
+          <div className="grid grid-cols-2 gap-1 bg-[#060609] p-0.5 rounded-md border border-white/10">
             <button
               type="button"
               onClick={() => onChangeDuckMode('duck')}
               className={`py-1 rounded text-[11px] font-medium transition-colors ${
                 duckMode === 'duck'
-                  ? 'bg-[#22D3EE]/20 text-[#22D3EE]'
-                  : 'text-[#8E9BB2] hover:text-[#F2F5FA]'
+                  ? 'bg-[#D946EF]/25 text-[#E879F9]'
+                  : 'text-[#B8B0CE] hover:text-[#F5F3FF]'
               }`}
             >
               Duck Low
@@ -197,8 +197,8 @@ export const MusicEnvironmentPopover: React.FC<MusicEnvironmentPopoverProps> = (
               onClick={() => onChangeDuckMode('pause')}
               className={`py-1 rounded text-[11px] font-medium transition-colors ${
                 duckMode === 'pause'
-                  ? 'bg-[#8B5CF6]/25 text-[#DDD6FE]'
-                  : 'text-[#8E9BB2] hover:text-[#F2F5FA]'
+                  ? 'bg-[#A855F7]/30 text-[#F5F3FF]'
+                  : 'text-[#B8B0CE] hover:text-[#F5F3FF]'
               }`}
             >
               Silence

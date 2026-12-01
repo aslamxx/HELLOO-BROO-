@@ -20,6 +20,11 @@ export interface AvatarExpressionOutput {
   rimIntensity: number;
   scanSpeed: number;
   eyeIntensity: number;
+  speechEnergy: number;
+  syllablePulse: number;
+  nodImpulse: number;
+  torsoLean: number;
+  bodySway: number;
 }
 
 function expDamp(current: number, target: number, lambda: number, dt: number): number {
@@ -47,10 +52,17 @@ export class AvatarVoiceDriver {
     rimIntensity: 0.58,
     scanSpeed: 0.5,
     eyeIntensity: 1.0,
+    speechEnergy: 0,
+    syllablePulse: 0,
+    nodImpulse: 0,
+    torsoLean: 0,
+    bodySway: 0,
   };
 
   private nextBlinkAt = 2.6;
   private blinkTimer = 0;
+  private prevVocalEnv = 0;
+  private cadencePhase = 0;
 
   update(
     dt: number,
@@ -78,10 +90,27 @@ export class AvatarVoiceDriver {
       }
     }
 
-    // Real audio FFT-driven viseme approximations (strictly zero fake lip timers)
+    // Real audio FFT-driven speech envelope & viseme approximations (zero fake timers)
     const isSpeaking = state === 'speaking' || (state === 'high_energy' && spectrum.agent > 0.025);
     const agentEnergy = Math.min(1, spectrum.agent * gain);
     const micEnergy = Math.min(1, spectrum.mic * gain);
+    const rawVocalEnv = isSpeaking
+      ? Math.min(
+          1,
+          (spectrum.agentMid * 0.72 + spectrum.agentBass * 0.42 + spectrum.agentTreble * 0.28) *
+            gain *
+            1.38
+        )
+      : 0;
+
+    // Real FFT syllable peak transient detector for rhythmic nods & vocal rim pulses
+    const vocalDelta = Math.max(0, rawVocalEnv - this.prevVocalEnv);
+    this.prevVocalEnv = expDamp(this.prevVocalEnv, rawVocalEnv, 12, safeDt);
+    const rawSyllablePulse = isSpeaking
+      ? Math.min(1, vocalDelta * 5.2 + rawVocalEnv * 0.42)
+      : state === 'listening'
+        ? Math.min(0.45, micEnergy * 0.45)
+        : 0;
 
     const rawJaw = isSpeaking
       ? Math.min(1, (spectrum.agentMid * 0.85 + spectrum.agentBass * 0.55) * gain * 1.45)
@@ -112,6 +141,11 @@ export class AvatarVoiceDriver {
         ? Math.min(0.45, (0.09 - rawJaw) * 4.5)
         : 0;
 
+    const motionScale = reducedMotion ? 0.18 : 1.0;
+
+    // Advance expressive phrasing cadence smoothly according to real speaking energy
+    this.cadencePhase += safeDt * (isSpeaking ? 1.65 + rawVocalEnv * 4.4 : 0.72) * motionScale;
+
     let targetBrow = 0.06;
     let targetSmile = 0.12;
     let targetPitch = 0;
@@ -121,68 +155,94 @@ export class AvatarVoiceDriver {
     let targetRim = 0.58;
     let targetScan = 0.45;
     let targetEye = 1.05;
-
-    const motionScale = reducedMotion ? 0.18 : 1.0;
+    let targetNod = 0;
+    let targetTorsoLean = 0;
+    let targetBodySway = Math.sin(elapsed * 0.56) * 0.011 * motionScale;
 
     if (state === 'idle') {
-      targetPitch = Math.sin(elapsed * 0.42) * 0.032 * motionScale;
-      targetYaw = Math.sin(elapsed * 0.27) * 0.055 * motionScale;
-      targetRoll = Math.cos(elapsed * 0.31) * 0.018 * motionScale;
+      targetPitch = Math.sin(elapsed * 0.42) * 0.028 * motionScale;
+      targetYaw = Math.sin(elapsed * 0.27) * 0.052 * motionScale;
+      targetRoll = Math.cos(elapsed * 0.31) * 0.016 * motionScale;
       targetBrow = 0.06 + Math.sin(elapsed * 0.5) * 0.02 * motionScale;
       targetSmile = 0.14;
       targetEnergy = 0.24;
       targetRim = 0.58 + (Math.sin(elapsed * 1.15) * 0.5 + 0.5) * 0.14;
       targetScan = 0.42;
       targetEye = 1.05;
+      targetNod = Math.sin(elapsed * 0.48) * 0.006 * motionScale;
+      targetTorsoLean = Math.sin(elapsed * 0.38) * 0.005 * motionScale;
     } else if (state === 'listening') {
       // Attentive slight forward tilt & heightened acoustic responsiveness
-      targetPitch = (0.045 + micEnergy * 0.035) * motionScale;
-      targetYaw = Math.sin(elapsed * 0.55) * 0.035 * motionScale;
-      targetRoll = (0.032 + micEnergy * 0.02) * motionScale;
+      targetPitch = (0.036 + micEnergy * 0.028) * motionScale;
+      targetYaw = Math.sin(elapsed * 0.52) * 0.034 * motionScale;
+      targetRoll = (0.026 + micEnergy * 0.016) * motionScale;
       targetBrow = Math.min(0.75, 0.22 + micEnergy * 0.48);
       targetSmile = 0.18;
       targetEnergy = 0.48 + micEnergy * 0.52;
       targetRim = 0.88 + micEnergy * 0.65;
       targetScan = 0.72 + micEnergy * 0.5;
       targetEye = 1.25 + micEnergy * 0.45;
+      targetNod = (0.008 + micEnergy * 0.016) * motionScale;
+      targetTorsoLean = (0.014 + micEnergy * 0.012) * motionScale;
+      targetBodySway = (Math.sin(elapsed * 0.64) * 0.009 + micEnergy * 0.008) * motionScale;
     } else if (state === 'thinking') {
       // Contemplative upward gaze + rapid internal neural pathway current
-      targetPitch = -0.055 * motionScale;
-      targetYaw = Math.sin(elapsed * 0.65) * 0.085 * motionScale;
-      targetRoll = -0.025 * motionScale;
+      targetPitch = -0.044 * motionScale;
+      targetYaw = Math.sin(elapsed * 0.62) * 0.075 * motionScale;
+      targetRoll = -0.022 * motionScale;
       targetBrow = 0.32;
       targetSmile = 0.05;
       targetEnergy = 0.72;
       targetRim = 1.08 + Math.sin(elapsed * 3.1) * 0.16;
       targetScan = 1.35;
       targetEye = 1.45;
+      targetNod = -0.012 * motionScale;
+      targetTorsoLean = -0.009 * motionScale;
+      targetBodySway = Math.sin(elapsed * 0.46) * 0.013 * motionScale;
     } else if (state === 'speaking') {
-      targetPitch = (Math.sin(elapsed * 1.15) * 0.025 - rawJaw * 0.03) * motionScale;
-      targetYaw = Math.sin(elapsed * 0.72) * 0.06 * motionScale;
-      targetRoll = Math.cos(elapsed * 0.85) * 0.025 * motionScale;
+      // Expressive cadence-synced nods, subtle chin tilts, micro-turns & upper-torso emphasis
+      const cadenceNod = Math.sin(this.cadencePhase) * 0.015 * (0.35 + rawVocalEnv * 0.65);
+      const trebleChinLift = -Math.min(1, spectrum.agentTreble * gain * 1.2) * 0.014;
+      targetPitch = (Math.sin(elapsed * 0.95) * 0.016 + trebleChinLift) * motionScale;
+      targetYaw =
+        (Math.sin(elapsed * 0.68) * 0.048 + Math.sin(this.cadencePhase * 0.52) * 0.032 * rawVocalEnv) *
+        motionScale;
+      targetRoll =
+        (Math.cos(elapsed * 0.78) * 0.018 + Math.cos(this.cadencePhase * 0.62) * 0.015 * rawVocalEnv) *
+        motionScale;
       targetBrow = Math.min(0.85, 0.14 + spectrum.agentTreble * gain * 0.65);
       targetSmile = Math.min(0.65, 0.16 + spectrum.agentMid * gain * 0.28);
       targetEnergy = 0.58 + agentEnergy * 0.55;
-      targetRim = 0.96 + agentEnergy * 0.82;
+      targetRim = 0.96 + agentEnergy * 0.85 + rawSyllablePulse * 0.28;
       targetScan = 0.9 + agentEnergy * 0.65;
       targetEye = 1.35 + agentEnergy * 0.55;
+      targetNod = (cadenceNod + rawSyllablePulse * 0.024 + trebleChinLift * 0.5) * motionScale;
+      targetTorsoLean = (0.014 + rawVocalEnv * 0.02 + rawSyllablePulse * 0.014) * motionScale;
+      targetBodySway =
+        (Math.sin(elapsed * 0.66) * 0.011 + Math.cos(this.cadencePhase * 0.58) * 0.014 * rawVocalEnv) *
+        motionScale;
     } else if (state === 'high_energy') {
       const peak = Math.max(agentEnergy, micEnergy, 0.72);
-      targetPitch = (-0.02 + Math.sin(elapsed * 1.6) * 0.04) * motionScale;
-      targetYaw = Math.sin(elapsed * 0.95) * 0.08 * motionScale;
-      targetRoll = Math.cos(elapsed * 1.1) * 0.035 * motionScale;
+      targetPitch = (-0.016 + Math.sin(elapsed * 1.45) * 0.028) * motionScale;
+      targetYaw = Math.sin(elapsed * 0.92) * 0.072 * motionScale;
+      targetRoll = Math.cos(elapsed * 1.05) * 0.028 * motionScale;
       targetBrow = Math.min(1, 0.35 + peak * 0.5);
       targetSmile = 0.28;
       targetEnergy = 0.92 + peak * 0.35;
       targetRim = 1.35 + peak * 0.55;
       targetScan = 1.65;
       targetEye = 1.75;
+      targetNod = (Math.sin(this.cadencePhase * 1.15) * 0.02 + rawSyllablePulse * 0.026) * motionScale;
+      targetTorsoLean = (0.018 + peak * 0.018) * motionScale;
+      targetBodySway = Math.sin(elapsed * 0.88) * 0.018 * motionScale;
     }
 
     // Fast attack for speech articulation, natural decay
     const jawLambda = rawJaw > this.current.jawOpen ? 26 : 15;
     const wideLambda = rawWide > this.current.mouthWide ? 22 : 13;
     const funnelLambda = rawFunnel > this.current.mouthFunnel ? 20 : 12;
+    const pulseLambda = rawSyllablePulse > this.current.syllablePulse ? 24 : 9.5;
+    const speechLambda = rawVocalEnv > this.current.speechEnergy ? 16 : 7.5;
 
     this.current.jawOpen = expDamp(this.current.jawOpen, rawJaw, jawLambda, safeDt);
     this.current.mouthWide = expDamp(this.current.mouthWide, rawWide, wideLambda, safeDt);
@@ -204,6 +264,17 @@ export class AvatarVoiceDriver {
     this.current.rimIntensity = expDamp(this.current.rimIntensity, targetRim, 7.5, safeDt);
     this.current.scanSpeed = expDamp(this.current.scanSpeed, targetScan, 6.0, safeDt);
     this.current.eyeIntensity = expDamp(this.current.eyeIntensity, targetEye, 8.0, safeDt);
+
+    this.current.speechEnergy = expDamp(this.current.speechEnergy, rawVocalEnv, speechLambda, safeDt);
+    this.current.syllablePulse = expDamp(
+      this.current.syllablePulse,
+      rawSyllablePulse,
+      pulseLambda,
+      safeDt
+    );
+    this.current.nodImpulse = expDamp(this.current.nodImpulse, targetNod, 9.5, safeDt);
+    this.current.torsoLean = expDamp(this.current.torsoLean, targetTorsoLean, 6.2, safeDt);
+    this.current.bodySway = expDamp(this.current.bodySway, targetBodySway, 4.8, safeDt);
 
     return this.current;
   }

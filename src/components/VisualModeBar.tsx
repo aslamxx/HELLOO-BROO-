@@ -33,18 +33,21 @@ export const VisualModeBar: React.FC<VisualModeBarProps> = ({
   const activeDef = VISUAL_MODES.find((m) => m.id === activeMode) || VISUAL_MODES[0];
 
   return (
-    <div className="pointer-events-auto mb-2.5 w-full max-w-[760px] rounded-xl bg-[#0C0E18] border border-[#8B5CF6]/35 p-4 shadow-2xl space-y-3.5">
+    <div className="pointer-events-auto mb-2.5 w-full max-w-[760px] rounded-xl uai-panel-strong p-4 space-y-3.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <Layers className="w-4 h-4 text-[#8B5CF6]" />
+        <div className="flex items-center gap-2.5">
+          <Layers className="w-4 h-4 text-[#E879F9]" />
           <div>
-            <h3 className="font-display text-sm font-semibold text-[#F2F5FA]">
-              Content-Aware Spatial Modes & Cosmic Events
+            <div className="font-mono text-[10px] tracking-[0.2em] uppercase text-[#E879F9]">
+              [ SPATIAL MODES ]
+            </div>
+            <h3 className="font-display text-sm font-semibold text-[#F5F3FF]">
+              Visual Modes &amp; Cosmic Events
             </h3>
-            <p className="text-[11px] text-[#8E9BB2]">
-              Active layer: <span className="text-[#22D3EE] font-medium">{activeDef.label}</span>
+            <p className="text-[11px] text-[#C7C3D8]">
+              Active: <span className="text-[#E879F9] font-medium">{activeDef.label}</span>
               {' · '}
-              <span className="font-mono text-[10px] text-[#C2CCE0]">{activeDef.dataBasis}</span>
+              <span className="font-mono text-[10px] text-[#B8B0CE]">{activeDef.dataBasis}</span>
             </p>
           </div>
         </div>
@@ -52,7 +55,7 @@ export const VisualModeBar: React.FC<VisualModeBarProps> = ({
           type="button"
           onClick={onClose}
           aria-label="Close Visual Modes"
-          className="h-8 w-8 rounded-md border border-white/10 bg-[#141827] text-[#8E9BB2] hover:text-[#F2F5FA] flex items-center justify-center"
+          className="h-8 w-8 rounded-md border border-[rgba(217,70,239,0.22)] bg-[#060609]/80 text-[#B8B0CE] hover:border-[#E879F9] hover:text-[#E879F9] flex items-center justify-center transition-colors"
         >
           <X className="w-3.5 h-3.5" />
         </button>
@@ -69,12 +72,12 @@ export const VisualModeBar: React.FC<VisualModeBarProps> = ({
               onClick={() => onSelectMode(mode.id)}
               className={`rounded-lg border p-2.5 text-left transition-colors ${
                 selected
-                  ? 'border-[#22D3EE] bg-[#172038]'
-                  : 'border-white/10 bg-[#141827] hover:border-white/25'
+                  ? 'border-[#E879F9] bg-[#241338]'
+                  : 'border-white/10 bg-[#0B0B11] hover:border-[#E879F9]/50'
               }`}
             >
               <div className="flex items-center justify-between gap-1.5">
-                <span className="text-xs font-semibold text-[#F2F5FA] truncate">
+                <span className="text-xs font-semibold text-[#F5F3FF] truncate">
                   {mode.shortLabel}
                 </span>
                 <span
@@ -82,7 +85,7 @@ export const VisualModeBar: React.FC<VisualModeBarProps> = ({
                   style={{ backgroundColor: mode.primaryHex }}
                 />
               </div>
-              <div className="mt-1 text-[10px] text-[#8E9BB2] leading-snug line-clamp-2">
+              <div className="mt-1 text-[10px] text-[#C7C3D8] leading-snug line-clamp-2">
                 {mode.tagline}
               </div>
             </button>
@@ -90,13 +93,13 @@ export const VisualModeBar: React.FC<VisualModeBarProps> = ({
         })}
       </div>
 
-      {/* Dynamic Cosmic Events Manual Trigger Strip (supplements autonomous randomized scheduler) */}
-      <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-white/10">
-        <div className="flex items-center gap-1.5 text-[11px] text-[#8E9BB2]">
-          <Orbit className="w-3.5 h-3.5 text-[#22D3EE]" />
-          <span>Cosmic Phenomena</span>
+      {/* Dynamic Cosmic Events Manual Trigger Strip */}
+      <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-[rgba(217,70,239,0.18)]">
+        <div className="flex items-center gap-1.5 font-mono text-[10px] tracking-[0.14em] uppercase text-[#C7C3D8]">
+          <Orbit className="w-3.5 h-3.5 text-[#E879F9]" />
+          <span>Cosmic FX</span>
           {lastCosmicEvent && (
-            <span className="font-mono text-[10px] text-[#22D3EE]">· {lastCosmicEvent}</span>
+            <span className="text-[#E879F9]">· {lastCosmicEvent}</span>
           )}
         </div>
 
@@ -106,7 +109,7 @@ export const VisualModeBar: React.FC<VisualModeBarProps> = ({
               key={ev.id}
               type="button"
               onClick={() => onTriggerCosmicEvent(ev.id)}
-              className="px-2.5 py-1 rounded-md bg-[#141827] hover:bg-[#1E243B] border border-white/12 hover:border-[#22D3EE]/50 text-[11px] font-medium text-[#F2F5FA] transition-colors whitespace-nowrap"
+              className="px-2.5 py-1 rounded-md bg-[#060609]/80 hover:bg-[#1B1329] border border-[rgba(217,70,239,0.2)] hover:border-[#E879F9] text-[11px] font-medium text-[#F5F3FF] transition-colors whitespace-nowrap"
             >
               {ev.label}
             </button>
@@ -114,7 +117,7 @@ export const VisualModeBar: React.FC<VisualModeBarProps> = ({
           <button
             type="button"
             onClick={() => onTriggerCosmicEvent()}
-            className="px-2.5 py-1 rounded-md bg-[#8B5CF6]/20 hover:bg-[#8B5CF6]/35 border border-[#8B5CF6]/50 text-[11px] font-semibold text-[#DDD6FE] flex items-center gap-1 transition-colors whitespace-nowrap"
+            className="px-2.5 py-1 rounded-md uai-btn-primary text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap"
           >
             <Sparkles className="w-3 h-3" />
             Random

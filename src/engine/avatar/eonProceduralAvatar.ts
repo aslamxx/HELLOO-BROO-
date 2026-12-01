@@ -10,6 +10,7 @@ export interface EonAvatarHandle {
   addManualRotation: (deltaYaw: number, deltaPitch?: number) => void;
   resetPose: () => void;
   getNeuralAnchors?: (out: THREE.Vector3[]) => number;
+  getAvatarBounds?: (out: THREE.Box3) => THREE.Box3;
   update: (
     dt: number,
     elapsed: number,

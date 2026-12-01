@@ -91,7 +91,7 @@ export class SelectiveBloomPipeline {
   private bloomEnabled: boolean;
   private motionBlurEnabled: boolean;
   private isSoftwareGl: boolean;
-  private baseBloomStrength = 0.58;
+  private baseBloomStrength = 0.32;
   private smoothedEnergy = 0;
 
   constructor(
@@ -132,9 +132,9 @@ export class SelectiveBloomPipeline {
 
       const bloomPass = new UnrealBloomPass(
         new THREE.Vector2(w, h),
-        this.baseBloomStrength, // lush holographic glow without washing out EON's face
-        0.62, // wide, silky atmospheric halo connecting particles + filaments + backdrop
-        0.74 // selective luminance threshold targeting glowing energy, cores & particles
+        this.baseBloomStrength, // refined optical glow that keeps VEXARIA's face and textures razor-sharp
+        0.46, // tighter halo so bloom never fogs over the avatar's face
+        0.98 // strict HDR threshold: only emissive > 1.0 energy, orbs & particles bloom
       );
       bloomPass.enabled = this.bloomEnabled;
 
@@ -176,8 +176,8 @@ export class SelectiveBloomPipeline {
     if (!this.bloomPass || !this.bloomEnabled) return;
     const target = THREE.MathUtils.clamp(audioEnergy, 0, 1);
     this.smoothedEnergy += (target - this.smoothedEnergy) * Math.min(1, dt * 6);
-    this.bloomPass.strength = this.baseBloomStrength + this.smoothedEnergy * 0.24;
-    this.bloomPass.radius = 0.62 + this.smoothedEnergy * 0.12;
+    this.bloomPass.strength = this.baseBloomStrength + this.smoothedEnergy * 0.14;
+    this.bloomPass.radius = 0.46 + this.smoothedEnergy * 0.08;
   }
 
   setMotionBlurVelocity(vx: number, vy: number, zoomVel: number, intensity = 1.0) {

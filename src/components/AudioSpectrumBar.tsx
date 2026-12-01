@@ -46,7 +46,7 @@ export const AudioSpectrumBar: React.FC<AudioSpectrumBarProps> = ({
     >
       {Array.from({ length: 16 }).map((_, idx) => {
         const color =
-          idx < 6 ? '#22D3EE' : idx < 12 ? '#8B5CF6' : '#E040A0';
+          idx < 6 ? '#A855F7' : idx < 11 ? '#D946EF' : '#E879F9';
         return (
           <div
             key={idx}
@@ -57,7 +57,7 @@ export const AudioSpectrumBar: React.FC<AudioSpectrumBarProps> = ({
             style={{
               backgroundColor: color,
               transform: 'scaleY(0.14)',
-              opacity: active ? 0.92 : 0.3,
+              opacity: active ? 0.94 : 0.3,
             }}
           />
         );

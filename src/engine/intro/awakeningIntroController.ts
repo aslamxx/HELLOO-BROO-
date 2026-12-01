@@ -37,8 +37,11 @@ function easeOutCubic(t: number): number {
 
 /**
  * Deterministic 7-second live Three.js EON Awakening choreography running inside
- * the single WebGLRenderer loop — transitions seamlessly into HybridCameraController
- * at hero framing (0, 2.68, 6.25) -> (0, 2.38, 0) with zero visual jump.
+ * the single WebGLRenderer loop — dynamically calibrates its pan-in from the
+ * mounted avatar's world Box3 so the lookAt target locks onto ~82% of her total
+ * bounding height (upper chest / face) and stops at a safe framing distance
+ * where her head, shoulders, and upper torso stay clearly centered with zero
+ * clipping and zero visual jump on handoff to HybridCameraController.
  */
 export class AwakeningIntroController {
   private active = false;
@@ -46,15 +49,70 @@ export class AwakeningIntroController {
   private duration = 7.0;
   private greetingDispatched = false;
 
-  private readonly startCamPos = new THREE.Vector3(0.45, 4.25, 13.4);
-  private readonly midCamPos = new THREE.Vector3(-0.62, 2.95, 8.4);
-  private readonly heroCamPos = new THREE.Vector3(0, 2.46, 5.72);
+  // Defaults match VEXARIA's normalized 4.48u full-body proportions until calibrated by live Box3
+  private readonly startCamPos = new THREE.Vector3(0.45, 4.18, 9.8);
+  private readonly midCamPos = new THREE.Vector3(-0.48, 3.92, 5.55);
+  private readonly heroCamPos = new THREE.Vector3(0, 3.86, 2.94);
 
-  private readonly startTarget = new THREE.Vector3(0, 2.45, -1.2);
-  private readonly heroTarget = new THREE.Vector3(0, 2.34, 0);
+  private readonly startTarget = new THREE.Vector3(0, 3.22, 0);
+  private readonly heroTarget = new THREE.Vector3(0, 3.84, 0);
 
-  private readonly camPosOut = new THREE.Vector3(0, 2.46, 5.72);
-  private readonly camTargetOut = new THREE.Vector3(0, 2.34, 0);
+  private readonly camPosOut = new THREE.Vector3(0, 3.86, 2.94);
+  private readonly camTargetOut = new THREE.Vector3(0, 3.84, 0);
+
+  // Pre-allocated scratch vectors for zero-GC Box3 calibration
+  private readonly boundsSize = new THREE.Vector3();
+  private readonly boundsCenter = new THREE.Vector3();
+
+  calibrateFromAvatarBounds(box: THREE.Box3, fovDeg = 46, aspect = 16 / 9) {
+    if (box.isEmpty()) return;
+    box.getSize(this.boundsSize);
+    box.getCenter(this.boundsCenter);
+
+    const h = Math.max(0.5, this.boundsSize.y);
+    const w = Math.max(0.4, this.boundsSize.x);
+    const d = Math.max(0.3, this.boundsSize.z);
+
+    // Lock lookAt target precisely onto upper chest / face height (~82% of total bounding height)
+    const focusY = box.min.y + h * 0.82;
+    const cx = this.boundsCenter.x;
+    const cz = this.boundsCenter.z;
+
+    // Compute safe portrait framing distance so head (100% height + clean headroom),
+    // shoulders, and upper torso stay centered and never clip the front of the mesh
+    const halfTanV = Math.tan(THREE.MathUtils.degToRad(Math.max(20, Math.min(85, fovDeg)) * 0.5));
+    const safeAspect = Math.max(0.5, Math.min(2.6, aspect || 16 / 9));
+    const halfTanH = halfTanV * safeAspect;
+
+    // 0.275 * h above & below focusY cleanly frames crown (0.18 * h above) with headroom + upper torso below
+    const distForHeight = (h * 0.275) / Math.max(0.15, halfTanV);
+    const distForWidth = Math.max(w * 0.58, h * 0.175) / Math.max(0.15, halfTanH);
+    const minSafeClearance = d * 0.5 + Math.max(1.48, h * 0.34);
+    const safePortraitDist = Math.max(distForHeight, distForWidth, minSafeClearance);
+
+    // Keep camera height gently aligned with focusY and strictly below the crown (never panning above her head)
+    const maxSafeStartY = Math.min(box.max.y - h * 0.04, focusY + h * 0.085);
+
+    this.heroTarget.set(cx, focusY, cz);
+    this.startTarget.set(cx, box.min.y + h * 0.68, cz);
+
+    this.heroCamPos.set(cx, focusY + h * 0.006, cz + safePortraitDist);
+    this.midCamPos.set(
+      cx - Math.min(0.52, w * 0.34),
+      Math.min(maxSafeStartY, focusY + h * 0.025),
+      cz + safePortraitDist + Math.max(2.4, h * 0.58)
+    );
+    this.startCamPos.set(
+      cx + Math.min(0.46, w * 0.3),
+      maxSafeStartY,
+      cz + safePortraitDist + Math.max(6.2, h * 1.52)
+    );
+
+    if (!this.active) {
+      this.camPosOut.copy(this.heroCamPos);
+      this.camTargetOut.copy(this.heroTarget);
+    }
+  }
 
   start(reducedMotion: boolean) {
     this.active = true;

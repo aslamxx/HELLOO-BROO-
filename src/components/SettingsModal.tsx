@@ -87,27 +87,33 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#05060B]/82 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#060609]/84 p-4"
       role="dialog"
       aria-modal="true"
       aria-label="HELLO EON Settings"
     >
-      <div className="flex max-h-[88dvh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-[#22D3EE]/30 bg-[#0C0E18] text-[#F2F5FA] shadow-[0_24px_80px_rgba(0,0,0,0.75)]">
+      <div className="flex max-h-[88dvh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl uai-panel-strong text-[#F5F3FF]">
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-white/10 px-5 py-4">
+        <div
+          className="flex items-center justify-between border-b border-[rgba(217,70,239,0.2)] px-5 py-4"
+          style={{
+            background:
+              'radial-gradient(52% 130% at 0% 0%, rgba(76, 29, 149, 0.34) 0%, rgba(17, 17, 24, 0) 72%)',
+          }}
+        >
           <div>
-            <div className="text-[10px] font-mono uppercase tracking-[0.2em] text-[#22D3EE]">
-              HELLO EON · Configuration
+            <div className="text-[10px] font-mono uppercase tracking-[0.22em] text-[#E879F9]">
+              [ SYSTEM CONFIG ]
             </div>
-            <h2 className="mt-0.5 text-base font-semibold tracking-wide">
-              Voice, Avatar & Spatial Engine
+            <h2 className="mt-0.5 font-display text-base font-semibold tracking-wide text-[#F5F3FF]">
+              Voice, Avatar &amp; Spatial Engine
             </h2>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close settings"
-            className="rounded-lg border border-white/12 p-1.5 text-[#8E9BB2] transition hover:border-[#22D3EE]/40 hover:text-white"
+            className="rounded-lg border border-[rgba(217,70,239,0.24)] bg-[#060609]/80 p-1.5 text-[#B8B0CE] transition hover:border-[#E879F9] hover:text-[#E879F9]"
           >
             <X className="h-4 w-4" />
           </button>
@@ -118,18 +124,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           {/* 1. EON Voice & Acoustics */}
           <section className="space-y-3">
             <div className="flex items-center justify-between">
-              <h3 className="flex items-center gap-2 text-xs font-mono uppercase tracking-[0.16em] text-[#22D3EE]">
+              <h3 className="flex items-center gap-2 text-xs font-mono uppercase tracking-[0.16em] text-[#E879F9]">
                 <Volume2 className="h-3.5 w-3.5" />
-                EON Voice Profile
+                Voice Profile
               </h3>
               <button
                 type="button"
                 disabled={isTestingVoice}
                 onClick={() => onTestVoice(settings.voiceName)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#22D3EE]/45 bg-[#22D3EE]/12 px-3 py-1 text-xs font-medium text-[#22D3EE] transition hover:bg-[#22D3EE]/22 disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 rounded-lg uai-btn-primary px-3 py-1 text-xs font-semibold disabled:opacity-50"
               >
                 <Sparkles className="h-3 w-3" />
-                {isTestingVoice ? 'Synthesizing...' : 'Test EON Voice'}
+                {isTestingVoice ? 'Synthesizing...' : 'Test Voice'}
               </button>
             </div>
 
@@ -143,12 +149,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     onClick={() => onUpdateSettings({ voiceName: v.id })}
                     className={`rounded-xl border px-3 py-2.5 text-left transition ${
                       selected
-                        ? 'border-[#22D3EE] bg-[#22D3EE]/12 text-white'
-                        : 'border-white/10 bg-[#141827]/75 text-[#C2CCE0] hover:border-white/25'
+                        ? 'border-[#E879F9] bg-[#241338] text-white'
+                        : 'border-white/10 bg-[#0B0B11] text-[#E4DFF2] hover:border-[#E879F9]/50'
                     }`}
                   >
                     <div className="text-xs font-semibold">{v.label}</div>
-                    <div className="mt-0.5 text-[11px] text-[#8E9BB2]">{v.character}</div>
+                    <div className="mt-0.5 text-[11px] text-[#C7C3D8]">{v.character}</div>
                   </button>
                 );
               })}
@@ -156,9 +162,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
             <div className="grid grid-cols-1 gap-4 pt-1 sm:grid-cols-2">
               <div>
-                <div className="flex items-center justify-between text-xs text-[#C2CCE0]">
+                <div className="flex items-center justify-between text-xs text-[#C7C3D8]">
                   <span>Voice Output Volume</span>
-                  <span className="font-mono text-[#22D3EE] tabular-nums">
+                  <span className="font-mono text-[#E879F9] tabular-nums">
                     {Math.round(settings.voiceVolume * 100)}%
                   </span>
                 </div>
@@ -176,9 +182,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
 
               <div>
-                <div className="flex items-center justify-between text-xs text-[#C2CCE0]">
+                <div className="flex items-center justify-between text-xs text-[#C7C3D8]">
                   <span>Audio FFT Reactivity</span>
-                  <span className="font-mono text-[#22D3EE] tabular-nums">
+                  <span className="font-mono text-[#E879F9] tabular-nums">
                     {settings.fftSensitivity.toFixed(2)}x
                   </span>
                 </div>
@@ -197,14 +203,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
 
             <div>
-              <label className="flex items-center gap-1.5 text-xs text-[#C2CCE0]">
-                <Mic className="h-3.5 w-3.5 text-[#8B5CF6]" />
+              <label className="flex items-center gap-1.5 text-xs text-[#C7C3D8]">
+                <Mic className="h-3.5 w-3.5 text-[#A855F7]" />
                 Microphone Input Device
               </label>
               <select
                 value={settings.micDeviceId}
                 onChange={(e) => onUpdateSettings({ micDeviceId: e.target.value })}
-                className="mt-1.5 w-full rounded-lg border border-white/12 bg-[#141827] px-3 py-2 text-xs text-[#F2F5FA] outline-none focus:border-[#22D3EE]"
+                className="mt-1.5 w-full rounded-lg border border-[rgba(217,70,239,0.22)] bg-[#060609] px-3 py-2 text-xs text-[#F5F3FF] outline-none focus:border-[#E879F9]"
               >
                 <option value="">System Default Microphone</option>
                 {micDevices.map((dev, idx) => (
@@ -217,18 +223,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </section>
 
           {/* 1B. Environment Ambient Music Engine */}
-          <section className="space-y-3 border-t border-white/10 pt-5">
+          <section className="space-y-3 border-t border-[rgba(217,70,239,0.18)] pt-5">
             <div className="flex items-center justify-between gap-2">
-              <h3 className="flex items-center gap-2 text-xs font-mono uppercase tracking-[0.16em] text-[#22D3EE]">
+              <h3 className="flex items-center gap-2 text-xs font-mono uppercase tracking-[0.16em] text-[#E879F9]">
                 <Music className="h-3.5 w-3.5" />
-                Ambient Soundscape Engine
+                Ambient Soundscape
               </h3>
-              <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-[#C2CCE0]">
+              <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-[#E4DFF2]">
                 <input
                   type="checkbox"
                   checked={settings.musicEnabled}
                   onChange={(e) => onUpdateSettings({ musicEnabled: e.target.checked })}
-                  className="h-3.5 w-3.5 accent-[#22D3EE]"
+                  className="h-3.5 w-3.5 accent-[#D946EF]"
                 />
                 Enabled
               </label>
@@ -249,12 +255,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     }
                     className={`rounded-xl border px-3 py-2 text-left transition ${
                       selected
-                        ? 'border-[#22D3EE] bg-[#22D3EE]/12 text-white'
-                        : 'border-white/10 bg-[#141827]/75 text-[#C2CCE0] hover:border-white/25'
+                        ? 'border-[#E879F9] bg-[#241338] text-white'
+                        : 'border-white/10 bg-[#0B0B11] text-[#E4DFF2] hover:border-[#E879F9]/50'
                     }`}
                   >
                     <div className="text-xs font-semibold">{track.name}</div>
-                    <div className="mt-0.5 text-[11px] text-[#8E9BB2]">{track.subtitle}</div>
+                    <div className="mt-0.5 text-[11px] text-[#C7C3D8]">{track.subtitle}</div>
                   </button>
                 );
               })}
@@ -262,9 +268,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
             <div className="grid grid-cols-1 gap-4 pt-1 sm:grid-cols-2">
               <div>
-                <div className="flex items-center justify-between text-xs text-[#C2CCE0]">
+                <div className="flex items-center justify-between text-xs text-[#C7C3D8]">
                   <span>Ambient Music Volume</span>
-                  <span className="font-mono text-[#22D3EE] tabular-nums">
+                  <span className="font-mono text-[#E879F9] tabular-nums">
                     {Math.round(settings.musicVolume * 100)}%
                   </span>
                 </div>
@@ -282,15 +288,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
 
               <div className="space-y-1.5">
-                <div className="text-xs text-[#C2CCE0]">Behavior During EON Speech</div>
+                <div className="text-xs text-[#C7C3D8]">Behavior During EON Speech</div>
                 <div className="grid grid-cols-2 gap-1.5">
                   <button
                     type="button"
                     onClick={() => onUpdateSettings({ musicDuckMode: 'duck' })}
                     className={`rounded-lg border py-1.5 text-xs font-medium transition ${
                       settings.musicDuckMode === 'duck'
-                        ? 'border-[#22D3EE] bg-[#22D3EE]/15 text-[#22D3EE]'
-                        : 'border-white/10 bg-[#141827] text-[#C2CCE0]'
+                        ? 'border-[#E879F9] bg-[#D946EF]/20 text-[#F5F3FF]'
+                        : 'border-white/10 bg-[#0B0B11] text-[#C7C3D8] hover:border-[#E879F9]/50'
                     }`}
                   >
                     Duck Low
@@ -300,8 +306,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     onClick={() => onUpdateSettings({ musicDuckMode: 'pause' })}
                     className={`rounded-lg border py-1.5 text-xs font-medium transition ${
                       settings.musicDuckMode === 'pause'
-                        ? 'border-[#8B5CF6] bg-[#8B5CF6]/20 text-[#DDD6FE]'
-                        : 'border-white/10 bg-[#141827] text-[#C2CCE0]'
+                        ? 'border-[#E879F9] bg-[#A855F7]/25 text-[#F5F3FF]'
+                        : 'border-white/10 bg-[#0B0B11] text-[#C7C3D8] hover:border-[#E879F9]/50'
                     }`}
                   >
                     Silence
@@ -312,18 +318,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </section>
 
           {/* 2. EON Holographic Avatar (.GLB / .GLTF Override) */}
-          <section className="space-y-3 border-t border-white/10 pt-5">
-            <h3 className="flex items-center gap-2 text-xs font-mono uppercase tracking-[0.16em] text-[#8B5CF6]">
+          <section className="space-y-3 border-t border-[rgba(217,70,239,0.18)] pt-5">
+            <h3 className="flex items-center gap-2 text-xs font-mono uppercase tracking-[0.16em] text-[#E879F9]">
               <Upload className="h-3.5 w-3.5" />
-              EON Synthetic Avatar Mesh
+              Avatar Mesh
             </h3>
-            <p className="text-xs leading-relaxed text-[#8E9BB2]">
+            <p className="text-xs leading-relaxed text-[#C7C3D8]">
               Active model:{' '}
-              <span className="font-medium text-[#F2F5FA]">
-                {customGlbName || 'EON Sculpted Procedural Hologram (Built-in)'}
+              <span className="font-medium text-[#F5F3FF]">
+                {customGlbName || 'VEXARIA — Primary 3D Avatar (Default)'}
               </span>
-              . You can optionally load a custom rigged <code className="text-[#22D3EE]">.glb</code> or{' '}
-              <code className="text-[#22D3EE]">.gltf</code> humanoid with ARKit/viseme morph targets.
+              . Optionally override with any custom <code className="text-[#E879F9]">.glb</code> or{' '}
+              <code className="text-[#E879F9]">.gltf</code> model.
             </p>
             <div className="flex flex-wrap items-center gap-2">
               <input
@@ -340,7 +346,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#8B5CF6]/50 bg-[#8B5CF6]/15 px-3 py-1.5 text-xs font-medium text-[#DDD6FE] transition hover:bg-[#8B5CF6]/25"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[rgba(217,70,239,0.38)] bg-[#A855F7]/18 px-3 py-1.5 text-xs font-medium text-[#F5F3FF] transition hover:border-[#E879F9] hover:bg-[#D946EF]/25"
               >
                 <Upload className="h-3.5 w-3.5" />
                 Load Custom .GLB / .GLTF
@@ -349,25 +355,25 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <button
                   type="button"
                   onClick={onResetGlb}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-[#141827] px-3 py-1.5 text-xs font-medium text-[#C2CCE0] transition hover:border-white/30 hover:text-white"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-[#0B0B11] px-3 py-1.5 text-xs font-medium text-[#E4DFF2] transition hover:border-[#E879F9] hover:text-white"
                 >
                   <RotateCcw className="h-3.5 w-3.5" />
-                  Restore EON Default
+                  Restore Default
                 </button>
               )}
             </div>
             {glbError && (
-              <div className="rounded-lg border border-[#E040A0]/40 bg-[#E040A0]/10 px-3 py-2 text-xs text-[#F9A8D4]">
+              <div className="rounded-lg border border-[#F43F5E]/40 bg-[#F43F5E]/10 px-3 py-2 text-xs text-[#FDA4AF]">
                 {glbError}
               </div>
             )}
           </section>
 
           {/* 3. Graphics, Selective Bloom & Accessibility */}
-          <section className="space-y-3 border-t border-white/10 pt-5">
-            <h3 className="flex items-center gap-2 text-xs font-mono uppercase tracking-[0.16em] text-[#22D3EE]">
+          <section className="space-y-3 border-t border-[rgba(217,70,239,0.18)] pt-5">
+            <h3 className="flex items-center gap-2 text-xs font-mono uppercase tracking-[0.16em] text-[#E879F9]">
               <Sliders className="h-3.5 w-3.5" />
-              Graphics & Accessibility
+              Graphics &amp; Accessibility
             </h3>
 
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -378,8 +384,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   onClick={() => onUpdateSettings({ graphicsTier: tier.id })}
                   className={`rounded-lg border px-2.5 py-2 text-xs font-medium transition ${
                     settings.graphicsTier === tier.id
-                      ? 'border-[#22D3EE] bg-[#22D3EE]/15 text-[#22D3EE]'
-                      : 'border-white/10 bg-[#141827] text-[#C2CCE0] hover:border-white/25'
+                      ? 'border-[#E879F9] bg-[#241338] text-[#F5F3FF]'
+                      : 'border-white/10 bg-[#0B0B11] text-[#C7C3D8] hover:border-[#E879F9]/50'
                   }`}
                 >
                   {tier.label}
@@ -388,58 +394,58 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
 
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              <label className="flex cursor-pointer items-center justify-between rounded-xl border border-white/10 bg-[#141827]/70 px-3.5 py-2.5">
-                <span className="text-xs text-[#E2E8F0]">Selective Hologram Bloom (GPU)</span>
+              <label className="flex cursor-pointer items-center justify-between rounded-xl border border-white/10 bg-[#0B0B11] px-3.5 py-2.5">
+                <span className="text-xs text-[#E4DFF2]">Selective Hologram Bloom (GPU)</span>
                 <input
                   type="checkbox"
                   checked={settings.bloomEnabled}
                   onChange={(e) => onUpdateSettings({ bloomEnabled: e.target.checked })}
-                  className="h-4 w-4 accent-[#22D3EE]"
+                  className="h-4 w-4 accent-[#D946EF]"
                 />
               </label>
 
-              <label className="flex cursor-pointer items-center justify-between rounded-xl border border-white/10 bg-[#141827]/70 px-3.5 py-2.5">
-                <span className="text-xs text-[#E2E8F0]">Camera Motion Blur (GPU)</span>
+              <label className="flex cursor-pointer items-center justify-between rounded-xl border border-white/10 bg-[#0B0B11] px-3.5 py-2.5">
+                <span className="text-xs text-[#E4DFF2]">Camera Motion Blur (GPU)</span>
                 <input
                   type="checkbox"
                   checked={settings.motionBlurEnabled}
                   onChange={(e) => onUpdateSettings({ motionBlurEnabled: e.target.checked })}
-                  className="h-4 w-4 accent-[#22D3EE]"
+                  className="h-4 w-4 accent-[#D946EF]"
                 />
               </label>
 
-              <label className="flex cursor-pointer items-center justify-between rounded-xl border border-white/10 bg-[#141827]/70 px-3.5 py-2.5">
-                <span className="flex items-center gap-1.5 text-xs text-[#E2E8F0]">
-                  <Eye className="h-3.5 w-3.5 text-[#8E9BB2]" />
+              <label className="flex cursor-pointer items-center justify-between rounded-xl border border-white/10 bg-[#0B0B11] px-3.5 py-2.5">
+                <span className="flex items-center gap-1.5 text-xs text-[#E4DFF2]">
+                  <Eye className="h-3.5 w-3.5 text-[#B8B0CE]" />
                   Reduced Motion
                 </span>
                 <input
                   type="checkbox"
                   checked={settings.reducedMotion}
                   onChange={(e) => onUpdateSettings({ reducedMotion: e.target.checked })}
-                  className="h-4 w-4 accent-[#22D3EE]"
+                  className="h-4 w-4 accent-[#D946EF]"
                 />
               </label>
 
-              <label className="flex cursor-pointer items-center justify-between rounded-xl border border-white/10 bg-[#141827]/70 px-3.5 py-2.5">
-                <span className="text-xs text-[#E2E8F0]">Cinematic Idle Camera Orbit</span>
+              <label className="flex cursor-pointer items-center justify-between rounded-xl border border-white/10 bg-[#0B0B11] px-3.5 py-2.5">
+                <span className="text-xs text-[#E4DFF2]">Cinematic Idle Camera Orbit</span>
                 <input
                   type="checkbox"
                   checked={settings.idleOrbit}
                   onChange={(e) => onUpdateSettings({ idleOrbit: e.target.checked })}
-                  className="h-4 w-4 accent-[#22D3EE]"
+                  className="h-4 w-4 accent-[#D946EF]"
                 />
               </label>
 
-              <label className="flex cursor-pointer items-center justify-between rounded-xl border border-white/10 bg-[#141827]/70 px-3.5 py-2.5">
-                <span className="text-xs text-[#E2E8F0]">Skip Awakening Intro on Launch</span>
+              <label className="flex cursor-pointer items-center justify-between rounded-xl border border-white/10 bg-[#0B0B11] px-3.5 py-2.5">
+                <span className="text-xs text-[#E4DFF2]">Skip Awakening Intro on Launch</span>
                 <input
                   type="checkbox"
                   checked={settings.skipIntroOnLaunch}
                   onChange={(e) =>
                     onUpdateSettings({ skipIntroOnLaunch: e.target.checked })
                   }
-                  className="h-4 w-4 accent-[#22D3EE]"
+                  className="h-4 w-4 accent-[#D946EF]"
                 />
               </label>
             </div>
@@ -451,19 +457,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   onClose();
                   onReplayIntro();
                 }}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#22D3EE]/40 bg-[#22D3EE]/12 px-3.5 py-2 text-xs font-medium text-[#22D3EE] transition hover:bg-[#22D3EE]/22"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[rgba(217,70,239,0.38)] bg-[#A855F7]/18 px-3.5 py-2 text-xs font-medium text-[#F5F3FF] transition hover:border-[#E879F9] hover:bg-[#D946EF]/25"
               >
-                <Play className="h-3.5 w-3.5" />
-                Replay 7s EON Awakening Intro
+                <Play className="h-3.5 w-3.5 text-[#E879F9]" />
+                Replay Awakening Intro
               </button>
             </div>
           </section>
 
           {/* 4. Collaborative Room Identity */}
-          <section className="space-y-2.5 border-t border-white/10 pt-5">
-            <h3 className="flex items-center gap-2 text-xs font-mono uppercase tracking-[0.16em] text-[#E040A0]">
+          <section className="space-y-2.5 border-t border-[rgba(217,70,239,0.18)] pt-5">
+            <h3 className="flex items-center gap-2 text-xs font-mono uppercase tracking-[0.16em] text-[#E879F9]">
               <User className="h-3.5 w-3.5" />
-              Collaborative Space Handle
+              Space Handle
             </h3>
             <div className="flex gap-2">
               <input
@@ -476,12 +482,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   if (e.key === 'Enter') commitHandle();
                 }}
                 placeholder="Explorer"
-                className="flex-1 rounded-lg border border-white/12 bg-[#141827] px-3 py-2 text-xs text-white outline-none focus:border-[#22D3EE]"
+                className="flex-1 rounded-lg border border-[rgba(217,70,239,0.22)] bg-[#060609] px-3 py-2 text-xs text-white outline-none focus:border-[#E879F9]"
               />
               <button
                 type="button"
                 onClick={commitHandle}
-                className="rounded-lg border border-[#22D3EE]/40 bg-[#22D3EE]/12 px-3.5 py-2 text-xs font-medium text-[#22D3EE] transition hover:bg-[#22D3EE]/22"
+                className="rounded-lg uai-btn-primary px-3.5 py-2 text-xs font-semibold"
               >
                 Save Handle
               </button>

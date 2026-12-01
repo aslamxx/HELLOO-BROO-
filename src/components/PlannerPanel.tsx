@@ -322,18 +322,27 @@ export const PlannerPanel: React.FC<PlannerPanelProps> = ({
   };
 
   return (
-    <div className="absolute inset-y-4 left-4 z-30 w-[calc(100%-2rem)] max-w-[560px] rounded-xl bg-[#0C0E18] border border-[#10B981]/35 shadow-2xl flex flex-col overflow-hidden">
+    <div className="absolute inset-y-4 left-4 z-30 w-[calc(100%-2rem)] max-w-[560px] rounded-xl uai-panel-strong flex flex-col overflow-hidden">
       {/* Header */}
-      <div className="px-5 py-4 border-b border-white/10 flex items-center justify-between gap-3">
+      <div
+        className="px-5 py-4 border-b border-[rgba(217,70,239,0.2)] flex items-center justify-between gap-3"
+        style={{
+          background:
+            'radial-gradient(60% 130% at 0% 0%, rgba(76, 29, 149, 0.34) 0%, rgba(17, 17, 24, 0) 72%)',
+        }}
+      >
         <div>
-          <h2 className="font-display text-lg font-semibold text-[#F2F5FA] flex items-center gap-2">
-            <Table2 className="w-5 h-5 text-[#10B981]" />
+          <div className="font-mono text-[10px] tracking-[0.2em] uppercase text-[#E879F9]">
+            [ SHEETS LOG ]
+          </div>
+          <h2 className="font-display text-lg font-semibold text-[#F5F3FF] flex items-center gap-2 mt-0.5">
+            <Table2 className="w-5 h-5 text-[#E879F9]" />
             Daily Tasks &amp; Google Sheets
           </h2>
-          <p className="text-xs text-[#9AA6BD] mt-0.5">
+          <p className="text-xs text-[#C7C3D8] mt-0.5">
             {googleConnected
-              ? `Connected to Google Sheets, Tasks & Calendar · ${user?.email || 'Signed in'}`
-              : 'Sign in with Google to save your daily tasks directly to Google Sheets'}
+              ? `Synced with Google Workspace · ${user?.email || 'Signed in'}`
+              : 'Connect Google to save tasks directly to Sheets'}
           </p>
         </div>
         <button
@@ -341,18 +350,18 @@ export const PlannerPanel: React.FC<PlannerPanelProps> = ({
           onClick={onClose}
           aria-label="Close Daily Tasks Panel"
           title="Close"
-          className="p-1.5 rounded-md text-[#8E9BB2] hover:text-[#F2F5FA] hover:bg-[#141827]"
+          className="p-1.5 rounded-md text-[#B8B0CE] hover:text-[#E879F9] hover:bg-[#1B1329] transition-colors"
         >
           <X className="w-4 h-4" />
         </button>
       </div>
 
       {/* Google Workspace Auth Strip */}
-      <div className="px-5 py-3 bg-[#101424] border-b border-white/10 flex flex-wrap items-center justify-between gap-3">
+      <div className="px-5 py-3 bg-[#0B0B11] border-b border-[rgba(217,70,239,0.16)] flex flex-wrap items-center justify-between gap-3">
         {!googleConnected ? (
           <>
-            <div className="text-xs text-[#B6C2D6] max-w-[270px] leading-snug">
-              Connect Google once to log tasks to Google Sheets, check off Google Tasks, and view your Calendar.
+            <div className="text-xs text-[#C7C3D8] max-w-[270px] leading-snug">
+              Connect Google once to sync Sheets, Tasks, and Calendar.
             </div>
             <button
               type="button"
@@ -393,8 +402,8 @@ export const PlannerPanel: React.FC<PlannerPanelProps> = ({
           </>
         ) : (
           <>
-            <div className="text-xs text-[#F2F5FA] font-medium">
-              Google Connected · {sheetRows.length} sheet rows · {tasks.length} tasks · {events.length} events
+            <div className="font-mono text-[11px] text-[#F5F3FF]">
+              SYNCED · {sheetRows.length} rows · {tasks.length} tasks · {events.length} events
             </div>
             <div className="flex items-center gap-2">
               <button
@@ -402,7 +411,7 @@ export const PlannerPanel: React.FC<PlannerPanelProps> = ({
                 onClick={onRefresh}
                 disabled={syncing}
                 title="Refresh Google Sheets, Tasks, and Calendar"
-                className="px-3 py-1.5 rounded-md bg-[#141827] hover:bg-[#1E243B] border border-white/15 text-xs text-[#F2F5FA] flex items-center gap-1.5"
+                className="px-3 py-1.5 rounded-md bg-[#060609] hover:border-[#E879F9] border border-[rgba(217,70,239,0.24)] text-xs text-[#F5F3FF] flex items-center gap-1.5 transition-colors"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
                 Refresh
@@ -411,7 +420,7 @@ export const PlannerPanel: React.FC<PlannerPanelProps> = ({
                 type="button"
                 onClick={onSignOut}
                 title="Sign out of Google"
-                className="px-3 py-1.5 rounded-md bg-[#141827] hover:bg-[#1E243B] border border-white/15 text-xs text-[#8E9BB2] hover:text-[#F2F5FA] flex items-center gap-1.5"
+                className="px-3 py-1.5 rounded-md bg-[#060609] hover:border-[#E879F9] border border-[rgba(217,70,239,0.24)] text-xs text-[#C7C3D8] hover:text-[#F5F3FF] flex items-center gap-1.5 transition-colors"
               >
                 <LogOut className="w-3.5 h-3.5" />
                 Sign Out
@@ -429,26 +438,26 @@ export const PlannerPanel: React.FC<PlannerPanelProps> = ({
 
       {/* 3 Clear Segmented Tabs */}
       <div className="px-5 pt-3.5 flex items-center gap-2">
-        <div className="flex items-center gap-1 bg-[#141827] p-1 rounded-lg border border-white/10 w-full">
+        <div className="flex items-center gap-1 bg-[#060609] p-1 rounded-lg border border-[rgba(217,70,239,0.18)] w-full">
           <button
             type="button"
             onClick={() => setTab('sheets')}
             className={`flex-1 py-1.5 text-xs font-semibold rounded-md flex items-center justify-center gap-1.5 transition-colors ${
               tab === 'sheets'
-                ? 'bg-[#10B981]/20 text-[#34D399]'
-                : 'text-[#8E9BB2] hover:text-[#F2F5FA]'
+                ? 'bg-gradient-to-r from-[#A855F7]/32 to-[#D946EF]/32 text-[#F5F3FF] border border-[#E879F9]/50'
+                : 'text-[#B8B0CE] hover:text-[#E879F9] border border-transparent'
             }`}
           >
             <Table2 className="w-3.5 h-3.5" />
-            Google Sheets ({sheetRows.length})
+            Sheets ({sheetRows.length})
           </button>
           <button
             type="button"
             onClick={() => setTab('tasks')}
             className={`flex-1 py-1.5 text-xs font-semibold rounded-md flex items-center justify-center gap-1.5 transition-colors ${
               tab === 'tasks'
-                ? 'bg-[#F59E0B]/20 text-[#FBBF24]'
-                : 'text-[#8E9BB2] hover:text-[#F2F5FA]'
+                ? 'bg-gradient-to-r from-[#A855F7]/32 to-[#D946EF]/32 text-[#F5F3FF] border border-[#E879F9]/50'
+                : 'text-[#B8B0CE] hover:text-[#E879F9] border border-transparent'
             }`}
           >
             <CheckSquare className="w-3.5 h-3.5" />
@@ -459,8 +468,8 @@ export const PlannerPanel: React.FC<PlannerPanelProps> = ({
             onClick={() => setTab('calendar')}
             className={`flex-1 py-1.5 text-xs font-semibold rounded-md flex items-center justify-center gap-1.5 transition-colors ${
               tab === 'calendar'
-                ? 'bg-[#8B5CF6]/25 text-[#C4B5FD]'
-                : 'text-[#8E9BB2] hover:text-[#F2F5FA]'
+                ? 'bg-gradient-to-r from-[#A855F7]/32 to-[#D946EF]/32 text-[#F5F3FF] border border-[#E879F9]/50'
+                : 'text-[#B8B0CE] hover:text-[#E879F9] border border-transparent'
             }`}
           >
             <Calendar className="w-3.5 h-3.5" />
@@ -476,12 +485,12 @@ export const PlannerPanel: React.FC<PlannerPanelProps> = ({
             {/* Connected Sheet Banner or Setup Box */}
             {googleConnected ? (
               spreadsheetId ? (
-                <div className="p-3.5 rounded-lg bg-[#10B981]/10 border border-[#10B981]/35 flex flex-wrap items-center justify-between gap-2">
+                <div className="p-3.5 rounded-lg bg-[#1F1233] border border-[rgba(217,70,239,0.34)] flex flex-wrap items-center justify-between gap-2">
                   <div className="min-w-0">
-                    <div className="text-[11px] font-medium uppercase tracking-wider text-[#34D399]">
-                      Active Google Sheet
+                    <div className="font-mono text-[10px] font-medium uppercase tracking-[0.16em] text-[#E879F9]">
+                      [ ACTIVE SHEET ]
                     </div>
-                    <div className="text-sm font-semibold text-[#F2F5FA] truncate">
+                    <div className="text-sm font-semibold text-[#F5F3FF] truncate mt-0.5">
                       {spreadsheetTitle || 'HELLO EON — Daily Tasks'}
                     </div>
                   </div>
@@ -490,43 +499,43 @@ export const PlannerPanel: React.FC<PlannerPanelProps> = ({
                       href={spreadsheetUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="px-3 py-1.5 rounded-md bg-[#10B981] hover:bg-[#34D399] text-[#05060B] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                      className="px-3 py-1.5 rounded-md uai-btn-primary text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
                     >
-                      Open in Google Sheets
+                      Open Sheet
                       <ExternalLink className="w-3.5 h-3.5" />
                     </a>
                   )}
                 </div>
               ) : (
-                <div className="p-3.5 rounded-lg bg-[#141827] border border-[#10B981]/35 space-y-3">
+                <div className="p-3.5 rounded-lg bg-[#0B0B11] border border-[rgba(217,70,239,0.26)] space-y-3">
                   <div>
-                    <div className="text-xs font-semibold text-[#F2F5FA]">
-                      Choose a Google Sheet for Your Daily Tasks
+                    <div className="text-xs font-semibold text-[#F5F3FF]">
+                      Link a Google Sheet
                     </div>
-                    <p className="text-[11px] text-[#9AA6BD] mt-0.5">
-                      Create a ready-made task sheet in one click, or paste the link to a sheet you already own.
+                    <p className="text-[11px] text-[#C7C3D8] mt-0.5">
+                      Create a task sheet in one click or paste an existing sheet URL.
                     </p>
                   </div>
                   <button
                     type="button"
                     onClick={handleCreateNewSheet}
-                    className="w-full py-2 px-3 rounded-md bg-[#10B981] hover:bg-[#34D399] text-[#05060B] text-xs font-semibold flex items-center justify-center gap-1.5"
+                    className="w-full py-2 px-3 rounded-md uai-btn-primary text-xs font-semibold flex items-center justify-center gap-1.5"
                   >
                     <FilePlus2 className="w-4 h-4" />
-                    Create New &ldquo;Daily Tasks&rdquo; Google Sheet
+                    Create &ldquo;Daily Tasks&rdquo; Google Sheet
                   </button>
                   <form onSubmit={handleConnectSheetSubmit} className="flex items-center gap-2">
                     <input
                       type="text"
                       value={connectSheetInput}
                       onChange={(e) => setConnectSheetInput(e.target.value)}
-                      placeholder="Or paste an existing Google Sheet URL or ID..."
-                      className="flex-1 min-w-0 h-8 px-2.5 rounded-md bg-[#0C0E18] border border-white/15 text-xs text-[#F2F5FA] focus:outline-none focus:border-[#10B981]"
+                      placeholder="Paste Google Sheet URL or ID..."
+                      className="flex-1 min-w-0 h-8 px-2.5 rounded-md bg-[#060609] border border-[rgba(217,70,239,0.22)] text-xs text-[#F5F3FF] focus:outline-none focus:border-[#E879F9]"
                     />
                     <button
                       type="submit"
                       disabled={!connectSheetInput.trim() || connectingSheet}
-                      className="h-8 px-3 rounded-md bg-[#1E253A] hover:bg-[#2A3350] disabled:opacity-50 border border-white/15 text-xs font-medium text-[#F2F5FA] flex items-center gap-1 whitespace-nowrap shrink-0"
+                      className="h-8 px-3 rounded-md bg-[#161422] hover:border-[#E879F9] disabled:opacity-50 border border-[rgba(217,70,239,0.25)] text-xs font-medium text-[#F5F3FF] flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors"
                     >
                       <Link2 className="w-3.5 h-3.5" />
                       {connectingSheet ? 'Linking...' : 'Connect'}
@@ -535,35 +544,36 @@ export const PlannerPanel: React.FC<PlannerPanelProps> = ({
                 </div>
               )
             ) : (
-              <div className="p-3 rounded-lg bg-[#141827] border border-[#10B981]/25 text-xs text-[#B6C2D6]">
-                <span className="font-semibold text-[#34D399]">Preview Mode:</span> You can test adding daily tasks below right away. Click <strong className="text-white">Sign in with Google</strong> above to save every row directly to your real Google Sheets file.
+              <div className="p-3 rounded-lg bg-[#0B0B11] border border-[rgba(217,70,239,0.24)] text-xs text-[#C7C3D8]">
+                <span className="font-mono text-[11px] text-[#E879F9] mr-1">[ PREVIEW ]</span>
+                Log tasks locally now, or sign in with Google above to sync live to Sheets.
               </div>
             )}
 
             {/* Quick Note Down Daily Task Form */}
             <form
               onSubmit={handleLogSheetTaskSubmit}
-              className="p-3.5 rounded-lg bg-[#141827] border border-white/10 space-y-2.5"
+              className="p-3.5 rounded-lg bg-[#0B0B11] border border-[rgba(217,70,239,0.18)] space-y-2.5"
             >
-              <div className="text-xs font-semibold text-[#F2F5FA]">
-                Note Down a Daily Task
+              <div className="font-mono text-[10px] tracking-[0.18em] uppercase text-[#E879F9]">
+                [ NEW ROW ]
               </div>
               <input
                 type="text"
                 value={sheetTaskText}
                 onChange={(e) => setSheetTaskText(e.target.value)}
-                placeholder="e.g., Pay electricity bill, finish project report, buy groceries..."
-                className="w-full h-9 px-3 rounded-md bg-[#0C0E18] border border-white/12 text-xs text-[#F2F5FA] focus:outline-none focus:border-[#10B981]"
+                placeholder="Task title (e.g., Finalize proposal, pay bill)..."
+                className="w-full h-9 px-3 rounded-md bg-[#060609] border border-[rgba(217,70,239,0.22)] text-xs text-[#F5F3FF] placeholder:text-[#8E87A8] focus:outline-none focus:border-[#E879F9]"
               />
               <div className="grid grid-cols-2 gap-2">
                 <label className="space-y-1">
-                  <span className="text-[10px] uppercase tracking-wider text-[#8E9BB2]">
+                  <span className="font-mono text-[10px] uppercase tracking-wider text-[#9B95B3]">
                     Category
                   </span>
                   <select
                     value={sheetCategory}
                     onChange={(e) => setSheetCategory(e.target.value)}
-                    className="w-full h-8 px-2 rounded-md bg-[#0C0E18] border border-white/12 text-xs text-[#F2F5FA]"
+                    className="w-full h-8 px-2 rounded-md bg-[#060609] border border-[rgba(217,70,239,0.22)] text-xs text-[#F5F3FF] focus:outline-none focus:border-[#E879F9]"
                   >
                     {SHEET_CATEGORIES.map((cat) => (
                       <option key={cat} value={cat}>
@@ -573,7 +583,7 @@ export const PlannerPanel: React.FC<PlannerPanelProps> = ({
                   </select>
                 </label>
                 <label className="space-y-1">
-                  <span className="text-[10px] uppercase tracking-wider text-[#8E9BB2]">
+                  <span className="font-mono text-[10px] uppercase tracking-wider text-[#9B95B3]">
                     Priority
                   </span>
                   <select
@@ -581,7 +591,7 @@ export const PlannerPanel: React.FC<PlannerPanelProps> = ({
                     onChange={(e) =>
                       setSheetPriority(e.target.value as SheetTaskRow['priority'])
                     }
-                    className="w-full h-8 px-2 rounded-md bg-[#0C0E18] border border-white/12 text-xs text-[#F2F5FA]"
+                    className="w-full h-8 px-2 rounded-md bg-[#060609] border border-[rgba(217,70,239,0.22)] text-xs text-[#F5F3FF] focus:outline-none focus:border-[#E879F9]"
                   >
                     {SHEET_PRIORITIES.map((pri) => (
                       <option key={pri} value={pri}>
@@ -596,50 +606,50 @@ export const PlannerPanel: React.FC<PlannerPanelProps> = ({
                   type="text"
                   value={sheetNotes}
                   onChange={(e) => setSheetNotes(e.target.value)}
-                  placeholder="Optional note or next step..."
-                  className="flex-1 min-w-0 h-8 px-2.5 rounded-md bg-[#0C0E18] border border-white/12 text-xs text-[#F2F5FA] focus:outline-none focus:border-[#10B981]"
+                  placeholder="Optional note..."
+                  className="flex-1 min-w-0 h-8 px-2.5 rounded-md bg-[#060609] border border-[rgba(217,70,239,0.22)] text-xs text-[#F5F3FF] placeholder:text-[#8E87A8] focus:outline-none focus:border-[#E879F9]"
                 />
                 <button
                   type="submit"
                   disabled={!sheetTaskText.trim()}
-                  className="h-8 px-3.5 rounded-md bg-[#10B981] hover:bg-[#34D399] disabled:opacity-50 text-[#05060B] text-xs font-semibold flex items-center gap-1 whitespace-nowrap shrink-0"
+                  className="h-8 px-3.5 rounded-md uai-btn-primary disabled:opacity-45 text-xs font-semibold flex items-center gap-1 whitespace-nowrap shrink-0"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   Save Row
                 </button>
               </div>
               {googleConnected && (
-                <label className="flex items-center gap-2 text-[11px] text-[#9AA6BD] cursor-pointer pt-0.5">
+                <label className="flex items-center gap-2 text-[11px] text-[#C7C3D8] cursor-pointer pt-0.5">
                   <input
                     type="checkbox"
                     checked={alsoAddGoogleTask}
                     onChange={(e) => setAlsoAddGoogleTask(e.target.checked)}
-                    className="accent-[#10B981]"
+                    className="accent-[#D946EF]"
                   />
-                  <span>Also add to my Google Tasks checklist</span>
+                  <span>Also add to Google Tasks</span>
                 </label>
               )}
             </form>
 
             {/* Category Filter & Logged Rows List */}
             {sheetRows.length === 0 ? (
-              <div className="text-center py-8 text-xs text-[#8E9BB2]">
-                No daily tasks logged yet. Add one above or ask EON in chat: &ldquo;Note down buy milk to my Google Sheet.&rdquo;
+              <div className="text-center py-8 text-xs text-[#C7C3D8]">
+                No tasks logged yet. Add one above or ask EON in chat.
               </div>
             ) : (
               <div className="space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="text-[11px] font-medium text-[#8E9BB2]">
+                  <div className="font-mono text-[11px] text-[#C7C3D8]">
                     {categoryFilter === 'All'
-                      ? `Logged Daily Tasks (${sheetRows.length})`
-                      : `Showing ${filteredSheetRows.length} of ${sheetRows.length} · ${categoryFilter}`}
+                      ? `LOGGED ROWS (${sheetRows.length})`
+                      : `SHOWING ${filteredSheetRows.length}/${sheetRows.length} · ${categoryFilter.toUpperCase()}`}
                   </div>
                   <div className="flex items-center gap-1.5">
                     <label
                       htmlFor="sheet-category-filter"
-                      className="inline-flex items-center gap-1 text-[11px] text-[#9AA6BD]"
+                      className="inline-flex items-center gap-1 text-[11px] text-[#C7C3D8]"
                     >
-                      <Filter className="w-3 h-3 text-[#10B981]" />
+                      <Filter className="w-3 h-3 text-[#E879F9]" />
                       <span className="sr-only sm:not-sr-only">Filter:</span>
                     </label>
                     <select
@@ -647,7 +657,7 @@ export const PlannerPanel: React.FC<PlannerPanelProps> = ({
                       aria-label="Filter daily tasks by category"
                       value={categoryFilter}
                       onChange={(e) => setCategoryFilter(e.target.value)}
-                      className="h-7 px-2 rounded-md bg-[#141827] border border-white/15 text-xs text-[#F2F5FA] focus:outline-none focus:border-[#10B981]"
+                      className="h-7 px-2 rounded-md bg-[#060609] border border-[rgba(217,70,239,0.26)] text-xs text-[#F5F3FF] focus:outline-none focus:border-[#E879F9]"
                     >
                       <option value="All">All Categories ({sheetRows.length})</option>
                       {filterCategories.map((cat) => {
@@ -663,7 +673,7 @@ export const PlannerPanel: React.FC<PlannerPanelProps> = ({
                       <button
                         type="button"
                         onClick={() => setCategoryFilter('All')}
-                        className="h-7 px-2 rounded-md bg-white/5 hover:bg-white/10 text-[11px] text-[#9AA6BD] hover:text-[#F2F5FA] transition-colors"
+                        className="h-7 px-2 rounded-md bg-[#1B1329] hover:bg-[#281A3D] text-[11px] text-[#E879F9] transition-colors"
                       >
                         Reset
                       </button>
@@ -672,14 +682,14 @@ export const PlannerPanel: React.FC<PlannerPanelProps> = ({
                 </div>
 
                 {filteredSheetRows.length === 0 ? (
-                  <div className="p-4 rounded-lg bg-[#141827]/70 border border-white/10 text-center space-y-2">
-                    <p className="text-xs text-[#9AA6BD]">
-                      No tasks found in <span className="text-[#F2F5FA] font-medium">{categoryFilter}</span>.
+                  <div className="p-4 rounded-lg bg-[#0B0B11] border border-[rgba(217,70,239,0.18)] text-center space-y-2">
+                    <p className="text-xs text-[#C7C3D8]">
+                      No tasks found in <span className="text-[#F5F3FF] font-medium">{categoryFilter}</span>.
                     </p>
                     <button
                       type="button"
                       onClick={() => setCategoryFilter('All')}
-                      className="px-3 py-1 rounded-md bg-[#10B981]/15 hover:bg-[#10B981]/25 border border-[#10B981]/35 text-xs font-medium text-[#34D399]"
+                      className="px-3 py-1 rounded-md bg-[#A855F7]/20 hover:bg-[#A855F7]/30 border border-[#E879F9]/40 text-xs font-medium text-[#E879F9]"
                     >
                       Show All Categories
                     </button>
@@ -691,12 +701,12 @@ export const PlannerPanel: React.FC<PlannerPanelProps> = ({
                       row.priority === 'High'
                         ? 'text-[#FDA4AF] border-[#F43F5E]/40 bg-[#F43F5E]/10'
                         : row.priority === 'Medium'
-                          ? 'text-[#FDE68A] border-[#F59E0B]/40 bg-[#F59E0B]/10'
-                          : 'text-[#6EE7B7] border-[#10B981]/40 bg-[#10B981]/10';
+                          ? 'text-[#F0ABFC] border-[#D946EF]/40 bg-[#D946EF]/10'
+                          : 'text-[#C4B5FD] border-[#A855F7]/40 bg-[#A855F7]/10';
                     return (
                       <div
                         key={`${row.source}-${row.rowNumber}-${row.task}`}
-                        className="p-3 rounded-lg bg-[#141827] border border-white/10 flex items-start justify-between gap-3"
+                        className="p-3 rounded-lg bg-[#0B0B11] border border-white/10 hover:border-[rgba(217,70,239,0.28)] flex items-start justify-between gap-3 transition-colors"
                       >
                       <button
                         type="button"
@@ -721,8 +731,8 @@ export const PlannerPanel: React.FC<PlannerPanelProps> = ({
                         <span
                           className={`mt-0.5 w-4 h-4 rounded border flex items-center justify-center shrink-0 ${
                             isDone
-                              ? 'bg-[#10B981] border-[#10B981] text-[#05060B]'
-                              : 'border-[#10B981]/60'
+                              ? 'bg-[#D946EF] border-[#E879F9] text-white'
+                              : 'border-[#E879F9]/60'
                           }`}
                         >
                           {isDone && <Check className="w-3 h-3" />}
@@ -730,30 +740,30 @@ export const PlannerPanel: React.FC<PlannerPanelProps> = ({
                         <div className="min-w-0 flex-1">
                           <div
                             className={`text-sm font-medium ${
-                              isDone ? 'line-through text-[#8E9BB2]' : 'text-[#F2F5FA]'
+                              isDone ? 'line-through text-[#9B95B3]' : 'text-[#F5F3FF]'
                             }`}
                           >
                             {row.task}
                           </div>
                           <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px]">
-                            <span className="px-1.5 py-0.5 rounded bg-white/5 border border-white/10 text-[#CBD5E7]">
+                            <span className="px-1.5 py-0.5 rounded bg-white/5 border border-white/10 text-[#E4DFF2]">
                               {row.category}
                             </span>
                             <span className={`px-1.5 py-0.5 rounded border ${priorityColor}`}>
                               {row.priority}
                             </span>
-                            <span className="text-[#8E9BB2] font-mono-tabular">{row.date}</span>
+                            <span className="text-[#9B95B3] font-mono-tabular">{row.date}</span>
                           </div>
                           {row.notes && (
-                            <p className="text-xs text-[#9AA6BD] mt-1">{row.notes}</p>
+                            <p className="text-xs text-[#C7C3D8] mt-1">{row.notes}</p>
                           )}
                         </div>
                       </button>
                       <span
-                        className={`text-[10px] font-semibold px-2 py-0.5 rounded shrink-0 ${
+                        className={`font-mono text-[10px] font-semibold px-2 py-0.5 rounded shrink-0 ${
                           isDone
-                            ? 'bg-[#10B981]/15 text-[#34D399]'
-                            : 'bg-white/5 text-[#9AA6BD]'
+                            ? 'bg-[#D946EF]/18 text-[#E879F9]'
+                            : 'bg-white/5 text-[#C7C3D8]'
                         }`}
                       >
                         {row.status}
@@ -769,15 +779,17 @@ export const PlannerPanel: React.FC<PlannerPanelProps> = ({
           <>
             <form
               onSubmit={handleAddTaskSubmit}
-              className="p-3.5 rounded-lg bg-[#141827] border border-white/10 space-y-2.5"
+              className="p-3.5 rounded-lg bg-[#0B0B11] border border-[rgba(217,70,239,0.18)] space-y-2.5"
             >
-              <div className="text-xs font-semibold text-[#F2F5FA]">Add to Checklist</div>
+              <div className="font-mono text-[10px] tracking-[0.18em] uppercase text-[#E879F9]">
+                [ NEW TASK ]
+              </div>
               <input
                 type="text"
                 value={taskTitle}
                 onChange={(e) => setTaskTitle(e.target.value)}
                 placeholder="What needs to be accomplished?"
-                className="w-full h-9 px-3 rounded-md bg-[#0C0E18] border border-white/12 text-xs text-[#F2F5FA] focus:outline-none focus:border-[#F59E0B]"
+                className="w-full h-9 px-3 rounded-md bg-[#060609] border border-[rgba(217,70,239,0.22)] text-xs text-[#F5F3FF] placeholder:text-[#8E87A8] focus:outline-none focus:border-[#E879F9]"
               />
               <div className="flex items-center gap-2">
                 <input
@@ -785,18 +797,18 @@ export const PlannerPanel: React.FC<PlannerPanelProps> = ({
                   value={taskNotes}
                   onChange={(e) => setTaskNotes(e.target.value)}
                   placeholder="Optional notes"
-                  className="flex-1 min-w-0 h-8 px-2.5 rounded-md bg-[#0C0E18] border border-white/12 text-xs text-[#F2F5FA] focus:outline-none focus:border-[#F59E0B]"
+                  className="flex-1 min-w-0 h-8 px-2.5 rounded-md bg-[#060609] border border-[rgba(217,70,239,0.22)] text-xs text-[#F5F3FF] placeholder:text-[#8E87A8] focus:outline-none focus:border-[#E879F9]"
                 />
                 <input
                   type="date"
                   value={taskDue}
                   onChange={(e) => setTaskDue(e.target.value)}
-                  className="h-8 px-2 rounded-md bg-[#0C0E18] border border-white/12 text-xs text-[#F2F5FA] font-mono-tabular"
+                  className="h-8 px-2 rounded-md bg-[#060609] border border-[rgba(217,70,239,0.22)] text-xs text-[#F5F3FF] font-mono-tabular focus:outline-none focus:border-[#E879F9]"
                 />
                 <button
                   type="submit"
                   disabled={!taskTitle.trim()}
-                  className="h-8 px-3 rounded-md bg-[#F59E0B] hover:bg-[#FBBF24] disabled:opacity-50 text-[#05060B] text-xs font-semibold flex items-center gap-1 whitespace-nowrap shrink-0"
+                  className="h-8 px-3 rounded-md uai-btn-primary disabled:opacity-45 text-xs font-semibold flex items-center gap-1 whitespace-nowrap shrink-0"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   Add
@@ -805,23 +817,23 @@ export const PlannerPanel: React.FC<PlannerPanelProps> = ({
             </form>
 
             {tasks.length === 0 ? (
-              <div className="text-center py-8 text-xs text-[#8E9BB2]">
+              <div className="text-center py-8 text-xs text-[#C7C3D8]">
                 No tasks yet. Add one above or ask EON by chat or voice.
               </div>
             ) : (
               <div className="space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="text-[11px] font-medium text-[#8E9BB2]">
+                  <div className="font-mono text-[11px] text-[#C7C3D8]">
                     {categoryFilter === 'All'
-                      ? `Checklist (${tasks.length})`
-                      : `Showing ${filteredTasks.length} of ${tasks.length} · ${categoryFilter}`}
+                      ? `CHECKLIST (${tasks.length})`
+                      : `SHOWING ${filteredTasks.length}/${tasks.length} · ${categoryFilter.toUpperCase()}`}
                   </div>
                   <div className="flex items-center gap-1.5">
                     <label
                       htmlFor="tasks-category-filter"
-                      className="inline-flex items-center gap-1 text-[11px] text-[#9AA6BD]"
+                      className="inline-flex items-center gap-1 text-[11px] text-[#C7C3D8]"
                     >
-                      <Filter className="w-3 h-3 text-[#F59E0B]" />
+                      <Filter className="w-3 h-3 text-[#E879F9]" />
                       <span className="sr-only sm:not-sr-only">Filter:</span>
                     </label>
                     <select
@@ -829,7 +841,7 @@ export const PlannerPanel: React.FC<PlannerPanelProps> = ({
                       aria-label="Filter checklist tasks by category"
                       value={categoryFilter}
                       onChange={(e) => setCategoryFilter(e.target.value)}
-                      className="h-7 px-2 rounded-md bg-[#141827] border border-white/15 text-xs text-[#F2F5FA] focus:outline-none focus:border-[#F59E0B]"
+                      className="h-7 px-2 rounded-md bg-[#060609] border border-[rgba(217,70,239,0.26)] text-xs text-[#F5F3FF] focus:outline-none focus:border-[#E879F9]"
                     >
                       <option value="All">All Categories ({tasks.length})</option>
                       {filterCategories.map((cat) => {
@@ -845,7 +857,7 @@ export const PlannerPanel: React.FC<PlannerPanelProps> = ({
                       <button
                         type="button"
                         onClick={() => setCategoryFilter('All')}
-                        className="h-7 px-2 rounded-md bg-white/5 hover:bg-white/10 text-[11px] text-[#9AA6BD] hover:text-[#F2F5FA] transition-colors"
+                        className="h-7 px-2 rounded-md bg-[#1B1329] hover:bg-[#281A3D] text-[11px] text-[#E879F9] transition-colors"
                       >
                         Reset
                       </button>
@@ -854,14 +866,14 @@ export const PlannerPanel: React.FC<PlannerPanelProps> = ({
                 </div>
 
                 {filteredTasks.length === 0 ? (
-                  <div className="p-4 rounded-lg bg-[#141827]/70 border border-white/10 text-center space-y-2">
-                    <p className="text-xs text-[#9AA6BD]">
-                      No checklist tasks match <span className="text-[#F2F5FA] font-medium">{categoryFilter}</span>.
+                  <div className="p-4 rounded-lg bg-[#0B0B11] border border-[rgba(217,70,239,0.18)] text-center space-y-2">
+                    <p className="text-xs text-[#C7C3D8]">
+                      No checklist tasks match <span className="text-[#F5F3FF] font-medium">{categoryFilter}</span>.
                     </p>
                     <button
                       type="button"
                       onClick={() => setCategoryFilter('All')}
-                      className="px-3 py-1 rounded-md bg-[#F59E0B]/15 hover:bg-[#F59E0B]/25 border border-[#F59E0B]/35 text-xs font-medium text-[#FBBF24]"
+                      className="px-3 py-1 rounded-md bg-[#A855F7]/20 hover:bg-[#A855F7]/30 border border-[#E879F9]/40 text-xs font-medium text-[#E879F9]"
                     >
                       Show All Categories
                     </button>
@@ -870,7 +882,7 @@ export const PlannerPanel: React.FC<PlannerPanelProps> = ({
                   filteredTasks.map((task) => (
                     <div
                       key={task.id}
-                      className="p-3 rounded-lg bg-[#141827] border border-white/10 flex items-start justify-between gap-3"
+                      className="p-3 rounded-lg bg-[#0B0B11] border border-white/10 hover:border-[rgba(217,70,239,0.28)] flex items-start justify-between gap-3 transition-colors"
                     >
                     <button
                       type="button"
@@ -896,8 +908,8 @@ export const PlannerPanel: React.FC<PlannerPanelProps> = ({
                       <span
                         className={`mt-0.5 w-4 h-4 rounded border flex items-center justify-center shrink-0 ${
                           task.completed
-                            ? 'bg-[#F59E0B] border-[#F59E0B] text-[#05060B]'
-                            : 'border-[#F59E0B]/60'
+                            ? 'bg-[#D946EF] border-[#E879F9] text-white'
+                            : 'border-[#E879F9]/60'
                         }`}
                       >
                         {task.completed && <Check className="w-3 h-3" />}
@@ -905,13 +917,13 @@ export const PlannerPanel: React.FC<PlannerPanelProps> = ({
                       <div className="min-w-0">
                         <div
                           className={`text-sm font-medium ${
-                            task.completed ? 'line-through text-[#8E9BB2]' : 'text-[#F2F5FA]'
+                            task.completed ? 'line-through text-[#9B95B3]' : 'text-[#F5F3FF]'
                           }`}
                         >
                           {task.title}
                         </div>
                         {(task.notes || task.due) && (
-                          <div className="text-xs text-[#8E9BB2] mt-0.5">
+                          <div className="text-xs text-[#C7C3D8] mt-0.5">
                             {[
                               task.notes,
                               task.due ? `Due ${new Date(task.due).toLocaleDateString()}` : null,
@@ -943,7 +955,7 @@ export const PlannerPanel: React.FC<PlannerPanelProps> = ({
                           },
                         })
                       }
-                      className="p-1.5 text-[#8E9BB2] hover:text-[#F43F5E] shrink-0"
+                      className="p-1.5 text-[#9B95B3] hover:text-[#FDA4AF] shrink-0 transition-colors"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -957,27 +969,29 @@ export const PlannerPanel: React.FC<PlannerPanelProps> = ({
           <>
             <form
               onSubmit={handleAddEventSubmit}
-              className="p-3.5 rounded-lg bg-[#141827] border border-white/10 space-y-2.5"
+              className="p-3.5 rounded-lg bg-[#0B0B11] border border-[rgba(217,70,239,0.18)] space-y-2.5"
             >
-              <div className="text-xs font-semibold text-[#F2F5FA]">Schedule Event</div>
+              <div className="font-mono text-[10px] tracking-[0.18em] uppercase text-[#E879F9]">
+                [ SCHEDULE EVENT ]
+              </div>
               <input
                 type="text"
                 value={eventSummary}
                 onChange={(e) => setEventSummary(e.target.value)}
-                placeholder="Event title (e.g., Team standup, Doctor appointment)"
-                className="w-full h-9 px-3 rounded-md bg-[#0C0E18] border border-white/12 text-xs text-[#F2F5FA] focus:outline-none focus:border-[#8B5CF6]"
+                placeholder="Event title (e.g., Team standup, Appointment)"
+                className="w-full h-9 px-3 rounded-md bg-[#060609] border border-[rgba(217,70,239,0.22)] text-xs text-[#F5F3FF] placeholder:text-[#8E87A8] focus:outline-none focus:border-[#E879F9]"
               />
               <div className="grid grid-cols-2 gap-2">
                 <input
                   type="datetime-local"
                   value={eventDateTime}
                   onChange={(e) => setEventDateTime(e.target.value)}
-                  className="h-8 px-2 rounded-md bg-[#0C0E18] border border-white/12 text-xs text-[#F2F5FA] font-mono-tabular"
+                  className="h-8 px-2 rounded-md bg-[#060609] border border-[rgba(217,70,239,0.22)] text-xs text-[#F5F3FF] font-mono-tabular focus:outline-none focus:border-[#E879F9]"
                 />
                 <select
                   value={eventDuration}
                   onChange={(e) => setEventDuration(Number(e.target.value))}
-                  className="h-8 px-2 rounded-md bg-[#0C0E18] border border-white/12 text-xs text-[#F2F5FA]"
+                  className="h-8 px-2 rounded-md bg-[#060609] border border-[rgba(217,70,239,0.22)] text-xs text-[#F5F3FF] focus:outline-none focus:border-[#E879F9]"
                 >
                   <option value={30}>30 minutes</option>
                   <option value={45}>45 minutes</option>
@@ -990,13 +1004,13 @@ export const PlannerPanel: React.FC<PlannerPanelProps> = ({
                   type="text"
                   value={eventLocation}
                   onChange={(e) => setEventLocation(e.target.value)}
-                  placeholder="Optional location or meeting link"
-                  className="flex-1 min-w-0 h-8 px-2.5 rounded-md bg-[#0C0E18] border border-white/12 text-xs text-[#F2F5FA] focus:outline-none focus:border-[#8B5CF6]"
+                  placeholder="Optional location or link"
+                  className="flex-1 min-w-0 h-8 px-2.5 rounded-md bg-[#060609] border border-[rgba(217,70,239,0.22)] text-xs text-[#F5F3FF] placeholder:text-[#8E87A8] focus:outline-none focus:border-[#E879F9]"
                 />
                 <button
                   type="submit"
                   disabled={!eventSummary.trim()}
-                  className="h-8 px-3 rounded-md bg-[#8B5CF6] hover:bg-[#A78BFA] disabled:opacity-50 text-white text-xs font-semibold flex items-center gap-1 whitespace-nowrap shrink-0"
+                  className="h-8 px-3 rounded-md uai-btn-primary disabled:opacity-45 text-xs font-semibold flex items-center gap-1 whitespace-nowrap shrink-0"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   Schedule
@@ -1005,7 +1019,7 @@ export const PlannerPanel: React.FC<PlannerPanelProps> = ({
             </form>
 
             {events.length === 0 ? (
-              <div className="text-center py-8 text-xs text-[#8E9BB2]">
+              <div className="text-center py-8 text-xs text-[#C7C3D8]">
                 No upcoming events found. Schedule one above or ask EON.
               </div>
             ) : (
@@ -1015,14 +1029,14 @@ export const PlannerPanel: React.FC<PlannerPanelProps> = ({
                     <form
                       key={ev.id}
                       onSubmit={(e) => handleSaveEditedEvent(e, ev)}
-                      className="p-3 rounded-lg bg-[#141827] border border-[#8B5CF6]/50 space-y-2"
+                      className="p-3 rounded-lg bg-[#0B0B11] border border-[#E879F9]/45 space-y-2"
                     >
-                      <div className="flex items-center justify-between text-[11px] font-medium uppercase tracking-wider text-[#C4B5FD]">
-                        <span>Edit Event</span>
+                      <div className="flex items-center justify-between font-mono text-[10px] font-medium uppercase tracking-wider text-[#E879F9]">
+                        <span>[ EDIT EVENT ]</span>
                         <button
                           type="button"
                           onClick={() => setEditingEventId(null)}
-                          className="text-[#8E9BB2] hover:text-[#F2F5FA]"
+                          className="text-[#C7C3D8] hover:text-[#F5F3FF]"
                         >
                           Cancel
                         </button>
@@ -1031,19 +1045,19 @@ export const PlannerPanel: React.FC<PlannerPanelProps> = ({
                         type="text"
                         value={editSummary}
                         onChange={(e) => setEditSummary(e.target.value)}
-                        className="w-full h-8 px-2.5 rounded-md bg-[#0C0E18] border border-white/12 text-xs text-[#F2F5FA] focus:outline-none focus:border-[#8B5CF6]"
+                        className="w-full h-8 px-2.5 rounded-md bg-[#060609] border border-[rgba(217,70,239,0.22)] text-xs text-[#F5F3FF] focus:outline-none focus:border-[#E879F9]"
                       />
                       <div className="grid grid-cols-2 gap-2">
                         <input
                           type="datetime-local"
                           value={editDateTime}
                           onChange={(e) => setEditDateTime(e.target.value)}
-                          className="h-8 px-2 rounded-md bg-[#0C0E18] border border-white/12 text-xs text-[#F2F5FA] font-mono-tabular"
+                          className="h-8 px-2 rounded-md bg-[#060609] border border-[rgba(217,70,239,0.22)] text-xs text-[#F5F3FF] font-mono-tabular"
                         />
                         <select
                           value={editDuration}
                           onChange={(e) => setEditDuration(Number(e.target.value))}
-                          className="h-8 px-2 rounded-md bg-[#0C0E18] border border-white/12 text-xs text-[#F2F5FA]"
+                          className="h-8 px-2 rounded-md bg-[#060609] border border-[rgba(217,70,239,0.22)] text-xs text-[#F5F3FF]"
                         >
                           <option value={30}>30 minutes</option>
                           <option value={45}>45 minutes</option>
@@ -1058,29 +1072,29 @@ export const PlannerPanel: React.FC<PlannerPanelProps> = ({
                           value={editLocation}
                           onChange={(e) => setEditLocation(e.target.value)}
                           placeholder="Location"
-                          className="flex-1 min-w-0 h-8 px-2.5 rounded-md bg-[#0C0E18] border border-white/12 text-xs text-[#F2F5FA] focus:outline-none focus:border-[#8B5CF6]"
+                          className="flex-1 min-w-0 h-8 px-2.5 rounded-md bg-[#060609] border border-[rgba(217,70,239,0.22)] text-xs text-[#F5F3FF] focus:outline-none focus:border-[#E879F9]"
                         />
                         <button
                           type="submit"
                           disabled={!editSummary.trim() || !editDateTime}
-                          className="h-8 px-3 rounded-md bg-[#8B5CF6] hover:bg-[#A78BFA] disabled:opacity-50 text-white text-xs font-semibold whitespace-nowrap shrink-0"
+                          className="h-8 px-3 rounded-md uai-btn-primary disabled:opacity-45 text-xs font-semibold whitespace-nowrap shrink-0"
                         >
-                          Save Changes
+                          Save
                         </button>
                       </div>
                     </form>
                   ) : (
                     <div
                       key={ev.id}
-                      className="p-3 rounded-lg bg-[#141827] border border-white/10 flex items-start justify-between gap-3"
+                      className="p-3 rounded-lg bg-[#0B0B11] border border-white/10 hover:border-[rgba(217,70,239,0.28)] flex items-start justify-between gap-3 transition-colors"
                     >
                       <div className="min-w-0 space-y-1">
-                        <div className="text-sm font-semibold text-[#F2F5FA]">{ev.summary}</div>
-                        <div className="text-xs text-[#C4B5FD] font-mono-tabular">
+                        <div className="text-sm font-semibold text-[#F5F3FF]">{ev.summary}</div>
+                        <div className="text-xs text-[#E879F9] font-mono-tabular">
                           {formatEventRange(ev.start, ev.end)}
                         </div>
                         {ev.location && (
-                          <div className="text-xs text-[#8E9BB2] truncate">{ev.location}</div>
+                          <div className="text-xs text-[#C7C3D8] truncate">{ev.location}</div>
                         )}
                       </div>
                       <div className="flex items-center gap-1 shrink-0">
@@ -1089,7 +1103,7 @@ export const PlannerPanel: React.FC<PlannerPanelProps> = ({
                           aria-label={`Edit event ${ev.summary}`}
                           title="Edit event"
                           onClick={() => beginEditEvent(ev)}
-                          className="p-1.5 text-[#8E9BB2] hover:text-[#C4B5FD]"
+                          className="p-1.5 text-[#B8B0CE] hover:text-[#E879F9] transition-colors"
                         >
                           <Pencil className="w-3.5 h-3.5" />
                         </button>
@@ -1100,7 +1114,7 @@ export const PlannerPanel: React.FC<PlannerPanelProps> = ({
                             rel="noopener noreferrer"
                             aria-label="Open in Google Calendar"
                             title="Open in Google Calendar"
-                            className="p-1.5 text-[#8E9BB2] hover:text-[#F2F5FA]"
+                            className="p-1.5 text-[#B8B0CE] hover:text-[#F5F3FF] transition-colors"
                           >
                             <ExternalLink className="w-3.5 h-3.5" />
                           </a>
@@ -1125,7 +1139,7 @@ export const PlannerPanel: React.FC<PlannerPanelProps> = ({
                               },
                             })
                           }
-                          className="p-1.5 text-[#8E9BB2] hover:text-[#F43F5E]"
+                          className="p-1.5 text-[#B8B0CE] hover:text-[#FDA4AF] transition-colors"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>

@@ -7,10 +7,13 @@ interface CameraGoal {
   target: THREE.Vector3;
 }
 
-const PRESET_VIEWS: Record<CameraPreset, { pos: [number, number, number]; target: [number, number, number] }> = {
+const DEFAULT_PRESET_VIEWS: Record<
+  CameraPreset,
+  { pos: [number, number, number]; target: [number, number, number] }
+> = {
   overview: { pos: [0, 4.35, 11.2], target: [0, 2.32, 0] },
   hero: { pos: [0, 2.46, 5.72], target: [0, 2.34, 0] },
-  closeup: { pos: [0.14, 3.88, 2.18], target: [0, 3.82, 0.04] },
+  closeup: { pos: [0, 3.86, 2.94], target: [0, 3.84, 0] },
   top: { pos: [0.01, 10.8, 3.4], target: [0, 2.2, 0] },
   orbit: { pos: [3.2, 2.65, 5.85], target: [0, 2.34, 0] },
 };
@@ -27,6 +30,18 @@ export class HybridCameraController {
   private onManualOverride?: () => void;
   private readonly upAxis = new THREE.Vector3(0, 1, 0);
   private readonly orbitOffset = new THREE.Vector3();
+  private readonly boundsSize = new THREE.Vector3();
+  private readonly boundsCenter = new THREE.Vector3();
+  private readonly presetViews: Record<
+    CameraPreset,
+    { pos: [number, number, number]; target: [number, number, number] }
+  > = {
+    overview: { pos: [...DEFAULT_PRESET_VIEWS.overview.pos], target: [...DEFAULT_PRESET_VIEWS.overview.target] },
+    hero: { pos: [...DEFAULT_PRESET_VIEWS.hero.pos], target: [...DEFAULT_PRESET_VIEWS.hero.target] },
+    closeup: { pos: [...DEFAULT_PRESET_VIEWS.closeup.pos], target: [...DEFAULT_PRESET_VIEWS.closeup.target] },
+    top: { pos: [...DEFAULT_PRESET_VIEWS.top.pos], target: [...DEFAULT_PRESET_VIEWS.top.target] },
+    orbit: { pos: [...DEFAULT_PRESET_VIEWS.orbit.pos], target: [...DEFAULT_PRESET_VIEWS.orbit.target] },
+  };
 
   constructor(
     camera: THREE.PerspectiveCamera,
@@ -46,7 +61,7 @@ export class HybridCameraController {
     this.controls.dampingFactor = 0.065;
     this.controls.enablePan = true;
     this.controls.screenSpacePanning = true;
-    this.controls.minDistance = 1.42;
+    this.controls.minDistance = 1.55;
     this.controls.maxDistance = 18.5;
     this.controls.maxPolarAngle = Math.PI * 0.56;
     this.controls.minPolarAngle = 0.14;
@@ -71,14 +86,53 @@ export class HybridCameraController {
       this.manualActive = false;
     });
 
-    const initial = PRESET_VIEWS.hero;
+    const initial = this.presetViews.hero;
     this.camera.position.set(...initial.pos);
     this.controls.target.set(...initial.target);
     this.controls.update();
   }
 
+  calibrateFromAvatarBounds(box: THREE.Box3, fovDeg = 46, aspect = 16 / 9) {
+    if (box.isEmpty()) return;
+    box.getSize(this.boundsSize);
+    box.getCenter(this.boundsCenter);
+
+    const h = Math.max(0.5, this.boundsSize.y);
+    const w = Math.max(0.4, this.boundsSize.x);
+    const d = Math.max(0.3, this.boundsSize.z);
+    const cx = this.boundsCenter.x;
+    const cz = this.boundsCenter.z;
+
+    const halfTanV = Math.tan(THREE.MathUtils.degToRad(Math.max(20, Math.min(85, fovDeg)) * 0.5));
+    const safeAspect = Math.max(0.5, Math.min(2.6, aspect || 16 / 9));
+    const halfTanH = halfTanV * safeAspect;
+
+    // Close-up framing: lock onto ~82% height (upper chest / face) at safe distance with clean headroom
+    const focusY = box.min.y + h * 0.82;
+    const distForHeight = (h * 0.275) / Math.max(0.15, halfTanV);
+    const distForWidth = Math.max(w * 0.58, h * 0.175) / Math.max(0.15, halfTanH);
+    const minSafeClearance = d * 0.5 + Math.max(1.48, h * 0.34);
+    const safePortraitDist = Math.max(distForHeight, distForWidth, minSafeClearance);
+
+    this.presetViews.closeup = {
+      pos: [cx, focusY + h * 0.006, cz + safePortraitDist],
+      target: [cx, focusY, cz],
+    };
+
+    // Full-body hero framing centered on mid-upper figure
+    const heroY = box.min.y + h * 0.52;
+    const heroDist = Math.max(5.55, (h * 0.58) / Math.max(0.15, halfTanV));
+    this.presetViews.hero = {
+      pos: [cx, heroY + 0.12, cz + heroDist],
+      target: [cx, heroY, cz],
+    };
+
+    // Prevent manual OrbitControls zoom from clipping through the avatar mesh
+    this.controls.minDistance = Math.max(1.45, d * 0.5 + 0.92);
+  }
+
   applyPreset(preset: CameraPreset) {
-    const view = PRESET_VIEWS[preset] ?? PRESET_VIEWS.hero;
+    const view = this.presetViews[preset] ?? this.presetViews.hero;
     this.goal = {
       position: new THREE.Vector3(...view.pos),
       target: new THREE.Vector3(...view.target),

@@ -25,6 +25,7 @@ import { PlannerPanel, type PlannerTabId } from './components/PlannerPanel';
 import { SettingsModal } from './components/SettingsModal';
 import { AudioSpectrumBar } from './components/AudioSpectrumBar';
 import { AwakeningOverlay } from './components/AwakeningOverlay';
+import { HelloEonLogo } from './components/HelloEonLogo';
 import { LiveVoiceClient } from './services/liveVoiceClient';
 import { RoomSocketClient } from './services/roomSocket';
 import { AmbientMusicController } from './services/audio/ambientMusicController';
@@ -1636,10 +1637,20 @@ export default function App() {
   };
 
   return (
-    <div className="h-[100dvh] w-screen flex flex-col bg-[#05060B] text-[#F2F5FA] overflow-hidden">
-      {/* Top Bar: Clean Brand + 4 Easy-to-Understand Icon-Labeled Tabs */}
-      <header className="h-16 shrink-0 px-5 sm:px-7 border-b border-[#22D3EE]/18 bg-[#090B14] flex items-center justify-between gap-6 z-30">
-        {/* Zone 1: Prominent Brand Wordmark */}
+    <div className="h-[100dvh] w-screen flex flex-col bg-[#060609] text-[#F5F3FF] overflow-hidden">
+      {/* Top Bar: Luminous HELLO EON Vector Logo + 4 Scannable Tabs */}
+      <header className="relative h-16 shrink-0 px-5 sm:px-7 border-b border-[rgba(217,70,239,0.22)] bg-[#060609]/95 flex items-center justify-between gap-6 z-30">
+        {/* Subtle violet-magenta ambient glow along header edge */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0"
+          style={{
+            background:
+              'radial-gradient(38% 120% at 12% 50%, rgba(76, 29, 149, 0.28) 0%, rgba(76, 29, 149, 0) 70%), radial-gradient(32% 110% at 88% 50%, rgba(112, 26, 117, 0.22) 0%, rgba(112, 26, 117, 0) 72%)',
+          }}
+        />
+
+        {/* Zone 1: Luminous HELLO EON Vector SVG Logo */}
         <button
           type="button"
           onClick={() => {
@@ -1648,15 +1659,16 @@ export default function App() {
             setPlannerOpen(false);
             cameraActionRef.current?.resetCamera();
           }}
-          className="font-display text-2xl sm:text-3xl font-bold tracking-[0.22em] text-[#F2F5FA] hover:opacity-90 transition-opacity whitespace-nowrap shrink-0"
+          aria-label="HELLO EON — Reset Camera View"
+          className="relative z-10 inline-flex items-center hover:brightness-110 transition-[filter,transform] active:scale-[0.98] whitespace-nowrap shrink-0 rounded-md"
         >
-          HELLO <span className="text-[#67E8F9]">EON</span>
+          <HelloEonLogo variant="header" />
         </button>
 
         {/* Zone 2: Clear Icon + Text Navigation Tabs */}
         <nav
           aria-label="Main features"
-          className="hidden md:flex items-center gap-6 text-sm font-medium"
+          className="relative z-10 hidden md:flex items-center gap-7 text-sm font-medium"
         >
           {topNavItems.map((item) => {
             const active = activeTopNav === item.id;
@@ -1665,13 +1677,13 @@ export default function App() {
                 key={item.id}
                 type="button"
                 onClick={() => handleSelectTopNav(item.id)}
-                className={`py-1.5 border-b-2 inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 ${
+                className={`py-2 border-b-2 inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 ${
                   active
-                    ? 'border-[#22D3EE] text-[#F2F5FA]'
-                    : 'border-transparent text-[#9AA6BD] hover:text-[#F2F5FA]'
+                    ? 'border-[#E879F9] text-[#F5F3FF]'
+                    : 'border-transparent text-[#B8B0CE] hover:text-[#E879F9]'
                 }`}
               >
-                <span className={active ? 'text-[#22D3EE]' : 'text-[#8E9BB2]'}>
+                <span className={active ? 'text-[#E879F9]' : 'text-[#9B95B3]'}>
                   {item.icon}
                 </span>
                 <span>{item.label}</span>
@@ -1680,14 +1692,14 @@ export default function App() {
           })}
         </nav>
 
-        {/* Zone 3: Settings Button with clear label on wider screens */}
-        <div className="flex items-center gap-2 shrink-0">
+        {/* Zone 3: Settings Button */}
+        <div className="relative z-10 flex items-center gap-2 shrink-0">
           <button
             type="button"
             onClick={() => setSettingsOpen(true)}
             aria-label="Open Settings"
             title="Voice & Visual Settings"
-            className="h-10 px-3 rounded-full bg-[#141827] border border-white/14 text-[#9AA6BD] hover:border-[#22D3EE]/60 hover:text-[#22D3EE] flex items-center gap-1.5 text-xs font-medium transition-colors shrink-0"
+            className="h-9 px-3.5 rounded-lg bg-[rgba(17,17,24,0.84)] border border-[rgba(217,70,239,0.24)] text-[#C7C3D8] hover:border-[#E879F9] hover:text-[#E879F9] flex items-center gap-1.5 text-xs font-medium transition-colors shrink-0"
           >
             <Settings className="w-4 h-4" />
             <span className="hidden sm:inline">Settings</span>
@@ -1696,7 +1708,7 @@ export default function App() {
       </header>
 
       {/* Mobile Compact Icon + Text Tab Strip */}
-      <div className="md:hidden flex items-center justify-around px-2 py-1.5 bg-[#090B14] border-b border-white/10 text-xs">
+      <div className="md:hidden flex items-center justify-around px-2 py-1.5 bg-[#060609] border-b border-[rgba(217,70,239,0.18)] text-xs z-20">
         {topNavItems.map((item) => {
           const active = activeTopNav === item.id;
           return (
@@ -1704,8 +1716,8 @@ export default function App() {
               key={item.id}
               type="button"
               onClick={() => handleSelectTopNav(item.id)}
-              className={`px-2 py-1 font-medium inline-flex items-center gap-1 whitespace-nowrap ${
-                active ? 'text-[#22D3EE]' : 'text-[#8E9BB2]'
+              className={`px-2 py-1 font-medium inline-flex items-center gap-1 whitespace-nowrap transition-colors ${
+                active ? 'text-[#E879F9]' : 'text-[#B8B0CE] hover:text-[#F5F3FF]'
               }`}
             >
               {item.icon}
@@ -1716,7 +1728,7 @@ export default function App() {
       </div>
 
       {/* Full-Width 100% Unobstructed 3D Hologram Universe Stage */}
-      <div className="flex-1 min-h-0 flex relative overflow-hidden">
+      <div className="flex-1 min-h-0 flex relative overflow-hidden bg-[#060609]">
         <main className="flex-1 min-w-0 relative h-full">
           <HologramCanvas
             preset={activePreset}
@@ -1748,6 +1760,16 @@ export default function App() {
             onIntroComplete={handleIntroComplete}
           />
 
+          {/* Subtle Architectural Grid & Ambient Violet-Magenta Peripheral Aura (non-interactive) */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 z-[1] uai-grid-overlay"
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 z-[1] uai-ambient-aura opacity-75"
+          />
+
           {/* 7-Second Live Three.js EON Awakening Intro Overlay */}
           <AwakeningOverlay
             visible={introActive}
@@ -1760,37 +1782,40 @@ export default function App() {
             onToggleSkipOnLaunch={(skip) => updateSettings({ skipIntroOnLaunch: skip })}
           />
 
-          {/* Plain-Language Top-Left Helper & Live Voice Caption HUD */}
+          {/* Futuristic UAI Top-Left Micro-Label & Live Voice Caption HUD */}
           {!introActive && !chatOpen && !plannerOpen && (
-            <div className="pointer-events-none absolute top-4 left-5 z-10 max-w-sm space-y-2">
-              <div className="text-xs text-[#9AA6BD]">
-                <span className="text-[#F2F5FA] font-medium">EON AI Assistant</span>
-                {' · '}
-                <span>Click any of the 6 colored orbs or drag to rotate</span>
+            <div className="pointer-events-none absolute top-5 left-5 sm:left-6 z-10 max-w-sm space-y-2.5">
+              <div className="space-y-1">
+                <div className="font-mono text-[10px] tracking-[0.22em] uppercase text-[#E879F9]">
+                  {isVoiceLive ? '[ VOICE ACTIVE ]' : '[ EON CORE ]'}
+                </div>
+                <p className="text-xs text-[#C7C3D8] leading-snug">
+                  Select an orb to inspect · Drag to orbit
+                </p>
               </div>
 
               {(isVoiceLive || voiceStatus === 'error') && (
-                <div className="pointer-events-auto rounded-lg bg-[#0C0E18]/94 border border-[#22D3EE]/35 px-3.5 py-2.5 space-y-2 shadow-xl">
+                <div className="pointer-events-auto rounded-xl uai-panel-strong px-3.5 py-3 space-y-2.5">
                   <div className="flex items-center justify-between gap-3">
-                    <span className="text-xs font-semibold text-[#22D3EE] flex items-center gap-1.5">
+                    <span className="font-mono text-[11px] font-semibold tracking-[0.12em] uppercase text-[#E879F9] flex items-center gap-1.5">
                       <Volume2 className="w-3.5 h-3.5" />
                       {voiceStatus === 'speaking'
                         ? 'EON Speaking'
                         : voiceStatus === 'listening'
-                          ? 'Listening — Ask a question or log a task'
-                          : 'Voice Connection Issue'}
+                          ? 'Listening'
+                          : 'Voice Issue'}
                     </span>
 
                     {isVoiceLive && (
                       <button
                         type="button"
                         onClick={handleToggleMute}
-                        className="px-2 py-0.5 rounded bg-[#141827] border border-white/12 text-[11px] text-[#F2F5FA] flex items-center gap-1"
+                        className="px-2.5 py-1 rounded-md bg-[#060609]/80 border border-[rgba(217,70,239,0.28)] hover:border-[#E879F9] text-[11px] text-[#F5F3FF] flex items-center gap-1 transition-colors"
                       >
                         {voiceMuted ? (
                           <MicOff className="w-3 h-3 text-[#F43F5E]" />
                         ) : (
-                          <Mic className="w-3 h-3 text-[#22D3EE]" />
+                          <Mic className="w-3 h-3 text-[#E879F9]" />
                         )}
                         {voiceMuted ? 'Muted' : 'Mic On'}
                       </button>
@@ -1802,13 +1827,13 @@ export default function App() {
                   )}
 
                   {voiceStatus === 'error' && voiceStatusText && (
-                    <p className="text-xs text-[#F43F5E]">{voiceStatusText}</p>
+                    <p className="text-xs text-[#FDA4AF]">{voiceStatusText}</p>
                   )}
                   {liveUserLine && (
-                    <p className="text-xs text-[#8E9BB2] leading-snug">You: {liveUserLine}</p>
+                    <p className="text-xs text-[#C7C3D8] leading-snug">You: {liveUserLine}</p>
                   )}
                   {liveAgentLine && (
-                    <p className="text-xs text-[#F2F5FA] leading-snug">EON: {liveAgentLine}</p>
+                    <p className="text-xs text-[#F5F3FF] leading-snug">EON: {liveAgentLine}</p>
                   )}
                 </div>
               )}
@@ -1817,7 +1842,7 @@ export default function App() {
 
           {/* Contextual 3D Orb Feature Guide (top-right inside stage) */}
           {selectedNode && (
-            <div className="pointer-events-none absolute top-4 right-5 z-20">
+            <div className="pointer-events-none absolute top-5 right-5 sm:right-6 z-20">
               <NodeInspectorHud
                 node={selectedNode}
                 onFocusCloser={(nodeId) => cameraActionRef.current?.focusNode(nodeId, 1.85)}
@@ -1839,7 +1864,7 @@ export default function App() {
           {toast && (
             <div
               role="status"
-              className="pointer-events-none absolute top-14 right-5 z-30 max-w-xs rounded-lg bg-[#141827] border border-[#22D3EE]/45 px-3.5 py-2 text-xs text-[#F2F5FA] shadow-xl"
+              className="pointer-events-none absolute top-14 right-5 z-30 max-w-xs rounded-xl uai-panel-strong border-[rgba(232,121,249,0.45)] px-3.5 py-2 text-xs text-[#F5F3FF]"
             >
               {toast}
             </div>

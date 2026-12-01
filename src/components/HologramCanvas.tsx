@@ -292,7 +292,7 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
     scene.fog = new THREE.FogExp2(0x070b18, 0.022);
     sceneRef.current = scene;
 
-    const camera = new THREE.PerspectiveCamera(46, width / Math.max(1, height), 0.1, 90);
+    const camera = new THREE.PerspectiveCamera(46, width / Math.max(1, height), 0.05, 90);
 
     const renderer = new THREE.WebGLRenderer({
       antialias: !isSoftwareGl,
@@ -309,25 +309,25 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
     renderer.setPixelRatio(pixelRatio);
     renderer.setSize(width, height);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.02;
+    renderer.toneMappingExposure = 0.94;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.shadowMap.enabled = !isSoftwareGl;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.domElement.style.touchAction = 'none';
     container.appendChild(renderer.domElement);
 
-    // Procedural studio PBR environment for porcelain clearcoat & rose-gold chrome reflections
+    // Procedural studio PBR environment for crisp brass, leather & skin reflections without glare
     const pmrem = new THREE.PMREMGenerator(renderer);
     const roomEnv = new RoomEnvironment();
     const envRT: THREE.WebGLRenderTarget = pmrem.fromScene(roomEnv, 0.04);
     scene.environment = envRT.texture;
-    scene.environmentIntensity = 0.72;
+    scene.environmentIntensity = 0.56;
     roomEnv.dispose();
     pmrem.dispose();
 
-    // Restrained Cinema Studio + Shadow-Casting Key Light + Smart Room Synced Lighting
-    const hemiLight = new THREE.HemisphereLight(0xcde4f8, 0x120d24, 0.42);
-    const shadowKeyLight = new THREE.DirectionalLight(0xffe9dc, 0.75);
+    // Balanced Cinema Studio Lighting + Shadow-Casting Key Light + Smart Room Synced Accent
+    const hemiLight = new THREE.HemisphereLight(0xd6e6f5, 0x140f24, 0.38);
+    const shadowKeyLight = new THREE.DirectionalLight(0xfff0e6, 0.72);
     shadowKeyLight.position.set(3.2, 8.6, 5.4);
     shadowKeyLight.castShadow = !isSoftwareGl;
     shadowKeyLight.shadow.mapSize.set(1024, 1024);
@@ -340,12 +340,12 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
     shadowKeyLight.shadow.bias = -0.0005;
     shadowKeyLight.shadow.normalBias = 0.02;
 
-    const keyLight = new THREE.PointLight(0x22d3ee, 1.35, 18, 1.6);
-    keyLight.position.set(-2.8, 4.2, 3.6);
-    const magentaRimLight = new THREE.PointLight(0xe040a0, 1.2, 16, 1.6);
-    magentaRimLight.position.set(3.2, 3.1, -2.1);
-    const crownFillLight = new THREE.PointLight(0x8b5cf6, 1.1, 16, 1.6);
-    crownFillLight.position.set(0, 5.4, -1.8);
+    const keyLight = new THREE.PointLight(0x22d3ee, 0.85, 18, 1.75);
+    keyLight.position.set(-3.1, 4.1, 3.4);
+    const magentaRimLight = new THREE.PointLight(0xe040a0, 0.72, 16, 1.7);
+    magentaRimLight.position.set(3.4, 3.1, -2.4);
+    const crownFillLight = new THREE.PointLight(0x8b5cf6, 0.58, 16, 1.75);
+    crownFillLight.position.set(0, 5.6, -2.2);
     scene.add(hemiLight, shadowKeyLight, keyLight, magentaRimLight, crownFillLight);
 
     // 360° Living Cinematic Photo + Volumetric Motion Backdrop Dome behind the Neural Cosmos
@@ -357,6 +357,29 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
 
     // Primary EON Avatar Loader: loads .glb model first, keeping procedural avatar strictly as silent fallback
     let disposed = false;
+    const avatarBoundsScratch = new THREE.Box3();
+    const calibrateCamerasFromAvatar = (handle: EonAvatarHandle | null) => {
+      if (!handle) return;
+      if (handle.getAvatarBounds) {
+        handle.getAvatarBounds(avatarBoundsScratch);
+      } else {
+        handle.group.updateMatrixWorld(true);
+        avatarBoundsScratch.setFromObject(handle.group);
+      }
+      if (!avatarBoundsScratch.isEmpty()) {
+        introCtrlRef.current?.calibrateFromAvatarBounds(
+          avatarBoundsScratch,
+          camera.fov,
+          camera.aspect
+        );
+        cameraCtrlRef.current?.calibrateFromAvatarBounds(
+          avatarBoundsScratch,
+          camera.fov,
+          camera.aspect
+        );
+      }
+    };
+
     const mountAvatarHandle = (nextHandle: EonAvatarHandle) => {
       if (avatarHandleRef.current) {
         scene.remove(avatarHandleRef.current.group);
@@ -364,6 +387,7 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
       }
       avatarHandleRef.current = nextHandle;
       scene.add(nextHandle.group);
+      calibrateCamerasFromAvatar(nextHandle);
     };
 
     const loadActiveAvatar = async (urlOverride: string | null) => {
@@ -534,10 +558,13 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
       onLodChange: (tier) => onLodChangeRef.current?.(tier),
       onManualOverride: () => onIdleOrbitInterruptedRef.current?.(),
     });
-    cameraCtrl.applyPreset(presetRef.current.cameraPreset);
+    if (!introActiveInitialRef.current) {
+      cameraCtrl.applyPreset(presetRef.current.cameraPreset);
+    }
     cameraCtrl.setIdleOrbit(settingsRef.current.idleOrbit);
     cameraCtrl.setLocked(settingsRef.current.cameraLocked);
     cameraCtrlRef.current = cameraCtrl;
+    calibrateCamerasFromAvatar(avatarHandleRef.current);
 
     cameraActionRef.current = {
       applyPreset: (p) => cameraCtrl.applyPreset(p),
@@ -805,6 +832,7 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
       bloomPipeline.setSize(w, h);
+      calibrateCamerasFromAvatar(avatarHandleRef.current);
     };
     const resizeObserver = new ResizeObserver(handleResize);
     resizeObserver.observe(container);
@@ -906,16 +934,16 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
         lodTier = cameraCtrl.update(dt, curSettings.reducedMotion);
       }
 
-      // 2. Sync Smart Room bulb color & brightness into 3D studio lighting
+      // 2. Sync Smart Room bulb color & brightness into 3D studio lighting (restrained so avatar face stays glare-free)
       if (curRoom.bulbs.on) {
         bulbColor.set(curRoom.bulbs.colorHex || '#22D3EE');
         const bFactor = Math.max(0.25, curRoom.bulbs.brightness / 100);
         keyLight.color.lerp(bulbColor, 0.08);
-        keyLight.intensity = 1.6 + bFactor * 1.8;
+        keyLight.intensity = 0.65 + bFactor * 0.72;
         particleUniforms.uBulbTint.value.lerp(bulbColor, 0.08);
         particleUniforms.uBulbMix.value = 0.25 * bFactor;
       } else {
-        keyLight.intensity = 1.1;
+        keyLight.intensity = 0.55;
         particleUniforms.uBulbMix.value = 0.0;
       }
 
