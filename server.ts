@@ -18,6 +18,19 @@ import {
   transcribeAudioClip,
 } from './server/gemini.ts';
 import { store } from './server/store.ts';
+import {
+  checkAuthRateLimit,
+  extractBearerToken,
+  hashPassword,
+  issueSessionToken,
+  normalizeDisplayName,
+  normalizeEmail,
+  normalizePreferredVoice,
+  revokeSessionToken,
+  validateSignupPassword,
+  verifyPassword,
+  verifySessionToken,
+} from './server/auth.ts';
 import type {
   AdaptivePreference,
   CalendarEventItem,
@@ -42,6 +55,158 @@ async function startServer() {
   // --- Health ---
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, service: 'HELLO EON' });
+  });
+
+  // --- Account Authentication (Email + Password with Scrypt & Signed Bearer Session) ---
+  app.post('/api/auth/signup', async (req, res) => {
+    const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+    if (!checkAuthRateLimit(clientIp)) {
+      res.status(429).json({ error: 'Too many authentication attempts. Please wait a few minutes.' });
+      return;
+    }
+    try {
+      const body = (req.body || {}) as {
+        displayName?: unknown;
+        email?: unknown;
+        password?: unknown;
+        preferredVoice?: unknown;
+      };
+      const displayName = normalizeDisplayName(body.displayName);
+      const email = normalizeEmail(body.email);
+      const password = validateSignupPassword(body.password);
+      const preferredVoice = normalizePreferredVoice(body.preferredVoice);
+
+      if (!displayName) {
+        res.status(400).json({ error: 'Please enter your name (1–64 characters).' });
+        return;
+      }
+      if (!email) {
+        res.status(400).json({ error: 'Please enter a valid email address.' });
+        return;
+      }
+      if (!password) {
+        res.status(400).json({ error: 'Password must be between 8 and 128 characters.' });
+        return;
+      }
+
+      if (store.findAccountRecordByEmail(email)) {
+        res.status(409).json({
+          error: 'An account with this email already exists. Please log in instead.',
+        });
+        return;
+      }
+
+      const { hash, salt } = await hashPassword(password);
+      const user = store.createAccount({
+        email,
+        displayName,
+        passwordHash: hash,
+        passwordSalt: salt,
+        preferredVoice,
+      });
+      const token = issueSessionToken(user.id, user.email);
+      res.status(201).json({ user, token });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Unable to create account right now.',
+      });
+    }
+  });
+
+  app.post('/api/auth/login', async (req, res) => {
+    const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+    if (!checkAuthRateLimit(clientIp)) {
+      res.status(429).json({ error: 'Too many sign-in attempts. Please wait a few minutes.' });
+      return;
+    }
+    try {
+      const body = (req.body || {}) as {
+        email?: unknown;
+        password?: unknown;
+      };
+      const email = normalizeEmail(body.email);
+      const password = typeof body.password === 'string' ? body.password : '';
+      if (!email || !password) {
+        res.status(400).json({ error: 'Email and password are required.' });
+        return;
+      }
+
+      const record = store.findAccountRecordByEmail(email);
+      if (!record) {
+        res.status(401).json({ error: 'Invalid email or password.' });
+        return;
+      }
+
+      const valid = await verifyPassword(password, record.passwordHash, record.passwordSalt);
+      if (!valid) {
+        res.status(401).json({ error: 'Invalid email or password.' });
+        return;
+      }
+
+      const user = store.findPublicAccountById(record.id);
+      if (!user) {
+        res.status(401).json({ error: 'Invalid email or password.' });
+        return;
+      }
+
+      const token = issueSessionToken(user.id, user.email);
+      res.json({ user, token });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Unable to sign in right now.',
+      });
+    }
+  });
+
+  app.get('/api/auth/me', (req, res) => {
+    const token = extractBearerToken(req.headers.authorization);
+    const payload = verifySessionToken(token);
+    if (!payload) {
+      res.status(401).json({ error: 'Not authenticated.' });
+      return;
+    }
+    const user = store.findPublicAccountById(payload.sub);
+    if (!user) {
+      res.status(401).json({ error: 'Account session is no longer valid.' });
+      return;
+    }
+    res.json({ user });
+  });
+
+  app.patch('/api/auth/profile', (req, res) => {
+    const token = extractBearerToken(req.headers.authorization);
+    const payload = verifySessionToken(token);
+    if (!payload) {
+      res.status(401).json({ error: 'Not authenticated.' });
+      return;
+    }
+    const body = (req.body || {}) as {
+      displayName?: unknown;
+      preferredVoice?: unknown;
+    };
+    const nextName =
+      body.displayName !== undefined ? normalizeDisplayName(body.displayName) : undefined;
+    if (body.displayName !== undefined && !nextName) {
+      res.status(400).json({ error: 'Display name must be 1–64 characters.' });
+      return;
+    }
+    const nextVoice =
+      body.preferredVoice !== undefined ? normalizePreferredVoice(body.preferredVoice) : undefined;
+    const updated = store.updateAccountProfile(payload.sub, {
+      ...(nextName ? { displayName: nextName } : {}),
+      ...(nextVoice ? { preferredVoice: nextVoice } : {}),
+    });
+    if (!updated) {
+      res.status(404).json({ error: 'Account not found.' });
+      return;
+    }
+    res.json({ user: updated });
+  });
+
+  app.post('/api/auth/logout', (req, res) => {
+    const token = extractBearerToken(req.headers.authorization);
+    revokeSessionToken(token);
+    res.json({ ok: true });
   });
 
   // --- Presets API ---

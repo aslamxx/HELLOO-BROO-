@@ -356,3 +356,18 @@ export interface AdaptiveAnalysisResult {
     category: 'room' | 'schedule' | 'vibe' | 'voice';
   }>;
 }
+
+export type AccountAuthProvider = 'google' | 'email';
+
+export type AuthRedirectTarget = 'assistant' | 'gmail' | 'sheets' | 'chat' | 'sound';
+
+export interface EonAccountUser {
+  id: string;
+  email: string;
+  displayName: string;
+  photoURL?: string;
+  provider: AccountAuthProvider;
+  preferredVoice?: EonVoiceName;
+  createdAt: string;
+}
+

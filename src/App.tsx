@@ -1,5 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  ChevronDown,
+  LogIn,
+  LogOut,
   Mail,
   MessageCircle,
   Mic,
@@ -8,6 +11,7 @@ import {
   Settings,
   Sparkles,
   Table2,
+  UserPlus,
   Volume2,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
@@ -31,6 +35,13 @@ import { SmartRoomSidebar } from './components/SmartRoomSidebar';
 import { AudioSpectrumBar } from './components/AudioSpectrumBar';
 import { AwakeningOverlay } from './components/AwakeningOverlay';
 import { HelloEonLogo } from './components/HelloEonLogo';
+import { AuthPage, type AuthPageMode } from './components/AuthPage';
+import {
+  logoutEmailAccount,
+  parseAuthRouteFromLocation,
+  pushAppRoute,
+  pushAuthRoute,
+} from './services/accountAuth';
 import { LiveVoiceClient } from './services/liveVoiceClient';
 import { RoomSocketClient } from './services/roomSocket';
 import { AmbientMusicController } from './services/audio/ambientMusicController';
@@ -62,11 +73,13 @@ import {
 import type {
   AmbientTrackId,
   AudioSpectrumFrame,
+  AuthRedirectTarget,
   AvatarBehaviorState,
   CalendarEventItem,
   CameraLodTier,
   ChatMessage,
   ChatMode,
+  EonAccountUser,
   EonSettings,
   EonVisualMode,
   EonVoiceName,
@@ -241,8 +254,18 @@ export default function App() {
   const initialRoomId = urlParams.get('room') || 'neural-cosmos';
   const initialPresetParam = urlParams.get('preset') || undefined;
 
+  const initialAuthRoute = parseAuthRouteFromLocation();
+
   const [activePopover, setActivePopover] = useState<DockPopoverId>('none');
   const [dockCollapsed, setDockCollapsed] = useState(true);
+  const [authRouteMode, setAuthRouteMode] = useState<AuthPageMode | null>(
+    initialAuthRoute.authMode
+  );
+  const [authRedirectTarget, setAuthRedirectTarget] = useState<AuthRedirectTarget>(
+    initialAuthRoute.redirectTarget
+  );
+  const [accountUser, setAccountUser] = useState<EonAccountUser | null>(null);
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
   const [gmailOpen, setGmailOpen] = useState(false);
   const [soundOpen, setSoundOpen] = useState(false);
@@ -254,7 +277,9 @@ export default function App() {
   const [settings, setSettings] = useState<EonSettings>(loadInitialSettings);
 
   // Awakening Intro, Ambient Soundscape, Visual Modes & Cosmic Events State
-  const [introActive, setIntroActive] = useState<boolean>(() => !settings.skipIntroOnLaunch);
+  const [introActive, setIntroActive] = useState<boolean>(
+    () => !settings.skipIntroOnLaunch && !initialAuthRoute.authMode
+  );
   const [introProgress, setIntroProgress] = useState(0);
   const [introPhaseLabel, setIntroPhaseLabel] = useState('Neural Particle Convergence');
   const [skipIntroNonce, setSkipIntroNonce] = useState(0);
@@ -621,47 +646,99 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    const onPopState = () => {
+      const parsed = parseAuthRouteFromLocation();
+      setAuthRouteMode(parsed.authMode);
+      setAuthRedirectTarget(parsed.redirectTarget);
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  useEffect(() => {
     const unsubscribe = initGoogleAuth(
       (user) => {
         setGoogleUser(user);
         setGoogleConnected(true);
+        setAccountUser({
+          id: user.uid,
+          email: user.email || '',
+          displayName: user.displayName || user.email?.split('@')[0] || 'Explorer',
+          photoURL: user.photoURL || undefined,
+          provider: 'google',
+          createdAt: user.metadata.creationTime || new Date().toISOString(),
+        });
         void syncGoogleWorkspaceData();
       },
       () => {
-        setGoogleUser(null);
         setGoogleConnected(false);
+      },
+      (fbUser) => {
+        if (fbUser) {
+          setGoogleUser(fbUser);
+          setAccountUser((prev) =>
+            prev?.provider === 'email'
+              ? prev
+              : {
+                  id: fbUser.uid,
+                  email: fbUser.email || '',
+                  displayName: fbUser.displayName || fbUser.email?.split('@')[0] || 'Explorer',
+                  photoURL: fbUser.photoURL || undefined,
+                  provider: 'google',
+                  createdAt: fbUser.metadata.creationTime || new Date().toISOString(),
+                }
+          );
+        } else {
+          setGoogleUser(null);
+          setAccountUser((prev) => (prev?.provider === 'google' ? null : prev));
+        }
       }
     );
     return () => unsubscribe();
   }, [syncGoogleWorkspaceData]);
 
-  const handleGoogleSignIn = async () => {
+  const handleGoogleSignIn = async (): Promise<EonAccountUser | null> => {
     setAuthLoading(true);
     setWorkspaceError(null);
     try {
       const res = await signInWithGoogleWorkspace();
+      const mapped: EonAccountUser = {
+        id: res.user.uid,
+        email: res.user.email || '',
+        displayName: res.user.displayName || res.user.email?.split('@')[0] || 'Explorer',
+        photoURL: res.user.photoURL || undefined,
+        provider: 'google',
+        createdAt: res.user.metadata.creationTime || new Date().toISOString(),
+      };
       setGoogleUser(res.user);
       setGoogleConnected(true);
+      setAccountUser(mapped);
+      updateSettings({ userHandle: mapped.displayName });
       await syncGoogleWorkspaceData();
-      showToast('Connected Gmail, Sheets, Tasks & Calendar');
+      showToast(`Signed in as ${mapped.displayName} · Workspace synced`);
+      return mapped;
     } catch (err) {
-      setWorkspaceError(err instanceof Error ? err.message : 'Google sign-in failed.');
+      const message = err instanceof Error ? err.message : 'Google sign-in failed.';
+      setWorkspaceError(message);
+      throw err instanceof Error ? err : new Error(message);
     } finally {
       setAuthLoading(false);
     }
   };
 
   const handleGoogleSignOut = async () => {
-    await signOutGoogleWorkspace();
+    await Promise.all([signOutGoogleWorkspace(), logoutEmailAccount()]);
     setGoogleUser(null);
     setGoogleConnected(false);
+    setAccountUser(null);
+    setAccountMenuOpen(false);
     setSpreadsheetUrl(null);
     setSpreadsheetTitle(null);
     setSheetRows(INITIAL_LOCAL_SHEET_ROWS);
     setEvents(INITIAL_LOCAL_EVENTS);
     setTasks(INITIAL_LOCAL_TASKS);
     setGmailMessages(INITIAL_LOCAL_GMAIL_MESSAGES);
-    showToast('Signed out of Google');
+    showToast('Signed out of HELLO EON');
   };
 
   const handleConnectExistingSheet = async (idOrUrl: string) => {
@@ -1916,7 +1993,9 @@ export default function App() {
     { id: 'sound', label: 'Sound', icon: <Music className="w-4 h-4" /> },
   ];
 
-  const handleSelectTopNav = (key: TopNavKey) => {
+  const handleSelectTopNav = useCallback((key: TopNavKey) => {
+    setAuthRouteMode(null);
+    setAccountMenuOpen(false);
     setRadarOpen(false);
     setRoomOpen(false);
     setSelectedNode(null);
@@ -1926,12 +2005,50 @@ export default function App() {
     if (key === 'sheets') setPlannerTab('sheets');
     setChatOpen(key === 'chat');
     setSoundOpen(key === 'sound');
-  };
+    pushAppRoute(key);
+  }, []);
+
+  const handleNavigateToAuth = useCallback(
+    (mode: AuthPageMode, redirectOverride?: AuthRedirectTarget) => {
+      const target = redirectOverride ?? activeTopNav;
+      setAccountMenuOpen(false);
+      setIntroActive(false);
+      setAuthRedirectTarget(target);
+      setAuthRouteMode(mode);
+      pushAuthRoute(mode, target);
+    },
+    [activeTopNav]
+  );
+
+  const handleEmailAuthenticated = useCallback(
+    (user: EonAccountUser, isNewAccount: boolean) => {
+      setAccountUser(user);
+      updateSettings({
+        userHandle: user.displayName,
+        ...(user.preferredVoice ? { voiceName: user.preferredVoice } : {}),
+      });
+      showToast(
+        isNewAccount
+          ? `Account created — Welcome to HELLO EON, ${user.displayName}`
+          : `Welcome back, ${user.displayName}`
+      );
+    },
+    [showToast, updateSettings]
+  );
+
+  const accountInitials = accountUser
+    ? accountUser.displayName
+        .split(/\s+/)
+        .filter(Boolean)
+        .slice(0, 2)
+        .map((part) => part[0]?.toUpperCase() || '')
+        .join('') || 'E'
+    : '';
 
   return (
     <div className="h-[100dvh] w-full flex flex-col bg-[#060609] text-[#F5F3FF] overflow-hidden">
       {/* Top Bar: Matching Pinkish-Orchid UAI Header + Luminous HELLO EON Logo */}
-      <header className="relative min-h-[3.5rem] sm:min-h-[4rem] shrink-0 px-3.5 sm:px-7 pt-[env(safe-area-inset-top)] uai-header-surface flex items-center justify-between gap-3 sm:gap-6 z-30">
+      <header className="relative min-h-[3.5rem] sm:min-h-[4rem] shrink-0 px-3.5 sm:px-7 pt-[env(safe-area-inset-top)] uai-header-surface flex items-center justify-between gap-2.5 sm:gap-6 z-40">
         {/* Luminous Pink-Orchid Bottom Hairline Accent */}
         <div
           aria-hidden="true"
@@ -1957,7 +2074,7 @@ export default function App() {
           className="relative z-10 hidden md:flex items-center gap-7 text-sm font-medium h-full"
         >
           {topNavItems.map((item) => {
-            const active = activeTopNav === item.id;
+            const active = !authRouteMode && activeTopNav === item.id;
             return (
               <button
                 key={item.id}
@@ -1996,17 +2113,126 @@ export default function App() {
           })}
         </nav>
 
-        {/* Zone 3: Matching Pink-Orchid Settings Button */}
-        <div className="relative z-10 flex items-center gap-2 shrink-0">
+        {/* Zone 3: Account Authentication (Log In / Sign Up or Profile Menu) + Settings */}
+        <div className="relative z-10 flex items-center gap-1.5 sm:gap-2 shrink-0">
+          {accountUser ? (
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setAccountMenuOpen((v) => !v)}
+                aria-expanded={accountMenuOpen}
+                aria-label="Account Menu"
+                className="h-9 pl-1.5 pr-2.5 rounded-lg bg-[rgba(54,18,64,0.72)] border border-[rgba(244,114,182,0.42)] text-[#FFF5FC] hover:border-[#F472B6] hover:bg-[rgba(217,70,239,0.22)] flex items-center gap-2 text-xs font-medium transition-all shrink-0 whitespace-nowrap touch-manipulation"
+              >
+                {accountUser.photoURL ? (
+                  <img
+                    src={accountUser.photoURL}
+                    alt={accountUser.displayName}
+                    referrerPolicy="no-referrer"
+                    className="w-6 h-6 rounded-full object-cover border border-[#F9A8D4]/50"
+                  />
+                ) : (
+                  <span className="w-6 h-6 rounded-full bg-gradient-to-br from-[#EC4899] to-[#A855F7] text-[10px] font-bold text-white flex items-center justify-center">
+                    {accountInitials}
+                  </span>
+                )}
+                <span className="hidden sm:inline max-w-[110px] truncate">
+                  {accountUser.displayName}
+                </span>
+                <ChevronDown className="w-3.5 h-3.5 text-[#F472B6]" />
+              </button>
+
+              {accountMenuOpen && (
+                <>
+                  <div
+                    aria-hidden="true"
+                    onClick={() => setAccountMenuOpen(false)}
+                    className="fixed inset-0 z-30"
+                  />
+                  <div className="absolute right-0 mt-2 w-64 rounded-xl uai-panel-strong p-3 z-40 space-y-2.5">
+                    <div className="pb-2.5 border-b border-white/10 space-y-0.5">
+                      <p className="text-sm font-semibold text-[#FFF5FC] truncate">
+                        {accountUser.displayName}
+                      </p>
+                      <p className="text-xs text-[#C7C3D8] truncate">{accountUser.email}</p>
+                      <p className="text-[11px] text-[#F9A8D4] pt-0.5">
+                        {accountUser.provider === 'google'
+                          ? googleConnected
+                            ? 'Google Account · Workspace Connected'
+                            : 'Google Account · Reconnect for Gmail/Sheets'
+                          : 'HELLO EON Account'}
+                      </p>
+                    </div>
+
+                    {!googleConnected && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAccountMenuOpen(false);
+                          void handleGoogleSignIn().catch(() => {});
+                        }}
+                        disabled={authLoading}
+                        className="w-full min-h-[38px] px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-medium text-[#F5F3FF] text-left flex items-center justify-between transition-colors touch-manipulation"
+                      >
+                        <span>Connect Google Workspace</span>
+                        <Sparkles className="w-3.5 h-3.5 text-[#F472B6]" />
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAccountMenuOpen(false);
+                        setSettingsOpen(true);
+                      }}
+                      className="w-full min-h-[38px] px-3 py-1.5 rounded-lg hover:bg-white/6 text-xs font-medium text-[#DECBE9] hover:text-white flex items-center gap-2 transition-colors touch-manipulation"
+                    >
+                      <Settings className="w-3.5 h-3.5 text-[#F472B6]" />
+                      <span>Voice & Visual Settings</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => void handleGoogleSignOut()}
+                      className="w-full min-h-[38px] px-3 py-1.5 rounded-lg hover:bg-[#F43F5E]/15 text-xs font-medium text-[#FDA4AF] flex items-center gap-2 transition-colors touch-manipulation"
+                    >
+                      <LogOut className="w-3.5 h-3.5" />
+                      <span>Sign Out</span>
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => handleNavigateToAuth('login')}
+                className="h-9 px-2.5 sm:px-3.5 rounded-lg bg-[rgba(54,18,64,0.62)] border border-[rgba(244,114,182,0.34)] text-[#F8E7FA] hover:bg-[rgba(217,70,239,0.2)] hover:border-[#F472B6] hover:text-white flex items-center gap-1.5 text-xs font-medium transition-all shrink-0 whitespace-nowrap touch-manipulation"
+              >
+                <LogIn className="w-3.5 h-3.5 text-[#F472B6]" />
+                <span>Log In</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleNavigateToAuth('signup')}
+                className="h-9 px-3 sm:px-3.5 rounded-lg uai-btn-primary flex items-center gap-1.5 text-xs font-semibold shrink-0 whitespace-nowrap touch-manipulation"
+              >
+                <UserPlus className="w-3.5 h-3.5" />
+                <span>Sign Up</span>
+              </button>
+            </>
+          )}
+
           <button
             type="button"
             onClick={() => setSettingsOpen(true)}
             aria-label="Open Settings"
             title="Voice & Visual Settings"
-            className="h-9 px-3.5 rounded-lg bg-[rgba(54,18,64,0.68)] border border-[rgba(244,114,182,0.36)] text-[#F8E7FA] hover:bg-[rgba(217,70,239,0.22)] hover:border-[#F472B6] hover:text-white hover:shadow-[0_0_18px_rgba(236,72,153,0.38)] flex items-center gap-1.5 text-xs font-medium transition-all shrink-0 whitespace-nowrap"
+            className="h-9 w-9 sm:w-auto sm:px-3 rounded-lg bg-[rgba(54,18,64,0.68)] border border-[rgba(244,114,182,0.36)] text-[#F8E7FA] hover:bg-[rgba(217,70,239,0.22)] hover:border-[#F472B6] hover:text-white hover:shadow-[0_0_18px_rgba(236,72,153,0.38)] flex items-center justify-center gap-1.5 text-xs font-medium transition-all shrink-0 whitespace-nowrap touch-manipulation"
           >
             <Settings className="w-4 h-4 text-[#F472B6]" />
-            <span className="hidden sm:inline">Settings</span>
+            <span className="hidden lg:inline">Settings</span>
           </button>
         </div>
       </header>
@@ -2014,7 +2240,7 @@ export default function App() {
       {/* Mobile Compact Icon + Text Tab Strip (Matching Pink-Orchid Tint) */}
       <div className="relative md:hidden flex items-center justify-start sm:justify-around gap-1 px-2 py-1.5 bg-[rgba(24,10,34,0.94)] border-b border-[rgba(244,114,182,0.28)] text-xs z-20 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {topNavItems.map((item) => {
-          const active = activeTopNav === item.id;
+          const active = !authRouteMode && activeTopNav === item.id;
           return (
             <button
               key={item.id}
@@ -2124,8 +2350,26 @@ export default function App() {
             </div>
           )}
 
+          {/* Full-Page Login / Sign Up Redirect Flow */}
+          {authRouteMode && (
+            <AuthPage
+              mode={authRouteMode}
+              redirectTarget={authRedirectTarget}
+              defaultVoice={settings.voiceName}
+              googleBusy={authLoading}
+              onSwitchMode={(nextMode) => {
+                setAuthRouteMode(nextMode);
+                pushAuthRoute(nextMode, authRedirectTarget);
+              }}
+              onGoogleAuthenticate={handleGoogleSignIn}
+              onEmailAuthenticated={handleEmailAuthenticated}
+              onCompleteRedirect={(target) => handleSelectTopNav(target)}
+              onBackGuest={() => handleSelectTopNav(authRedirectTarget)}
+            />
+          )}
+
           {/* Full-Page Gmail Command Center */}
-          {gmailOpen && (
+          {gmailOpen && !authRouteMode && (
             <GmailPage
               user={googleUser}
               googleConnected={googleConnected}
@@ -2133,7 +2377,13 @@ export default function App() {
               syncing={gmailSyncing}
               error={workspaceError}
               messages={gmailMessages}
-              onSignIn={handleGoogleSignIn}
+              onSignIn={async () => {
+                try {
+                  await handleGoogleSignIn();
+                } catch {
+                  // surfaced via workspaceError
+                }
+              }}
               onSignOut={handleGoogleSignOut}
               onRefresh={refreshGmailMessages}
               onStageMutation={handleStageMutation}
@@ -2147,7 +2397,7 @@ export default function App() {
           )}
 
           {/* Full-Page Google Sheets, Daily Tasks & Calendar Studio */}
-          {plannerOpen && (
+          {plannerOpen && !authRouteMode && (
             <PlannerPanel
               user={googleUser}
               googleConnected={googleConnected}
@@ -2161,7 +2411,13 @@ export default function App() {
               sheetRows={sheetRows}
               events={events}
               tasks={tasks}
-              onSignIn={handleGoogleSignIn}
+              onSignIn={async () => {
+                try {
+                  await handleGoogleSignIn();
+                } catch {
+                  // surfaced via workspaceError
+                }
+              }}
               onSignOut={handleGoogleSignOut}
               onRefresh={() => syncGoogleWorkspaceData()}
               onConnectExistingSheet={handleConnectExistingSheet}
@@ -2171,7 +2427,7 @@ export default function App() {
           )}
 
           {/* Live Radar (Real-Time Web Search & Places Grounding) Panel */}
-          {radarOpen && (
+          {radarOpen && !authRouteMode && (
             <ExplorePanel
               googleConnected={googleConnected}
               onStageMutation={handleStageMutation}
@@ -2180,7 +2436,7 @@ export default function App() {
           )}
 
           {/* Ambient Core (Smart Room Hardware & Spatial Lighting Sync) Drawer */}
-          {roomOpen && (
+          {roomOpen && !authRouteMode && (
             <SmartRoomSidebar
               smartRoom={smartRoom}
               routines={routines}
@@ -2193,7 +2449,7 @@ export default function App() {
 
           {/* Full-Page AI Chat & Pulse Format Studio */}
           <ChatDrawer
-            open={chatOpen}
+            open={chatOpen && !authRouteMode}
             messages={messages}
             mode={chatMode}
             busy={chatBusy}
@@ -2208,7 +2464,7 @@ export default function App() {
 
           {/* Full-Page Neural Soundscapes Studio */}
           <MusicEnvironmentPopover
-            open={soundOpen}
+            open={soundOpen && !authRouteMode}
             activeTrack={settings.ambientTrack}
             musicEnabled={settings.musicEnabled}
             musicMuted={settings.musicMuted}
@@ -2234,7 +2490,7 @@ export default function App() {
           />
 
           {/* Clear Labeled Action Buttons + Streamlined Scene Bar (3D Assistant Stage Only) */}
-          {!introActive && activeTopNav === 'assistant' && (
+          {!introActive && !authRouteMode && activeTopNav === 'assistant' && (
             <BottomControlDock
               activePreset={activePreset}
               collapsed={dockCollapsed}

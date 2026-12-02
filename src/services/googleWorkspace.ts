@@ -36,9 +36,11 @@ let cachedAccessToken: string | null = null;
 
 export const initGoogleAuth = (
   onAuthSuccess?: (user: User, token: string) => void,
-  onAuthFailure?: () => void
+  onAuthFailure?: () => void,
+  onFirebaseUserChange?: (user: User | null) => void
 ) => {
   return onAuthStateChanged(auth, (user: User | null) => {
+    onFirebaseUserChange?.(user);
     if (user) {
       if (cachedAccessToken) {
         onAuthSuccess?.(user, cachedAccessToken);

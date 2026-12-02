@@ -3,6 +3,8 @@ import fsp from 'fs/promises';
 import path from 'path';
 import type {
   AdaptivePreference,
+  EonAccountUser,
+  EonVoiceName,
   HabitEvent,
   HologramPreset,
   LearnedRoutine,
@@ -196,11 +198,23 @@ export const DEFAULT_ROUTINES: LearnedRoutine[] = [
   },
 ];
 
+export interface StoredAccountRecord {
+  id: string;
+  email: string;
+  displayName: string;
+  passwordHash: string;
+  passwordSalt: string;
+  preferredVoice: EonVoiceName;
+  createdAt: string;
+  updatedAt: string;
+}
+
 interface PersistedData {
   presets: HologramPreset[];
   preferences: AdaptivePreference[];
   habits: HabitEvent[];
   routines: LearnedRoutine[];
+  accounts: StoredAccountRecord[];
 }
 
 export interface ActiveRoomData {
@@ -270,6 +284,7 @@ class HelloEonStore {
           preferences,
           habits: Array.isArray(parsed.habits) ? parsed.habits : [],
           routines,
+          accounts: Array.isArray(parsed.accounts) ? parsed.accounts : [],
         };
 
         if (isLegacyMigration) {
@@ -304,6 +319,7 @@ class HelloEonStore {
         },
       ],
       routines: [...DEFAULT_ROUTINES],
+      accounts: [],
     };
   }
 
@@ -510,6 +526,67 @@ class HelloEonStore {
       activePreset: room.activePreset,
       smartRoom: room.smartRoom,
     };
+  }
+
+  private toPublicAccount(record: StoredAccountRecord): EonAccountUser {
+    return {
+      id: record.id,
+      email: record.email,
+      displayName: record.displayName,
+      provider: 'email',
+      preferredVoice: record.preferredVoice,
+      createdAt: record.createdAt,
+    };
+  }
+
+  findAccountRecordByEmail(email: string): StoredAccountRecord | undefined {
+    const target = email.trim().toLowerCase();
+    return this.data.accounts.find((a) => a.email === target);
+  }
+
+  findPublicAccountById(id: string): EonAccountUser | undefined {
+    const record = this.data.accounts.find((a) => a.id === id);
+    return record ? this.toPublicAccount(record) : undefined;
+  }
+
+  createAccount(input: {
+    email: string;
+    displayName: string;
+    passwordHash: string;
+    passwordSalt: string;
+    preferredVoice: EonVoiceName;
+  }): EonAccountUser {
+    const now = new Date().toISOString();
+    const record: StoredAccountRecord = {
+      id: `acc-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
+      email: input.email.trim().toLowerCase(),
+      displayName: input.displayName.trim(),
+      passwordHash: input.passwordHash,
+      passwordSalt: input.passwordSalt,
+      preferredVoice: input.preferredVoice,
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.data.accounts.push(record);
+    this.schedulePersist();
+    return this.toPublicAccount(record);
+  }
+
+  updateAccountProfile(
+    id: string,
+    patch: { displayName?: string; preferredVoice?: EonVoiceName }
+  ): EonAccountUser | undefined {
+    const record = this.data.accounts.find((a) => a.id === id);
+    if (!record) return undefined;
+    if (patch.displayName) {
+      record.displayName = patch.displayName.trim();
+    }
+    if (patch.preferredVoice) {
+      record.preferredVoice = patch.preferredVoice;
+    }
+    record.updatedAt = new Date().toISOString();
+    this.schedulePersist();
+    return this.toPublicAccount(record);
   }
 }
 
