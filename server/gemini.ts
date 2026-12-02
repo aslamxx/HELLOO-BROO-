@@ -1,5 +1,5 @@
 import {
-  FunctionDeclaration,
+  type FunctionDeclaration,
   GoogleGenAI,
   ThinkingLevel,
   Type,
@@ -14,6 +14,8 @@ import type {
   HabitEvent,
   HologramPreset,
   LearnedRoutine,
+  PulseFormatResult,
+  PulseFormatSegment,
   SmartRoomState,
   TaskItem,
 } from '../src/types/eon.ts';
@@ -97,17 +99,17 @@ Your name is EON (wake phrase: "Hello Eon").
 ${voiceRules}
 
 Primary Ways You Help the User:
-1. Intelligent Problem Solving: Listen carefully to any daily work, study, planning, or life problem and give a clear, practical, step-by-step solution in plain, easy-to-understand language.
-2. Daily Task Logging to Google Sheets: Whenever the user mentions a daily task, note, reminder, or action item they want saved—or after helping them break down a problem into steps—invoke propose_sheet_task so they can review and save it directly into their Google Sheets Daily Task Log (and optionally Google Tasks too).
-3. Google Tasks & Calendar: Use propose_task for checklist items and propose_calendar_event for timed appointments so the user can review and confirm before saving.
-4. Visual & Voice Environment: You can also adjust the ambient backdrop, visual mood (set_visual_mode), or particle scene (set_hologram_preset) if the user asks.
+1. PULSE FORMAT (Instant Text Polish): Whenever the user asks to clean up, polish, punctuate, fix capitalization, or "pulse format" messy or speed-typed text, call pulse_format_text immediately. It fixes capitalization, commas, and run-on sentences without changing, adding, or removing a single word.
+2. Intelligent Problem Solving & Live Radar: Listen carefully to any daily work, study, planning, or life problem and give a clear, practical, step-by-step solution in plain, easy-to-understand language.
+3. NEURAL PLANNER (Google Sheets, Tasks & Calendar): Whenever the user mentions a daily task, note, reminder, or action item they want saved—or after helping them break down a problem into steps—invoke propose_sheet_task so they can review and save it directly into their Google Sheets Daily Task Log (and optionally Google Tasks too). Use propose_task for checklist items and propose_calendar_event for timed appointments.
+4. AMBIENT CORE & Spatial Powers: You can adjust smart room devices (control_room_device), EON power modes (set_visual_mode), or particle scenes (set_hologram_preset) if the user asks.
 
 Active Scene: ${context.activePreset.name} (${context.activePreset.formation})
 
 Remembered User Preferences:
 ${prefsText}
 
-Whenever the user asks to note down a daily task, save something to Google Sheets, add a to-do item, or schedule an event, call the matching tool right away and confirm clearly in plain language.`;
+Whenever the user asks to pulse format messy text, note down a daily task, save something to Google Sheets, add a to-do item, or schedule an event, call the matching tool right away and confirm clearly in plain language.`;
 }
 
 export const buildHelloBroSystemInstruction = buildHelloEonSystemInstruction;
@@ -196,21 +198,36 @@ export const HELLO_EON_TOOLS: FunctionDeclaration[] = [
   {
     name: 'set_visual_mode',
     description:
-      'Switch the content-aware 3D spatial visual mode around EON to match the topic of discussion or explicit user request.',
+      'Switch the active EON power mode around EON to match the user task or explicit request: ai_intelligence (PULSE FORMAT), cosmic (VOCAL FLOW), financial (NEURAL PLANNER), scientific (LIVE RADAR), or architectural (AMBIENT CORE).',
     parameters: {
       type: Type.OBJECT,
       properties: {
         mode: {
           type: Type.STRING,
           description:
-            'Visual mode: "ai_intelligence", "scientific", "cosmic", "financial", or "architectural".',
+            'EON power mode: "ai_intelligence" (PULSE FORMAT), "cosmic" (VOCAL FLOW), "financial" (NEURAL PLANNER), "scientific" (LIVE RADAR), or "architectural" (AMBIENT CORE).',
         },
         reason: {
           type: Type.STRING,
-          description: 'Optional brief note explaining why this mode fits the topic.',
+          description: 'Optional brief note explaining why this power mode fits the task.',
         },
       },
       required: ['mode'],
+    },
+  },
+  {
+    name: 'pulse_format_text',
+    description:
+      'Instant Text Polish (PULSE FORMAT): cleans up messy, speed-typed text by fixing capitalization, missing commas, and run-on sentence breaks WITHOUT changing, adding, or removing any words.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        text: {
+          type: Type.STRING,
+          description: 'The exact raw speed-typed text provided by the user to clean up.',
+        },
+      },
+      required: ['text'],
     },
   },
   {
@@ -654,3 +671,217 @@ export async function transcribeAudioClip(
 
   return (response.text ?? '').trim();
 }
+
+interface ParsedToken {
+  raw: string;
+  lead: string;
+  core: string;
+  trail: string;
+  key: string;
+}
+
+function parseWordToken(raw: string): ParsedToken {
+  const match = raw.match(/^([^A-Za-z0-9]*)([A-Za-z0-9](?:[A-Za-z0-9'’\-]*[A-Za-z0-9])?)([^A-Za-z0-9]*)$/);
+  if (!match) {
+    return {
+      raw,
+      lead: '',
+      core: raw,
+      trail: '',
+      key: raw.toLowerCase().replace(/[^a-z0-9]/g, ''),
+    };
+  }
+  const [, lead, core, trail] = match;
+  return {
+    raw,
+    lead,
+    core,
+    trail,
+    key: core.toLowerCase().replace(/[^a-z0-9]/g, ''),
+  };
+}
+
+/**
+ * Reconciles AI-formatted text against original whitespace-delimited tokens so
+ * ZERO words are ever changed, added, or removed—transferring only capitalization
+ * and punctuation adjustments (commas, periods, question marks, apostrophes).
+ */
+function buildWordPreservingDiff(
+  originalText: string,
+  modelFormattedText: string,
+  aiSummary?: string
+): PulseFormatResult {
+  const origRawTokens = originalText.trim().split(/\s+/).filter(Boolean);
+  const fmtRawTokens = modelFormattedText.trim().split(/\s+/).filter(Boolean);
+
+  const origTokens = origRawTokens.map(parseWordToken);
+  const fmtTokens = fmtRawTokens.map(parseWordToken);
+
+  const segments: PulseFormatSegment[] = [];
+  let capitalizationFixes = 0;
+  let punctuationFixes = 0;
+  let sentenceBreaks = 0;
+
+  let fi = 0;
+  for (let oi = 0; oi < origTokens.length; oi++) {
+    const o = origTokens[oi];
+    let matchedFmt: ParsedToken | null = null;
+
+    // Look ahead within a small window to find the exact same word token
+    const searchLimit = Math.min(fmtTokens.length, fi + 4);
+    for (let k = fi; k < searchLimit; k++) {
+      if (o.key && fmtTokens[k].key === o.key) {
+        matchedFmt = fmtTokens[k];
+        fi = k + 1;
+        break;
+      }
+    }
+
+    if (!matchedFmt && fi < fmtTokens.length && !o.key && fmtTokens[fi].raw === o.raw) {
+      matchedFmt = fmtTokens[fi];
+      fi++;
+    }
+
+    if (!matchedFmt) {
+      // Preserve original word verbatim if model drifted
+      segments.push({
+        text: o.raw,
+        original: o.raw,
+        kind: 'unchanged',
+        capChanged: false,
+        punctChanged: false,
+        sentenceBreak: false,
+      });
+      continue;
+    }
+
+    // Transfer capitalization character-by-character when alphanumeric letters match exactly,
+    // plus allow internal apostrophe insertion (e.g. dont -> don't) only when letters are identical.
+    const oAlnum = o.core.replace(/[^A-Za-z0-9]/g, '');
+    const fAlnum = matchedFmt.core.replace(/[^A-Za-z0-9]/g, '');
+    const safeCore =
+      oAlnum.toLowerCase() === fAlnum.toLowerCase() ? matchedFmt.core : o.core;
+
+    const finalToken = `${matchedFmt.lead}${safeCore}${matchedFmt.trail}`;
+
+    // Determine exact capitalization vs punctuation changes
+    const oCoreNoPunct = o.core.replace(/[^A-Za-z0-9]/g, '');
+    const fCoreNoPunct = safeCore.replace(/[^A-Za-z0-9]/g, '');
+    const capChanged = oCoreNoPunct !== fCoreNoPunct;
+
+    const internalPunctChanged =
+      o.core.toLowerCase() !== safeCore.toLowerCase() &&
+      oCoreNoPunct.toLowerCase() === fCoreNoPunct.toLowerCase();
+    const edgePunctChanged = o.lead !== matchedFmt.lead || o.trail !== matchedFmt.trail;
+    const punctChanged = edgePunctChanged || internalPunctChanged;
+
+    const hadSentenceEnd = /[.!?]["'”’)]*$/.test(o.trail);
+    const hasSentenceEnd = /[.!?]["'”’)]*$/.test(matchedFmt.trail);
+    const sentenceBreak = !hadSentenceEnd && hasSentenceEnd;
+
+    if (capChanged) capitalizationFixes++;
+    if (punctChanged) punctuationFixes++;
+    if (sentenceBreak) sentenceBreaks++;
+
+    const kind: PulseFormatSegment['kind'] =
+      capChanged && punctChanged
+        ? 'both'
+        : capChanged
+          ? 'capitalization'
+          : punctChanged
+            ? 'punctuation'
+            : 'unchanged';
+
+    segments.push({
+      text: finalToken,
+      original: o.raw,
+      kind,
+      capChanged,
+      punctChanged,
+      sentenceBreak,
+    });
+  }
+
+  const formattedText = segments.map((s) => s.text).join(' ');
+  const totalFixes = segments.filter((s) => s.kind !== 'unchanged').length;
+
+  const fallbackSummary =
+    totalFixes === 0
+      ? 'Text is already cleanly capitalized and punctuated — zero words altered.'
+      : `Applied ${capitalizationFixes} capitalization and ${punctuationFixes} punctuation fix${
+          punctuationFixes === 1 ? '' : 'es'
+        }${sentenceBreaks > 0 ? ` (${sentenceBreaks} sentence break${sentenceBreaks === 1 ? '' : 's'})` : ''} without changing a single word.`;
+
+  return {
+    originalText: originalText.trim(),
+    formattedText,
+    summary: aiSummary?.trim() || fallbackSummary,
+    segments,
+    stats: {
+      capitalizationFixes,
+      punctuationFixes,
+      sentenceBreaks,
+      totalFixes,
+      wordCount: origTokens.length,
+    },
+  };
+}
+
+export async function runPulseFormat(rawText: string): Promise<PulseFormatResult> {
+  const cleanedInput = rawText.trim();
+  if (!cleanedInput) {
+    throw new Error('Please enter text to polish with Pulse Format.');
+  }
+
+  const ai = createGeminiClient();
+
+  const response = await generateContentWithFallback(ai, {
+    model: 'gemini-4-hydrogen',
+    contents: cleanedInput,
+    config: {
+      thinkingConfig: {
+        thinkingLevel: ThinkingLevel.LOW,
+      },
+      systemInstruction: `You are EON PULSE FORMAT — a precision instant text polisher for fast mobile typing.
+Your ONLY job is to fix:
+1. Capitalization (sentence starts, pronoun "I", proper nouns, days/months, and erratic ALL-CAPS/mixed-caps from speed-typing).
+2. Missing or misplaced commas, apostrophes in contractions (e.g., dont -> don't, cant -> can't, im -> I'm), and closing punctuation.
+3. Run-on sentences (insert periods, question marks, or semicolons and capitalize the next sentence cleanly).
+
+ABSOLUTE NON-NEGOTIABLE RULES:
+- NEVER change, substitute, rephrase, add, remove, or reorder ANY word.
+- Keep every single word in the exact same order.
+- Do not add greetings, explanations, or quotes around the formatted text.
+- Return valid JSON matching the schema.`,
+      responseMimeType: 'application/json',
+      responseSchema: {
+        type: Type.OBJECT,
+        properties: {
+          formattedText: {
+            type: Type.STRING,
+            description:
+              'The exact input text with only capitalization, commas, apostrophes, and sentence-break punctuation fixed—every word preserved in order.',
+          },
+          summary: {
+            type: Type.STRING,
+            description:
+              'A concise 1-sentence summary of the capitalization and punctuation fixes applied.',
+          },
+        },
+        required: ['formattedText', 'summary'],
+      },
+    },
+  });
+
+  const payload = JSON.parse((response.text ?? '{}').trim()) as {
+    formattedText?: string;
+    summary?: string;
+  };
+
+  if (!payload.formattedText || typeof payload.formattedText !== 'string') {
+    throw new Error('Pulse Format did not receive a valid formatted result from Gemini.');
+  }
+
+  return buildWordPreservingDiff(cleanedInput, payload.formattedText, payload.summary);
+}
+

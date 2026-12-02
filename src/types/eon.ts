@@ -21,7 +21,7 @@ export type AvatarBehaviorState =
   | 'speaking'
   | 'high_energy';
 
-export type ChatMode = 'companion' | 'fast' | 'think';
+export type ChatMode = 'companion' | 'fast' | 'think' | 'pulse_format';
 
 export type EonVoiceName = 'Kore' | 'Zephyr' | 'Puck' | 'Charon' | 'Fenrir';
 
@@ -67,7 +67,17 @@ export interface SpatialNode {
   connections: string[];
   metrics: Array<{ label: string; value: string }>;
   actionLabel?: string;
-  actionTarget?: 'chat' | 'sheets' | 'tasks' | 'calendar' | 'voice' | 'sound';
+  actionTarget?:
+    | 'chat'
+    | 'pulse_format'
+    | 'sheets'
+    | 'tasks'
+    | 'calendar'
+    | 'voice'
+    | 'sound'
+    | 'radar'
+    | 'room';
+  statusNote?: string;
 }
 
 export interface ProjectedNodeAnchor {
@@ -208,8 +218,31 @@ export interface GroundingMapPlace {
   snippets: string[];
 }
 
+export interface PulseFormatSegment {
+  text: string;
+  original: string;
+  kind: 'unchanged' | 'capitalization' | 'punctuation' | 'both';
+  capChanged: boolean;
+  punctChanged: boolean;
+  sentenceBreak: boolean;
+}
+
+export interface PulseFormatResult {
+  originalText: string;
+  formattedText: string;
+  summary: string;
+  segments: PulseFormatSegment[];
+  stats: {
+    capitalizationFixes: number;
+    punctuationFixes: number;
+    sentenceBreaks: number;
+    totalFixes: number;
+    wordCount: number;
+  };
+}
+
 export interface ExecutedActionLog {
-  type: 'room' | 'hologram' | 'routine' | 'memory' | 'proposal' | 'mode';
+  type: 'room' | 'hologram' | 'routine' | 'memory' | 'proposal' | 'mode' | 'pulse_format';
   summary: string;
 }
 
@@ -223,6 +256,7 @@ export interface ChatMessage {
   actions?: ExecutedActionLog[];
   webSources?: GroundingWebSource[];
   mapPlaces?: GroundingMapPlace[];
+  pulseFormat?: PulseFormatResult;
 }
 
 export interface CalendarEventItem {
@@ -257,6 +291,21 @@ export interface SheetTaskRow {
   source: 'google_sheets' | 'local';
 }
 
+export interface GmailMessageItem {
+  id: string;
+  threadId: string;
+  from: string;
+  to: string;
+  subject: string;
+  date: string;
+  snippet: string;
+  bodyText: string;
+  isUnread: boolean;
+  isStarred: boolean;
+  labelIds: string[];
+  source: 'gmail' | 'local';
+}
+
 export type WorkspaceMutationType =
   | 'create_event'
   | 'update_event'
@@ -266,7 +315,12 @@ export type WorkspaceMutationType =
   | 'delete_task'
   | 'create_sheet'
   | 'log_sheet_task'
-  | 'update_sheet_task_status';
+  | 'update_sheet_task_status'
+  | 'gmail_send'
+  | 'gmail_toggle_read'
+  | 'gmail_toggle_star'
+  | 'gmail_archive'
+  | 'gmail_trash';
 
 export interface PendingWorkspaceMutation {
   id: string;

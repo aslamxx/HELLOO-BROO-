@@ -1,5 +1,5 @@
 import React from 'react';
-import { AlertTriangle, Calendar, CheckSquare, Table2, X } from 'lucide-react';
+import { AlertTriangle, Calendar, CheckSquare, Mail, Send, Table2, X } from 'lucide-react';
 import type { PendingWorkspaceMutation } from '../types/eon';
 
 interface ConfirmMutationModalProps {
@@ -17,9 +17,14 @@ export const ConfirmMutationModal: React.FC<ConfirmMutationModalProps> = ({
 }) => {
   if (!mutation) return null;
 
-  const isDelete = mutation.type === 'delete_event' || mutation.type === 'delete_task';
+  const isDelete =
+    mutation.type === 'delete_event' ||
+    mutation.type === 'delete_task' ||
+    mutation.type === 'gmail_trash';
   const isEvent = mutation.type.includes('event');
   const isSheet = mutation.type.includes('sheet');
+  const isGmail = mutation.type.startsWith('gmail_');
+  const isGmailSend = mutation.type === 'gmail_send';
 
   return (
     <div
@@ -35,11 +40,15 @@ export const ConfirmMutationModal: React.FC<ConfirmMutationModalProps> = ({
               className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 border ${
                 isDelete
                   ? 'bg-[#F43F5E]/15 border-[#F43F5E]/40 text-[#FDA4AF]'
-                  : 'bg-[#A855F7]/18 border-[rgba(217,70,239,0.35)] text-[#E879F9]'
+                  : 'bg-[#A855F7]/18 border-[rgba(244,114,182,0.38)] text-[#F472B6]'
               }`}
             >
               {isDelete ? (
                 <AlertTriangle className="w-4 h-4" />
+              ) : isGmailSend ? (
+                <Send className="w-4 h-4" />
+              ) : isGmail ? (
+                <Mail className="w-4 h-4" />
               ) : isSheet ? (
                 <Table2 className="w-4 h-4" />
               ) : isEvent ? (
@@ -49,8 +58,8 @@ export const ConfirmMutationModal: React.FC<ConfirmMutationModalProps> = ({
               )}
             </div>
             <div>
-              <div className="font-mono text-[10px] tracking-[0.18em] uppercase text-[#E879F9]">
-                [ CONFIRM ACTION ]
+              <div className="font-mono text-[10px] tracking-[0.18em] uppercase text-[#F472B6]">
+                Confirm Action
               </div>
               <h3
                 id="confirm-mutation-title"
@@ -60,9 +69,11 @@ export const ConfirmMutationModal: React.FC<ConfirmMutationModalProps> = ({
               </h3>
               <p className="text-xs text-[#C7C3D8]">
                 {mutation.requiresGoogleAuth
-                  ? isSheet
-                    ? 'Google Sheets Action'
-                    : 'Google Workspace Action'
+                  ? isGmail
+                    ? 'Gmail Action'
+                    : isSheet
+                      ? 'Google Sheets Action'
+                      : 'Google Workspace Action'
                   : 'Local Preview Action'}
               </p>
             </div>
@@ -71,15 +82,17 @@ export const ConfirmMutationModal: React.FC<ConfirmMutationModalProps> = ({
             type="button"
             onClick={onCancel}
             aria-label="Close confirmation dialog"
-            className="text-[#B8B0CE] hover:text-[#E879F9] p-1 transition-colors"
+            className="text-[#B8B0CE] hover:text-[#F472B6] p-1 transition-colors"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="rounded-lg bg-[#060609]/85 border border-[rgba(217,70,239,0.18)] p-3.5 space-y-1.5">
+        <div className="rounded-lg bg-[#060609]/85 border border-[rgba(244,114,182,0.2)] p-3.5 space-y-1.5">
           <div className="text-sm font-semibold text-[#F5F3FF]">{mutation.targetName}</div>
-          <p className="text-xs text-[#C7C3D8] leading-relaxed">{mutation.description}</p>
+          <p className="text-xs text-[#C7C3D8] leading-relaxed whitespace-pre-wrap">
+            {mutation.description}
+          </p>
         </div>
 
         <div className="flex items-center justify-end gap-2.5 pt-1">
@@ -87,7 +100,7 @@ export const ConfirmMutationModal: React.FC<ConfirmMutationModalProps> = ({
             type="button"
             onClick={onCancel}
             disabled={busy}
-            className="px-4 py-2 rounded-lg bg-[#060609]/85 hover:border-[#E879F9] border border-[rgba(217,70,239,0.22)] text-xs font-medium text-[#E4DFF2] transition-colors"
+            className="px-4 py-2 rounded-lg bg-[#060609]/85 hover:border-[#F472B6] border border-[rgba(217,70,239,0.22)] text-xs font-medium text-[#E4DFF2] transition-colors"
           >
             Cancel
           </button>
@@ -101,7 +114,15 @@ export const ConfirmMutationModal: React.FC<ConfirmMutationModalProps> = ({
                 : 'uai-btn-primary'
             }`}
           >
-            {busy ? 'Applying...' : isDelete ? 'Confirm Delete' : 'Confirm Update'}
+            {busy
+              ? 'Applying...'
+              : mutation.type === 'gmail_trash'
+                ? 'Move to Trash'
+                : isDelete
+                  ? 'Confirm Delete'
+                  : isGmailSend
+                    ? 'Confirm Send'
+                    : 'Confirm Update'}
           </button>
         </div>
       </div>

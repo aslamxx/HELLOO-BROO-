@@ -102,55 +102,73 @@ export class SelectiveBloomPipeline {
     height: number,
     isSoftwareGl: boolean,
     initialBloomEnabled: boolean,
-    initialMotionBlurEnabled = true
+    initialMotionBlurEnabled = true,
+    disableComposer = false
   ) {
     this.renderer = renderer;
     this.scene = scene;
     this.camera = camera;
-    this.isSoftwareGl = isSoftwareGl;
-    this.bloomEnabled = !isSoftwareGl && initialBloomEnabled;
-    this.motionBlurEnabled = !isSoftwareGl && initialMotionBlurEnabled;
+    this.isSoftwareGl = isSoftwareGl || disableComposer;
+    this.bloomEnabled = !this.isSoftwareGl && initialBloomEnabled;
+    this.motionBlurEnabled = !this.isSoftwareGl && initialMotionBlurEnabled;
 
-    if (!isSoftwareGl) {
-      const w = Math.max(1, width);
-      const h = Math.max(1, height);
-      const pr = renderer.getPixelRatio();
+    if (!this.isSoftwareGl) {
+      try {
+        const w = Math.max(1, width);
+        const h = Math.max(1, height);
+        const pr = renderer.getPixelRatio();
+        const gl = renderer.getContext();
+        const isWebGL2 = renderer.capabilities.isWebGL2;
+        const supportsHalfFloatRT =
+          isWebGL2
+            ? Boolean(gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float'))
+            : Boolean(gl.getExtension('EXT_color_buffer_half_float') && gl.getExtension('OES_texture_half_float'));
 
-      // HDR HalfFloat render target so emissive hologram accents, particles & volumetric
-      // filaments bloom with lush optical radiance while porcelain skin stays crisp.
-      const rt = new THREE.WebGLRenderTarget(Math.max(1, Math.floor(w * pr)), Math.max(1, Math.floor(h * pr)), {
-        type: THREE.HalfFloatType,
-        samples: 2,
-      });
-      this.renderTarget = rt;
+        // HDR HalfFloat render target when supported; falls back cleanly to UnsignedByteType on restricted GPUs
+        const rt = new THREE.WebGLRenderTarget(
+          Math.max(1, Math.floor(w * pr)),
+          Math.max(1, Math.floor(h * pr)),
+          {
+            type: supportsHalfFloatRT ? THREE.HalfFloatType : THREE.UnsignedByteType,
+            samples: isWebGL2 ? 2 : 0,
+          }
+        );
+        this.renderTarget = rt;
 
-      const composer = new EffectComposer(renderer, rt);
-      composer.setPixelRatio(pr);
-      composer.setSize(w, h);
+        const composer = new EffectComposer(renderer, rt);
+        composer.setPixelRatio(pr);
+        composer.setSize(w, h);
 
-      const renderPass = new RenderPass(scene, camera);
+        const renderPass = new RenderPass(scene, camera);
 
-      const bloomPass = new UnrealBloomPass(
-        new THREE.Vector2(w, h),
-        this.baseBloomStrength, // refined optical glow that keeps VEXARIA's face and textures razor-sharp
-        0.46, // tighter halo so bloom never fogs over the avatar's face
-        0.98 // strict HDR threshold: only emissive > 1.0 energy, orbs & particles bloom
-      );
-      bloomPass.enabled = this.bloomEnabled;
+        const bloomPass = new UnrealBloomPass(
+          new THREE.Vector2(w, h),
+          this.baseBloomStrength, // refined optical glow that keeps VEXARIA's face and textures razor-sharp
+          0.46, // tighter halo so bloom never fogs over the avatar's face
+          0.98 // strict HDR threshold: only emissive > 1.0 energy, orbs & particles bloom
+        );
+        bloomPass.enabled = this.bloomEnabled;
 
-      const motionBlurPass = new ShaderPass(CameraMotionBlurShader);
-      motionBlurPass.uniforms.uMotionBlurOn.value = this.motionBlurEnabled ? 1.0 : 0.0;
+        const motionBlurPass = new ShaderPass(CameraMotionBlurShader);
+        motionBlurPass.uniforms.uMotionBlurOn.value = this.motionBlurEnabled ? 1.0 : 0.0;
 
-      const outputPass = new OutputPass();
+        const outputPass = new OutputPass();
 
-      composer.addPass(renderPass);
-      composer.addPass(bloomPass);
-      composer.addPass(motionBlurPass);
-      composer.addPass(outputPass);
+        composer.addPass(renderPass);
+        composer.addPass(bloomPass);
+        composer.addPass(motionBlurPass);
+        composer.addPass(outputPass);
 
-      this.composer = composer;
-      this.bloomPass = bloomPass;
-      this.motionBlurPass = motionBlurPass;
+        this.composer = composer;
+        this.bloomPass = bloomPass;
+        this.motionBlurPass = motionBlurPass;
+      } catch {
+        // Safely fall back to direct WebGLRenderer rendering if post-processing FBO setup fails
+        this.dispose();
+        this.isSoftwareGl = true;
+        this.bloomEnabled = false;
+        this.motionBlurEnabled = false;
+      }
     }
   }
 

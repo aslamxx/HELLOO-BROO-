@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Mail,
   MessageCircle,
   Mic,
   MicOff,
@@ -20,9 +21,13 @@ import {
 } from './components/BottomControlDock';
 import { ChatDrawer } from './components/ChatDrawer';
 import { ConfirmMutationModal } from './components/ConfirmMutationModal';
+import { ExplorePanel } from './components/ExplorePanel';
+import { GmailPage } from './components/GmailPage';
+import { MusicEnvironmentPopover } from './components/MusicEnvironmentPopover';
 import { NodeInspectorHud } from './components/NodeInspectorHud';
 import { PlannerPanel, type PlannerTabId } from './components/PlannerPanel';
 import { SettingsModal } from './components/SettingsModal';
+import { SmartRoomSidebar } from './components/SmartRoomSidebar';
 import { AudioSpectrumBar } from './components/AudioSpectrumBar';
 import { AwakeningOverlay } from './components/AwakeningOverlay';
 import { HelloEonLogo } from './components/HelloEonLogo';
@@ -40,13 +45,17 @@ import {
   deleteGoogleCalendarEvent,
   deleteGoogleTask,
   extractSpreadsheetId,
+  fetchGmailMessages,
   fetchGoogleCalendarEvents,
   fetchGoogleTasks,
   fetchSheetTasks,
   initGoogleAuth,
+  modifyGmailMessageLabels,
+  sendGmailMessage,
   signInWithGoogleWorkspace,
   signOutGoogleWorkspace,
   toggleGoogleTask,
+  trashGmailMessage,
   updateGoogleCalendarEvent,
   updateSheetTaskStatus,
 } from './services/googleWorkspace';
@@ -62,6 +71,7 @@ import type {
   EonVisualMode,
   EonVoiceName,
   ExecutedActionLog,
+  GmailMessageItem,
   HabitEvent,
   HologramFormation,
   HologramPreset,
@@ -69,6 +79,7 @@ import type {
   Participant,
   ParticleRipple,
   PendingWorkspaceMutation,
+  PulseFormatResult,
   SheetTaskRow,
   SmartRoomState,
   SpatialNode,
@@ -154,6 +165,41 @@ const INITIAL_LOCAL_EVENTS: CalendarEventItem[] = [
   },
 ];
 
+const INITIAL_LOCAL_GMAIL_MESSAGES: GmailMessageItem[] = [
+  {
+    id: 'local-mail-1',
+    threadId: 'local-thread-1',
+    from: 'HELLO EON Concierge <eon@workspace.local>',
+    to: 'you@example.com',
+    subject: 'Welcome to Gmail inside HELLO EON',
+    date: new Date().toISOString(),
+    snippet:
+      'Sign in with Google to load your live Gmail inbox, search threads, star or archive messages, and draft replies with EON.',
+    bodyText:
+      'Welcome to your unified Gmail Command Center inside HELLO EON.\n\nClick "Sign in with Google" in the top-right bar to connect your live Gmail account. Once signed in, you can read your inbox, filter unread or starred messages, search across threads, compose or reply with confirmation, and ask EON to summarize or draft replies for any email.',
+    isUnread: true,
+    isStarred: true,
+    labelIds: ['INBOX', 'UNREAD', 'STARRED'],
+    source: 'local',
+  },
+  {
+    id: 'local-mail-2',
+    threadId: 'local-thread-2',
+    from: 'Workspace Briefing <briefing@workspace.local>',
+    to: 'you@example.com',
+    subject: 'Tip: Draft & Polish Replies with Pulse Format',
+    date: new Date(Date.now() - 3600_000 * 3).toISOString(),
+    snippet:
+      'Click "Draft with EON" on any message to summarize key points or write a crisp response directly in AI Chat.',
+    bodyText:
+      'Select any email and click "Draft with EON" to jump into AI Chat with the message context ready to summarize or reply.\n\nEvery action that sends, archives, marks read/unread, or moves an email to Trash always prompts you with a clear confirmation dialog first.',
+    isUnread: false,
+    isStarred: false,
+    labelIds: ['INBOX'],
+    source: 'local',
+  },
+];
+
 function loadInitialSettings(): EonSettings {
   const prefersReduced =
     typeof window !== 'undefined' &&
@@ -196,10 +242,14 @@ export default function App() {
   const initialPresetParam = urlParams.get('preset') || undefined;
 
   const [activePopover, setActivePopover] = useState<DockPopoverId>('none');
-  const [dockCollapsed, setDockCollapsed] = useState(false);
+  const [dockCollapsed, setDockCollapsed] = useState(true);
   const [chatOpen, setChatOpen] = useState(false);
+  const [gmailOpen, setGmailOpen] = useState(false);
+  const [soundOpen, setSoundOpen] = useState(false);
   const [plannerOpen, setPlannerOpen] = useState(false);
   const [plannerTab, setPlannerTab] = useState<PlannerTabId>('sheets');
+  const [radarOpen, setRadarOpen] = useState(false);
+  const [roomOpen, setRoomOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settings, setSettings] = useState<EonSettings>(loadInitialSettings);
 
@@ -274,6 +324,10 @@ export default function App() {
   const [sheetRows, setSheetRows] = useState<SheetTaskRow[]>(INITIAL_LOCAL_SHEET_ROWS);
   const [events, setEvents] = useState<CalendarEventItem[]>(INITIAL_LOCAL_EVENTS);
   const [tasks, setTasks] = useState<TaskItem[]>(INITIAL_LOCAL_TASKS);
+  const [gmailMessages, setGmailMessages] = useState<GmailMessageItem[]>(
+    INITIAL_LOCAL_GMAIL_MESSAGES
+  );
+  const [gmailSyncing, setGmailSyncing] = useState(false);
   const [pendingMutation, setPendingMutation] = useState<PendingWorkspaceMutation | null>(null);
   const [mutationBusy, setMutationBusy] = useState(false);
 
@@ -499,21 +553,41 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  // Sync Google Sheets, Calendar & Tasks
+  const refreshGmailMessages = useCallback(async (query = 'in:inbox') => {
+    setGmailSyncing(true);
+    setWorkspaceError(null);
+    try {
+      const items = await fetchGmailMessages(query, 18);
+      setGmailMessages(items);
+    } catch (err) {
+      setWorkspaceError(
+        err instanceof Error ? err.message : 'Failed to load Gmail messages.'
+      );
+    } finally {
+      setGmailSyncing(false);
+    }
+  }, []);
+
+  // Sync Gmail, Google Sheets, Calendar & Tasks
   const syncGoogleWorkspaceData = useCallback(async (sheetIdOverride?: string | null) => {
     setWorkspaceSyncing(true);
+    setGmailSyncing(true);
     setWorkspaceError(null);
     try {
       const targetSheetId =
         sheetIdOverride !== undefined ? sheetIdOverride : spreadsheetIdRef.current;
 
-      const [calEvents, taskData] = await Promise.all([
+      const [calEvents, taskData, mailItems] = await Promise.all([
         fetchGoogleCalendarEvents(),
         fetchGoogleTasks(),
+        fetchGmailMessages('in:inbox', 18).catch(() => null),
       ]);
       setEvents(calEvents);
       setTasks(taskData.tasks);
       setTaskListId(taskData.listId);
+      if (mailItems !== null) {
+        setGmailMessages(mailItems);
+      }
 
       if (targetSheetId) {
         try {
@@ -542,6 +616,7 @@ export default function App() {
       );
     } finally {
       setWorkspaceSyncing(false);
+      setGmailSyncing(false);
     }
   }, []);
 
@@ -568,7 +643,7 @@ export default function App() {
       setGoogleUser(res.user);
       setGoogleConnected(true);
       await syncGoogleWorkspaceData();
-      showToast('Connected Google Sheets, Tasks & Calendar');
+      showToast('Connected Gmail, Sheets, Tasks & Calendar');
     } catch (err) {
       setWorkspaceError(err instanceof Error ? err.message : 'Google sign-in failed.');
     } finally {
@@ -585,6 +660,7 @@ export default function App() {
     setSheetRows(INITIAL_LOCAL_SHEET_ROWS);
     setEvents(INITIAL_LOCAL_EVENTS);
     setTasks(INITIAL_LOCAL_TASKS);
+    setGmailMessages(INITIAL_LOCAL_GMAIL_MESSAGES);
     showToast('Signed out of Google');
   };
 
@@ -906,6 +982,117 @@ export default function App() {
         }
         setEvents((prev) => prev.filter((e) => e.id !== eventId));
         showToast('Event removed');
+      } else if (type === 'gmail_send') {
+        const to = String(payload.to || '');
+        const subject = String(payload.subject || '(No Subject)');
+        const body = String(payload.body || '');
+        const threadId = payload.threadId ? String(payload.threadId) : undefined;
+        if (requiresGoogleAuth && googleConnected) {
+          const sent = await sendGmailMessage({ to, subject, body, threadId });
+          setGmailMessages((prev) => [
+            {
+              id: sent.id,
+              threadId: sent.threadId || threadId || sent.id,
+              from: googleUser?.email || 'You',
+              to,
+              subject,
+              date: new Date().toISOString(),
+              snippet: body.slice(0, 140),
+              bodyText: body,
+              isUnread: false,
+              isStarred: false,
+              labelIds: ['SENT'],
+              source: 'gmail',
+            },
+            ...prev,
+          ]);
+          showToast(`Email sent to ${to}`);
+        } else {
+          setGmailMessages((prev) => [
+            {
+              id: `local-sent-${Date.now()}`,
+              threadId: threadId || `local-thread-${Date.now()}`,
+              from: 'You (Preview)',
+              to,
+              subject,
+              date: new Date().toISOString(),
+              snippet: body.slice(0, 140),
+              bodyText: body,
+              isUnread: false,
+              isStarred: false,
+              labelIds: ['SENT'],
+              source: 'local',
+            },
+            ...prev,
+          ]);
+          showToast(`Saved preview email to ${to}`);
+        }
+      } else if (type === 'gmail_toggle_read') {
+        const messageId = String(payload.messageId);
+        const markAsRead = Boolean(payload.markAsRead);
+        const source = String(payload.source || 'local');
+        if (source === 'gmail' && googleConnected) {
+          await modifyGmailMessageLabels(
+            messageId,
+            markAsRead ? [] : ['UNREAD'],
+            markAsRead ? ['UNREAD'] : []
+          );
+        }
+        setGmailMessages((prev) =>
+          prev.map((m) =>
+            m.id === messageId
+              ? {
+                  ...m,
+                  isUnread: !markAsRead,
+                  labelIds: markAsRead
+                    ? m.labelIds.filter((l) => l !== 'UNREAD')
+                    : Array.from(new Set([...m.labelIds, 'UNREAD'])),
+                }
+              : m
+          )
+        );
+        showToast(markAsRead ? 'Marked email as read' : 'Marked email as unread');
+      } else if (type === 'gmail_toggle_star') {
+        const messageId = String(payload.messageId);
+        const star = Boolean(payload.star);
+        const source = String(payload.source || 'local');
+        if (source === 'gmail' && googleConnected) {
+          await modifyGmailMessageLabels(
+            messageId,
+            star ? ['STARRED'] : [],
+            star ? [] : ['STARRED']
+          );
+        }
+        setGmailMessages((prev) =>
+          prev.map((m) =>
+            m.id === messageId
+              ? {
+                  ...m,
+                  isStarred: star,
+                  labelIds: star
+                    ? Array.from(new Set([...m.labelIds, 'STARRED']))
+                    : m.labelIds.filter((l) => l !== 'STARRED'),
+                }
+              : m
+          )
+        );
+        showToast(star ? 'Email starred' : 'Star removed');
+      } else if (type === 'gmail_archive') {
+        const messageId = String(payload.messageId);
+        const source = String(payload.source || 'local');
+        if (source === 'gmail' && googleConnected) {
+          await modifyGmailMessageLabels(messageId, [], ['INBOX']);
+        }
+        setGmailMessages((prev) => prev.filter((m) => m.id !== messageId));
+        showToast('Email archived');
+      } else if (type === 'gmail_trash') {
+        const messageId = String(payload.messageId);
+        const source = String(payload.source || 'local');
+        if (source === 'gmail' && googleConnected) {
+          await trashGmailMessage(messageId);
+        }
+        setGmailMessages((prev) => prev.filter((m) => m.id !== messageId));
+        showToast('Email moved to Trash');
       }
       setPendingMutation(null);
     } catch (err) {
@@ -1191,6 +1378,45 @@ export default function App() {
           logs.push({
             type: 'proposal',
             summary: `Staged calendar confirmation: "${summary}"`,
+          });
+        } else if (call.name === 'pulse_format_text') {
+          const pfResult = args.pulseFormatResult as PulseFormatResult | undefined;
+          if (pfResult && pfResult.formattedText) {
+            setPlannerOpen(false);
+            setRadarOpen(false);
+            setRoomOpen(false);
+            setChatMode('pulse_format');
+            setChatOpen(true);
+            setMessages((prev) => [
+              ...prev,
+              {
+                id: `u-pf-${Date.now()}`,
+                role: 'user',
+                text: pfResult.originalText,
+                mode: 'pulse_format',
+                timestamp: new Date().toISOString(),
+              },
+              {
+                id: `a-pf-${Date.now() + 1}`,
+                role: 'assistant',
+                text: pfResult.formattedText,
+                mode: 'pulse_format',
+                timestamp: new Date().toISOString(),
+                pulseFormat: pfResult,
+                actions: [
+                  {
+                    type: 'pulse_format',
+                    summary: pfResult.summary,
+                  },
+                ],
+              },
+            ]);
+          }
+          logs.push({
+            type: 'pulse_format',
+            summary: pfResult
+              ? `Pulse Format applied (${pfResult.stats.totalFixes} fixes, 0 words changed)`
+              : 'Pulse Format applied without changing words',
           });
         }
       }
@@ -1491,7 +1717,7 @@ export default function App() {
     [showToast]
   );
 
-  // Send message to Multi-Turn Chat or Quick Command Bar
+  // Send message to Multi-Turn Chat, Quick Command Bar, or One-Tap Pulse Format
   const sendChatRequest = async (text: string, modeOverride?: ChatMode) => {
     const effectiveMode = modeOverride || chatMode;
     const userMsg: ChatMessage = {
@@ -1508,6 +1734,43 @@ export default function App() {
     else setChatBusy(true);
 
     try {
+      if (effectiveMode === 'pulse_format') {
+        const resp = await fetch('/api/pulse-format', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text }),
+        });
+        const data = (await resp.json()) as {
+          result?: PulseFormatResult;
+          latencyMs?: number;
+          error?: string;
+        };
+        if (!resp.ok || !data.result) {
+          throw new Error(
+            data.error || 'Pulse Format requires an active AI connection. Please try again.'
+          );
+        }
+
+        const pf = data.result;
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `a-pf-${Date.now()}`,
+            role: 'assistant',
+            text: pf.formattedText,
+            mode: 'pulse_format',
+            timestamp: new Date().toISOString(),
+            latencyMs: data.latencyMs,
+            pulseFormat: pf,
+            actions: [{ type: 'pulse_format', summary: pf.summary }],
+          },
+        ]);
+        showToast(
+          `Pulse Format: ${pf.stats.totalFixes} fix${pf.stats.totalFixes === 1 ? '' : 'es'} · 0 words changed`
+        );
+        return;
+      }
+
       const resp = await fetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1521,6 +1784,7 @@ export default function App() {
       const data = (await resp.json()) as {
         text?: string;
         toolCalls?: Array<{ id?: string; name: string; args: Record<string, unknown> }>;
+        pulseFormat?: PulseFormatResult;
         latencyMs?: number;
         error?: string;
       };
@@ -1530,11 +1794,12 @@ export default function App() {
       const replyMsg: ChatMessage = {
         id: `a-${Date.now()}`,
         role: 'assistant',
-        text: data.text || 'Done. Your space is updated.',
-        mode: effectiveMode,
+        text: data.pulseFormat?.formattedText || data.text || 'Done. Your space is updated.',
+        mode: data.pulseFormat ? 'pulse_format' : effectiveMode,
         timestamp: new Date().toISOString(),
         latencyMs: data.latencyMs,
         actions: executedLogs,
+        pulseFormat: data.pulseFormat,
       };
       setMessages((prev) => [...prev, replyMsg]);
       if (modeOverride === 'fast') {
@@ -1576,22 +1841,55 @@ export default function App() {
 
   const handleOpenOrbFeature = (target: NonNullable<SpatialNode['actionTarget']>) => {
     setSelectedNode(null);
-    if (target === 'chat') {
+    setGmailOpen(false);
+    setSoundOpen(false);
+    if (target === 'pulse_format') {
       setPlannerOpen(false);
+      setRadarOpen(false);
+      setRoomOpen(false);
+      setActivePopover('none');
+      handleSelectVisualMode('ai_intelligence', true);
+      setChatMode('pulse_format');
+      setChatOpen(true);
+    } else if (target === 'chat') {
+      setPlannerOpen(false);
+      setRadarOpen(false);
+      setRoomOpen(false);
       setActivePopover('none');
       setChatOpen(true);
     } else if (target === 'sheets' || target === 'tasks' || target === 'calendar') {
       setChatOpen(false);
+      setRadarOpen(false);
+      setRoomOpen(false);
       setActivePopover('none');
+      handleSelectVisualMode('financial', true);
       setPlannerTab(target);
       setPlannerOpen(true);
     } else if (target === 'voice') {
       setActivePopover('none');
+      handleSelectVisualMode('cosmic', true);
       void handleToggleVoice();
+    } else if (target === 'radar') {
+      setChatOpen(false);
+      setPlannerOpen(false);
+      setRoomOpen(false);
+      setActivePopover('none');
+      handleSelectVisualMode('scientific', true);
+      setRadarOpen(true);
+    } else if (target === 'room') {
+      setChatOpen(false);
+      setPlannerOpen(false);
+      setRadarOpen(false);
+      setActivePopover('none');
+      handleSelectVisualMode('architectural', true);
+      setRoomOpen(true);
     } else if (target === 'sound') {
       setChatOpen(false);
       setPlannerOpen(false);
-      setActivePopover('music');
+      setRadarOpen(false);
+      setRoomOpen(false);
+      setActivePopover('none');
+      setSoundOpen(true);
     }
   };
 
@@ -1599,76 +1897,64 @@ export default function App() {
   const isEonSpeaking =
     voiceStatus === 'speaking' || speakingMessageId !== null || testingVoice;
 
-  type TopNavKey = 'assistant' | 'sheets' | 'chat' | 'sound';
-  const activeTopNav: TopNavKey = plannerOpen
-    ? 'sheets'
-    : chatOpen
-      ? 'chat'
-      : activePopover === 'music'
-        ? 'sound'
-        : 'assistant';
+  type TopNavKey = 'assistant' | 'gmail' | 'sheets' | 'chat' | 'sound';
+  const activeTopNav: TopNavKey = gmailOpen
+    ? 'gmail'
+    : plannerOpen
+      ? 'sheets'
+      : chatOpen
+        ? 'chat'
+        : soundOpen
+          ? 'sound'
+          : 'assistant';
 
   const topNavItems: Array<{ id: TopNavKey; label: string; icon: React.ReactNode }> = [
     { id: 'assistant', label: 'Assistant', icon: <Sparkles className="w-4 h-4" /> },
+    { id: 'gmail', label: 'Gmail', icon: <Mail className="w-4 h-4" /> },
     { id: 'sheets', label: 'Sheets & Tasks', icon: <Table2 className="w-4 h-4" /> },
     { id: 'chat', label: 'AI Chat', icon: <MessageCircle className="w-4 h-4" /> },
     { id: 'sound', label: 'Sound', icon: <Music className="w-4 h-4" /> },
   ];
 
   const handleSelectTopNav = (key: TopNavKey) => {
-    if (key === 'assistant') {
-      setPlannerOpen(false);
-      setChatOpen(false);
-      setActivePopover('none');
-    } else if (key === 'sheets') {
-      setChatOpen(false);
-      setActivePopover('none');
-      setPlannerTab('sheets');
-      setPlannerOpen((v) => !v);
-    } else if (key === 'chat') {
-      setPlannerOpen(false);
-      setActivePopover('none');
-      setChatOpen((v) => !v);
-    } else if (key === 'sound') {
-      setPlannerOpen(false);
-      setChatOpen(false);
-      setActivePopover((curr) => (curr === 'music' ? 'none' : 'music'));
-    }
+    setRadarOpen(false);
+    setRoomOpen(false);
+    setSelectedNode(null);
+    setActivePopover('none');
+    setGmailOpen(key === 'gmail');
+    setPlannerOpen(key === 'sheets');
+    if (key === 'sheets') setPlannerTab('sheets');
+    setChatOpen(key === 'chat');
+    setSoundOpen(key === 'sound');
   };
 
   return (
-    <div className="h-[100dvh] w-screen flex flex-col bg-[#060609] text-[#F5F3FF] overflow-hidden">
-      {/* Top Bar: Luminous HELLO EON Vector Logo + 4 Scannable Tabs */}
-      <header className="relative h-16 shrink-0 px-5 sm:px-7 border-b border-[rgba(217,70,239,0.22)] bg-[#060609]/95 flex items-center justify-between gap-6 z-30">
-        {/* Subtle violet-magenta ambient glow along header edge */}
+    <div className="h-[100dvh] w-full flex flex-col bg-[#060609] text-[#F5F3FF] overflow-hidden">
+      {/* Top Bar: Matching Pinkish-Orchid UAI Header + Luminous HELLO EON Logo */}
+      <header className="relative min-h-[3.5rem] sm:min-h-[4rem] shrink-0 px-3.5 sm:px-7 pt-[env(safe-area-inset-top)] uai-header-surface flex items-center justify-between gap-3 sm:gap-6 z-30">
+        {/* Luminous Pink-Orchid Bottom Hairline Accent */}
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0"
-          style={{
-            background:
-              'radial-gradient(38% 120% at 12% 50%, rgba(76, 29, 149, 0.28) 0%, rgba(76, 29, 149, 0) 70%), radial-gradient(32% 110% at 88% 50%, rgba(112, 26, 117, 0.22) 0%, rgba(112, 26, 117, 0) 72%)',
-          }}
+          className="pointer-events-none absolute inset-x-0 bottom-0 h-[1.5px] uai-header-hairline"
         />
 
         {/* Zone 1: Luminous HELLO EON Vector SVG Logo */}
         <button
           type="button"
           onClick={() => {
-            setActivePopover('none');
-            setChatOpen(false);
-            setPlannerOpen(false);
+            handleSelectTopNav('assistant');
             cameraActionRef.current?.resetCamera();
           }}
-          aria-label="HELLO EON — Reset Camera View"
+          aria-label="HELLO EON — Return to 3D Stage"
           className="relative z-10 inline-flex items-center hover:brightness-110 transition-[filter,transform] active:scale-[0.98] whitespace-nowrap shrink-0 rounded-md"
         >
           <HelloEonLogo variant="header" />
         </button>
 
-        {/* Zone 2: Clear Icon + Text Navigation Tabs */}
+        {/* Zone 2: Clean Typography Navigation Tabs with Glowing Pink-Orchid Indicator */}
         <nav
           aria-label="Main features"
-          className="relative z-10 hidden md:flex items-center gap-7 text-sm font-medium"
+          className="relative z-10 hidden md:flex items-center gap-7 text-sm font-medium h-full"
         >
           {topNavItems.map((item) => {
             const active = activeTopNav === item.id;
@@ -1677,38 +1963,56 @@ export default function App() {
                 key={item.id}
                 type="button"
                 onClick={() => handleSelectTopNav(item.id)}
-                className={`py-2 border-b-2 inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 ${
+                className={`relative h-full px-1 inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 ${
                   active
-                    ? 'border-[#E879F9] text-[#F5F3FF]'
-                    : 'border-transparent text-[#B8B0CE] hover:text-[#E879F9]'
+                    ? 'text-[#FFF5FC]'
+                    : 'text-[#DECBE9] hover:text-[#F9A8D4]'
                 }`}
               >
-                <span className={active ? 'text-[#E879F9]' : 'text-[#9B95B3]'}>
+                <span
+                  className={
+                    active
+                      ? 'text-[#F472B6] drop-shadow-[0_0_8px_rgba(244,114,182,0.75)]'
+                      : 'text-[#C9A4DB] transition-colors'
+                  }
+                >
                   {item.icon}
                 </span>
                 <span>{item.label}</span>
+                {active && (
+                  <>
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-gradient-to-r from-[#F472B6] via-[#E879F9] to-[#A855F7] shadow-[0_0_12px_rgba(244,114,182,0.85)]"
+                    />
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-x-0 bottom-0 h-7 bg-gradient-to-t from-[#EC4899]/20 to-transparent"
+                    />
+                  </>
+                )}
               </button>
             );
           })}
         </nav>
 
-        {/* Zone 3: Settings Button */}
+        {/* Zone 3: Matching Pink-Orchid Settings Button */}
         <div className="relative z-10 flex items-center gap-2 shrink-0">
           <button
             type="button"
             onClick={() => setSettingsOpen(true)}
             aria-label="Open Settings"
             title="Voice & Visual Settings"
-            className="h-9 px-3.5 rounded-lg bg-[rgba(17,17,24,0.84)] border border-[rgba(217,70,239,0.24)] text-[#C7C3D8] hover:border-[#E879F9] hover:text-[#E879F9] flex items-center gap-1.5 text-xs font-medium transition-colors shrink-0"
+            className="h-9 px-3.5 rounded-lg bg-[rgba(54,18,64,0.68)] border border-[rgba(244,114,182,0.36)] text-[#F8E7FA] hover:bg-[rgba(217,70,239,0.22)] hover:border-[#F472B6] hover:text-white hover:shadow-[0_0_18px_rgba(236,72,153,0.38)] flex items-center gap-1.5 text-xs font-medium transition-all shrink-0 whitespace-nowrap"
           >
-            <Settings className="w-4 h-4" />
+            <Settings className="w-4 h-4 text-[#F472B6]" />
             <span className="hidden sm:inline">Settings</span>
           </button>
         </div>
       </header>
 
-      {/* Mobile Compact Icon + Text Tab Strip */}
-      <div className="md:hidden flex items-center justify-around px-2 py-1.5 bg-[#060609] border-b border-[rgba(217,70,239,0.18)] text-xs z-20">
+      {/* Mobile Compact Icon + Text Tab Strip (Matching Pink-Orchid Tint) */}
+      <div className="relative md:hidden flex items-center justify-start sm:justify-around gap-1 px-2 py-1.5 bg-[rgba(24,10,34,0.94)] border-b border-[rgba(244,114,182,0.28)] text-xs z-20 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {topNavItems.map((item) => {
           const active = activeTopNav === item.id;
           return (
@@ -1716,8 +2020,8 @@ export default function App() {
               key={item.id}
               type="button"
               onClick={() => handleSelectTopNav(item.id)}
-              className={`px-2 py-1 font-medium inline-flex items-center gap-1 whitespace-nowrap transition-colors ${
-                active ? 'text-[#E879F9]' : 'text-[#B8B0CE] hover:text-[#F5F3FF]'
+              className={`min-h-[34px] px-2.5 py-1 font-medium inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors touch-manipulation ${
+                active ? 'text-[#F9A8D4]' : 'text-[#D6C2E4] hover:text-[#FFF5FC]'
               }`}
             >
               {item.icon}
@@ -1760,14 +2064,22 @@ export default function App() {
             onIntroComplete={handleIntroComplete}
           />
 
-          {/* Subtle Architectural Grid & Ambient Violet-Magenta Peripheral Aura (non-interactive) */}
+          {/* Subtle Architectural Grid & Animated Pinkish-Violet Chromatic Atmosphere (non-interactive, center unobstructed) */}
           <div
             aria-hidden="true"
             className="pointer-events-none absolute inset-0 z-[1] uai-grid-overlay"
           />
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-0 z-[1] uai-ambient-aura opacity-75"
+            className="pointer-events-none absolute inset-0 z-[1] uai-ambient-aura"
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 z-[1] uai-landing-aurora"
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 z-[1] uai-landing-aurora-secondary"
           />
 
           {/* 7-Second Live Three.js EON Awakening Intro Overlay */}
@@ -1782,73 +2094,15 @@ export default function App() {
             onToggleSkipOnLaunch={(skip) => updateSettings({ skipIntroOnLaunch: skip })}
           />
 
-          {/* Futuristic UAI Top-Left Micro-Label & Live Voice Caption HUD */}
-          {!introActive && !chatOpen && !plannerOpen && (
-            <div className="pointer-events-none absolute top-5 left-5 sm:left-6 z-10 max-w-sm space-y-2.5">
-              <div className="space-y-1">
-                <div className="font-mono text-[10px] tracking-[0.22em] uppercase text-[#E879F9]">
-                  {isVoiceLive ? '[ VOICE ACTIVE ]' : '[ EON CORE ]'}
-                </div>
-                <p className="text-xs text-[#C7C3D8] leading-snug">
-                  Select an orb to inspect · Drag to orbit
-                </p>
-              </div>
-
-              {(isVoiceLive || voiceStatus === 'error') && (
-                <div className="pointer-events-auto rounded-xl uai-panel-strong px-3.5 py-3 space-y-2.5">
-                  <div className="flex items-center justify-between gap-3">
-                    <span className="font-mono text-[11px] font-semibold tracking-[0.12em] uppercase text-[#E879F9] flex items-center gap-1.5">
-                      <Volume2 className="w-3.5 h-3.5" />
-                      {voiceStatus === 'speaking'
-                        ? 'EON Speaking'
-                        : voiceStatus === 'listening'
-                          ? 'Listening'
-                          : 'Voice Issue'}
-                    </span>
-
-                    {isVoiceLive && (
-                      <button
-                        type="button"
-                        onClick={handleToggleMute}
-                        className="px-2.5 py-1 rounded-md bg-[#060609]/80 border border-[rgba(217,70,239,0.28)] hover:border-[#E879F9] text-[11px] text-[#F5F3FF] flex items-center gap-1 transition-colors"
-                      >
-                        {voiceMuted ? (
-                          <MicOff className="w-3 h-3 text-[#F43F5E]" />
-                        ) : (
-                          <Mic className="w-3 h-3 text-[#E879F9]" />
-                        )}
-                        {voiceMuted ? 'Muted' : 'Mic On'}
-                      </button>
-                    )}
-                  </div>
-
-                  {isVoiceLive && (
-                    <AudioSpectrumBar audioSpectrumRef={audioSpectrumRef} active={isVoiceLive} />
-                  )}
-
-                  {voiceStatus === 'error' && voiceStatusText && (
-                    <p className="text-xs text-[#FDA4AF]">{voiceStatusText}</p>
-                  )}
-                  {liveUserLine && (
-                    <p className="text-xs text-[#C7C3D8] leading-snug">You: {liveUserLine}</p>
-                  )}
-                  {liveAgentLine && (
-                    <p className="text-xs text-[#F5F3FF] leading-snug">EON: {liveAgentLine}</p>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
-
           {/* Contextual 3D Orb Feature Guide (top-right inside stage) */}
-          {selectedNode && (
-            <div className="pointer-events-none absolute top-5 right-5 sm:right-6 z-20">
+          {selectedNode && activeTopNav === 'assistant' && (
+            <div className="pointer-events-none absolute top-3 right-3 left-3 sm:left-auto sm:top-5 sm:right-6 z-20 flex justify-end">
               <NodeInspectorHud
                 node={selectedNode}
-                onFocusCloser={(nodeId) => cameraActionRef.current?.focusNode(nodeId, 1.85)}
+                onFocusCloser={(nodeId) => cameraActionRef.current?.focusNode(nodeId)}
                 onSelectConnected={(nextNode) => {
                   setSelectedNode(nextNode);
-                  cameraActionRef.current?.focusNode(nextNode.id, 2.75);
+                  cameraActionRef.current?.focusNode(nextNode.id);
                 }}
                 onOpenFeature={handleOpenOrbFeature}
                 onReturnOverview={() => {
@@ -1870,7 +2124,29 @@ export default function App() {
             </div>
           )}
 
-          {/* Google Sheets, Daily Tasks & Calendar Panel */}
+          {/* Full-Page Gmail Command Center */}
+          {gmailOpen && (
+            <GmailPage
+              user={googleUser}
+              googleConnected={googleConnected}
+              authLoading={authLoading}
+              syncing={gmailSyncing}
+              error={workspaceError}
+              messages={gmailMessages}
+              onSignIn={handleGoogleSignIn}
+              onSignOut={handleGoogleSignOut}
+              onRefresh={refreshGmailMessages}
+              onStageMutation={handleStageMutation}
+              onAskEonAboutEmail={(prompt) => {
+                handleSelectTopNav('chat');
+                setChatMode('companion');
+                void sendChatRequest(prompt, 'companion');
+              }}
+              onBackToStage={() => handleSelectTopNav('assistant')}
+            />
+          )}
+
+          {/* Full-Page Google Sheets, Daily Tasks & Calendar Studio */}
           {plannerOpen && (
             <PlannerPanel
               user={googleUser}
@@ -1890,11 +2166,32 @@ export default function App() {
               onRefresh={() => syncGoogleWorkspaceData()}
               onConnectExistingSheet={handleConnectExistingSheet}
               onStageMutation={handleStageMutation}
-              onClose={() => setPlannerOpen(false)}
+              onClose={() => handleSelectTopNav('assistant')}
             />
           )}
 
-          {/* Everyday Problem-Solving & Task Logging AI Chat Drawer */}
+          {/* Live Radar (Real-Time Web Search & Places Grounding) Panel */}
+          {radarOpen && (
+            <ExplorePanel
+              googleConnected={googleConnected}
+              onStageMutation={handleStageMutation}
+              onClose={() => setRadarOpen(false)}
+            />
+          )}
+
+          {/* Ambient Core (Smart Room Hardware & Spatial Lighting Sync) Drawer */}
+          {roomOpen && (
+            <SmartRoomSidebar
+              smartRoom={smartRoom}
+              routines={routines}
+              onUpdateSmartRoom={handleUpdateSmartRoom}
+              onRunRoutine={handleRunRoutine}
+              mobileOpen
+              onCloseMobile={() => setRoomOpen(false)}
+            />
+          )}
+
+          {/* Full-Page AI Chat & Pulse Format Studio */}
           <ChatDrawer
             open={chatOpen}
             messages={messages}
@@ -1904,16 +2201,40 @@ export default function App() {
             onModeChange={setChatMode}
             onSendMessage={(txt) => sendChatRequest(txt)}
             onSpeakMessage={(id, txt) => void synthesizeAndPlaySpeech(txt, undefined, id)}
-            onOpenSheets={() => {
-              setChatOpen(false);
-              setPlannerTab('sheets');
-              setPlannerOpen(true);
-            }}
-            onClose={() => setChatOpen(false)}
+            onOpenGmail={() => handleSelectTopNav('gmail')}
+            onOpenSheets={() => handleSelectTopNav('sheets')}
+            onClose={() => handleSelectTopNav('assistant')}
           />
 
-          {/* Clear Labeled Action Buttons + Streamlined Scene Bar */}
-          {!introActive && (
+          {/* Full-Page Neural Soundscapes Studio */}
+          <MusicEnvironmentPopover
+            open={soundOpen}
+            activeTrack={settings.ambientTrack}
+            musicEnabled={settings.musicEnabled}
+            musicMuted={settings.musicMuted}
+            musicVolume={settings.musicVolume}
+            voiceVolume={settings.voiceVolume}
+            duckMode={settings.musicDuckMode}
+            autoplayBlocked={musicAutoplayBlocked}
+            onSelectTrack={(trackId) => {
+              updateSettings({ ambientTrack: trackId, musicEnabled: true, musicMuted: false });
+              void musicCtrlRef.current?.setTrack(trackId, true);
+            }}
+            onTogglePlay={() => {
+              const next = !settings.musicEnabled;
+              updateSettings({ musicEnabled: next });
+              void musicCtrlRef.current?.setPlaying(next);
+            }}
+            onToggleMute={() => updateSettings({ musicMuted: !settings.musicMuted })}
+            onChangeMusicVolume={(v) => updateSettings({ musicVolume: v })}
+            onChangeVoiceVolume={(v) => updateSettings({ voiceVolume: v })}
+            onChangeDuckMode={(mode) => updateSettings({ musicDuckMode: mode })}
+            onUnlockAudio={() => void handleUnlockAudio()}
+            onClose={() => handleSelectTopNav('assistant')}
+          />
+
+          {/* Clear Labeled Action Buttons + Streamlined Scene Bar (3D Assistant Stage Only) */}
+          {!introActive && activeTopNav === 'assistant' && (
             <BottomControlDock
               activePreset={activePreset}
               collapsed={dockCollapsed}
@@ -1923,30 +2244,106 @@ export default function App() {
               activePopover={activePopover}
               activeVisualMode={visualMode}
               lastCosmicEvent={lastCosmicEvent}
-              ambientTrack={settings.ambientTrack}
-              musicEnabled={settings.musicEnabled}
-              musicMuted={settings.musicMuted}
-              musicVolume={settings.musicVolume}
-              voiceVolume={settings.voiceVolume}
-              musicDuckMode={settings.musicDuckMode}
-              musicAutoplayBlocked={musicAutoplayBlocked}
               voiceStatus={voiceStatus}
               voiceMuted={voiceMuted}
               isEonSpeaking={isEonSpeaking}
               chatOpen={chatOpen}
-              plannerOpen={plannerOpen}
+              voiceDialogueSlot={
+                !radarOpen && (isVoiceLive || voiceStatus === 'error') ? (
+                  <div
+                    className={`pointer-events-auto rounded-2xl uai-panel-strong px-3.5 py-2.5 sm:px-5 sm:py-4 space-y-2 sm:space-y-3 overflow-y-auto custom-scroll ${
+                      dockCollapsed
+                        ? 'max-h-[26dvh] sm:max-h-[34dvh]'
+                        : 'max-h-[18dvh] sm:max-h-[26dvh]'
+                    }`}
+                    style={{
+                      backgroundImage:
+                        'radial-gradient(75% 120% at 50% 0%, rgba(168, 85, 247, 0.2) 0%, rgba(17, 17, 24, 0) 72%)',
+                    }}
+                  >
+                    <div className="flex items-center justify-between gap-2.5 sm:gap-4 pb-2 sm:pb-2.5 border-b border-[rgba(217,70,239,0.18)]">
+                      <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
+                        <Volume2 className="w-4 h-4 text-[#E879F9] shrink-0" />
+                        <span className="font-mono text-[10.5px] sm:text-[11px] font-semibold tracking-[0.12em] sm:tracking-[0.14em] uppercase text-[#E879F9] truncate">
+                          {voiceStatus === 'speaking'
+                            ? 'Vocal Flow · EON Speaking'
+                            : voiceStatus === 'listening'
+                              ? 'Vocal Flow · Listening'
+                              : 'Voice Issue'}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+                        {isVoiceLive && (
+                          <div className="hidden sm:block w-28">
+                            <AudioSpectrumBar audioSpectrumRef={audioSpectrumRef} active={isVoiceLive} />
+                          </div>
+                        )}
+                        {isVoiceLive && (
+                          <button
+                            type="button"
+                            onClick={handleToggleMute}
+                            className="min-h-[32px] sm:min-h-0 px-2.5 py-1 rounded-lg bg-[#060609]/85 border border-[rgba(217,70,239,0.28)] hover:border-[#E879F9] text-xs font-medium text-[#F5F3FF] flex items-center gap-1.5 transition-colors whitespace-nowrap touch-manipulation"
+                          >
+                            {voiceMuted ? (
+                              <MicOff className="w-3.5 h-3.5 text-[#F43F5E]" />
+                            ) : (
+                              <Mic className="w-3.5 h-3.5 text-[#E879F9]" />
+                            )}
+                            <span>{voiceMuted ? 'Muted' : 'Mic On'}</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {isVoiceLive && (
+                      <div className="sm:hidden">
+                        <AudioSpectrumBar audioSpectrumRef={audioSpectrumRef} active={isVoiceLive} />
+                      </div>
+                    )}
+
+                    {voiceStatus === 'error' && voiceStatusText && (
+                      <p className="text-xs sm:text-sm text-[#FDA4AF] leading-relaxed">{voiceStatusText}</p>
+                    )}
+
+                    {isVoiceLive && !liveUserLine && !liveAgentLine && (
+                      <p className="text-xs sm:text-sm text-[#B8B0CE] leading-relaxed">
+                        Listening — speak naturally or say &ldquo;Hello Eon&rdquo;...
+                      </p>
+                    )}
+
+                    {liveUserLine && (
+                      <div className="space-y-0.5">
+                        <div className="font-mono text-[10px] tracking-[0.14em] uppercase text-[#9B95B3]">
+                          You
+                        </div>
+                        <p className="text-[13px] sm:text-[13.5px] text-[#D8D2EC] leading-relaxed">
+                          {liveUserLine}
+                        </p>
+                      </div>
+                    )}
+
+                    {liveAgentLine && (
+                      <div
+                        className={`space-y-0.5 ${
+                          liveUserLine ? 'pt-2 sm:pt-2.5 border-t border-white/8' : ''
+                        }`}
+                      >
+                        <div className="font-mono text-[10px] tracking-[0.14em] uppercase text-[#E879F9]">
+                          EON
+                        </div>
+                        <p className="font-display text-[14px] sm:text-base font-medium text-[#F5F3FF] leading-[1.55] sm:leading-[1.6] tracking-[0.01em]">
+                          {liveAgentLine}
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                ) : null
+              }
               onChangePopover={setActivePopover}
               onToggleCollapse={() => setDockCollapsed((v) => !v)}
               onPatchPreset={handlePatchPreset}
-              onToggleChat={() => {
-                setPlannerOpen(false);
-                setChatOpen((v) => !v);
-              }}
-              onTogglePlanner={() => {
-                setChatOpen(false);
-                setPlannerTab('sheets');
-                setPlannerOpen((v) => !v);
-              }}
+              onToggleChat={() => handleSelectTopNav('chat')}
               onToggleVoice={() => void handleToggleVoice()}
               onToggleVoiceMute={handleToggleMute}
               onTriggerVoiceDemo={() =>
@@ -1964,22 +2361,6 @@ export default function App() {
               onResetCamera={() => cameraActionRef.current?.resetCamera()}
               onSelectVisualMode={(mode) => handleSelectVisualMode(mode)}
               onTriggerCosmicEvent={handleTriggerCosmicEvent}
-              onSelectAmbientTrack={(trackId) => {
-                updateSettings({ ambientTrack: trackId, musicEnabled: true, musicMuted: false });
-                void musicCtrlRef.current?.setTrack(trackId, true);
-              }}
-              onToggleMusicPlay={() => {
-                const next = !settings.musicEnabled;
-                updateSettings({ musicEnabled: next });
-                void musicCtrlRef.current?.setPlaying(next);
-              }}
-              onToggleMusicMute={() =>
-                updateSettings({ musicMuted: !settings.musicMuted })
-              }
-              onChangeMusicVolume={(v) => updateSettings({ musicVolume: v })}
-              onChangeVoiceVolume={(v) => updateSettings({ voiceVolume: v })}
-              onChangeMusicDuckMode={(mode) => updateSettings({ musicDuckMode: mode })}
-              onUnlockMusicAudio={() => void handleUnlockAudio()}
             />
           )}
         </main>

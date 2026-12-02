@@ -51,6 +51,44 @@ function base64ToArrayBuffer(base64: string): ArrayBuffer {
   return buffer;
 }
 
+function downsampleTo16k(input: Float32Array, inputSampleRate: number): Float32Array {
+  const targetRate = 16000;
+  if (!inputSampleRate || inputSampleRate === targetRate || input.length === 0) {
+    return input;
+  }
+  const ratio = inputSampleRate / targetRate;
+  const outputLength = Math.max(1, Math.floor(input.length / ratio));
+  const output = new Float32Array(outputLength);
+  for (let i = 0; i < outputLength; i++) {
+    const srcPos = i * ratio;
+    const idx = Math.floor(srcPos);
+    const nextIdx = Math.min(idx + 1, input.length - 1);
+    const frac = srcPos - idx;
+    output[i] = input[idx] * (1 - frac) + input[nextIdx] * frac;
+  }
+  return output;
+}
+
+async function tryResumeAudioContext(ctx: AudioContext, timeoutMs = 350): Promise<boolean> {
+  if (ctx.state === 'running') return true;
+  let timerId: number | undefined;
+  try {
+    await Promise.race([
+      ctx.resume(),
+      new Promise<void>((resolve) => {
+        timerId = window.setTimeout(resolve, timeoutMs);
+      }),
+    ]);
+  } catch {
+    return false;
+  } finally {
+    if (timerId !== undefined) {
+      window.clearTimeout(timerId);
+    }
+  }
+  return (ctx.state as AudioContextState) === 'running';
+}
+
 function createSafeAudioContext(preferredSampleRate?: number): AudioContext {
   const AudioCtx =
     window.AudioContext ||
@@ -87,6 +125,7 @@ export class LiveVoiceClient {
   private callbacks: LiveVoiceCallbacks;
   private muted = false;
   private liveReady = false;
+  private hadSessionError = false;
   private volume = 0.92;
   private browserSpeechActive = false;
   private browserSpeechStartedMs = 0;
@@ -142,10 +181,7 @@ export class LiveVoiceClient {
   async unlockOutputAudio(): Promise<boolean> {
     try {
       const ctx = this.ensureOutputPipeline();
-      if (ctx.state === 'suspended') {
-        await ctx.resume();
-      }
-      return ctx.state === 'running';
+      return await tryResumeAudioContext(ctx, 350);
     } catch {
       return false;
     }
@@ -155,14 +191,8 @@ export class LiveVoiceClient {
     const ctx = this.ensureOutputPipeline();
     if (!this.outputGain) return false;
 
-    if (ctx.state === 'suspended') {
-      try {
-        await ctx.resume();
-      } catch {
-        // Mobile autoplay restricted until user gesture
-      }
-    }
-    if (ctx.state !== 'running') {
+    const running = await tryResumeAudioContext(ctx, 350);
+    if (!running) {
       if (!this.ws) {
         this.callbacks.onStatusChange('idle');
       }
@@ -284,25 +314,57 @@ export class LiveVoiceClient {
     micDeviceId?: string
   ): Promise<void> {
     this.disconnect();
+    this.hadSessionError = false;
     this.callbacks.onStatusChange('connecting', 'Linking microphone & awakening EON...');
 
-    try {
-      const audioConstraints: MediaTrackConstraints = {
-        channelCount: 1,
-        echoCancellation: true,
-        noiseSuppression: true,
-        autoGainControl: true,
-        ...(micDeviceId ? { deviceId: { exact: micDeviceId } } : {}),
-      };
-      this.mediaStream = await navigator.mediaDevices.getUserMedia({
-        audio: audioConstraints,
-      });
-    } catch {
+    // Unlock audio output synchronously inside the user tap stack BEFORE awaiting getUserMedia (iOS Safari requirement)
+    const outputUnlockPromise = this.unlockOutputAudio();
+
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      this.hadSessionError = true;
       this.callbacks.onStatusChange(
         'error',
-        'Microphone access was denied. Allow mic permission to speak with EON.'
+        'Microphone capture requires a secure HTTPS connection and a compatible browser.'
       );
       return;
+    }
+
+    const baseConstraints: MediaTrackConstraints = {
+      channelCount: 1,
+      echoCancellation: true,
+      noiseSuppression: true,
+      autoGainControl: true,
+    };
+
+    try {
+      this.mediaStream = await navigator.mediaDevices.getUserMedia({
+        audio: micDeviceId
+          ? { ...baseConstraints, deviceId: { exact: micDeviceId } }
+          : baseConstraints,
+      });
+    } catch {
+      // If a previously saved micDeviceId was unplugged or unavailable on mobile, retry with default mic
+      if (micDeviceId) {
+        try {
+          this.mediaStream = await navigator.mediaDevices.getUserMedia({
+            audio: baseConstraints,
+          });
+        } catch {
+          this.hadSessionError = true;
+          this.callbacks.onStatusChange(
+            'error',
+            'Microphone access was denied. Allow mic permission to speak with EON.'
+          );
+          return;
+        }
+      } else {
+        this.hadSessionError = true;
+        this.callbacks.onStatusChange(
+          'error',
+          'Microphone access was denied. Allow mic permission to speak with EON.'
+        );
+        return;
+      }
     }
 
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -310,27 +372,47 @@ export class LiveVoiceClient {
       roomId
     )}&voice=${encodeURIComponent(voiceName)}`;
 
-    this.inputCtx = createSafeAudioContext(16000);
-    await this.unlockOutputAudio();
+    try {
+      this.inputCtx = createSafeAudioContext(16000);
+    } catch (err) {
+      this.cleanupInputOnly();
+      this.hadSessionError = true;
+      this.callbacks.onStatusChange(
+        'error',
+        err instanceof Error ? err.message : 'Unable to initialize audio input.'
+      );
+      return;
+    }
+    await outputUnlockPromise;
 
-    const ws = new WebSocket(wsUrl);
+    let ws: WebSocket;
+    try {
+      ws = new WebSocket(wsUrl);
+    } catch {
+      this.cleanupInputOnly();
+      this.hadSessionError = true;
+      this.callbacks.onStatusChange('error', 'Live voice WebSocket connection could not be opened.');
+      return;
+    }
     this.ws = ws;
 
     ws.onopen = async () => {
-      if (!this.inputCtx || !this.mediaStream) return;
-      if (this.inputCtx.state === 'suspended') {
-        await this.inputCtx.resume();
-      }
+      if (!this.inputCtx || !this.mediaStream || this.ws !== ws) return;
+      await tryResumeAudioContext(this.inputCtx, 400);
+      if (!this.inputCtx || !this.mediaStream || this.ws !== ws) return;
 
+      const captureSampleRate = this.inputCtx.sampleRate || 16000;
       const source = this.inputCtx.createMediaStreamSource(this.mediaStream);
       this.inputAnalyser = this.inputCtx.createAnalyser();
-      this.inputFft = new MultiBandFftAnalyzer(this.inputAnalyser, this.inputCtx.sampleRate, 16);
+      this.inputFft = new MultiBandFftAnalyzer(this.inputAnalyser, captureSampleRate, 16);
       source.connect(this.inputAnalyser);
 
       const handlePcmChunk = (chunk: Float32Array) => {
         if (this.muted || !this.liveReady) return;
         if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-          const base64 = float32ToBase64Pcm16(chunk);
+          const pcm16k =
+            captureSampleRate !== 16000 ? downsampleTo16k(chunk, captureSampleRate) : chunk;
+          const base64 = float32ToBase64Pcm16(pcm16k);
           this.ws.send(JSON.stringify({ audio: base64 }));
         }
       };
@@ -389,6 +471,7 @@ export class LiveVoiceClient {
 
         if (msg.type === 'ready') {
           this.liveReady = true;
+          this.hadSessionError = false;
           this.callbacks.onStatusChange('listening', 'Say "Hello Eon" — live voice active');
         } else if (msg.type === 'audio' && msg.audio) {
           this.callbacks.onStatusChange('speaking');
@@ -405,7 +488,10 @@ export class LiveVoiceClient {
         } else if (msg.type === 'tool_call' && msg.call) {
           this.callbacks.onToolCall(msg.call);
         } else if (msg.type === 'error') {
+          this.hadSessionError = true;
           this.callbacks.onStatusChange('error', msg.error || 'Voice stream interrupted.');
+        } else if (msg.type === 'closed') {
+          this.disconnect();
         }
       } catch {
         // ignore parse errors
@@ -413,12 +499,13 @@ export class LiveVoiceClient {
     };
 
     ws.onerror = () => {
+      this.hadSessionError = true;
       this.callbacks.onStatusChange('error', 'Live voice WebSocket connection failed.');
     };
 
     ws.onclose = () => {
       this.cleanupInputOnly();
-      if (this.activeSources.size === 0) {
+      if (!this.hadSessionError && this.activeSources.size === 0) {
         this.callbacks.onStatusChange('idle');
       }
     };

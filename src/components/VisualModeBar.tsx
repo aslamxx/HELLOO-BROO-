@@ -39,10 +39,10 @@ export const VisualModeBar: React.FC<VisualModeBarProps> = ({
           <Layers className="w-4 h-4 text-[#E879F9]" />
           <div>
             <div className="font-mono text-[10px] tracking-[0.2em] uppercase text-[#E879F9]">
-              [ SPATIAL MODES ]
+              [ EON POWERS ]
             </div>
             <h3 className="font-display text-sm font-semibold text-[#F5F3FF]">
-              Visual Modes &amp; Cosmic Events
+              EON Powers &amp; Cosmic Events
             </h3>
             <p className="text-[11px] text-[#C7C3D8]">
               Active: <span className="text-[#E879F9] font-medium">{activeDef.label}</span>

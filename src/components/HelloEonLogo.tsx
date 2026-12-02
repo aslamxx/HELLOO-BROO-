@@ -27,8 +27,8 @@ export const HelloEonLogo: React.FC<HelloEonLogoProps> = ({
 
   return (
     <span
-      className={`inline-flex items-center whitespace-nowrap select-none ${
-        isHero ? 'gap-4 sm:gap-5' : 'gap-2.5 sm:gap-3'
+      className={`inline-flex items-center whitespace-nowrap select-none max-w-full ${
+        isHero ? 'gap-2.5 sm:gap-5' : 'gap-2 sm:gap-3'
       } ${className}`}
     >
       {/* Left Emblem: Pinkish-Violet Orbital Ring + Geometric 3-Bar Light E + Magenta Core Node */}
@@ -39,11 +39,13 @@ export const HelloEonLogo: React.FC<HelloEonLogoProps> = ({
         fill="none"
         xmlns="http://www.w3.org/2000/svg"
         aria-hidden="true"
-        className="shrink-0 overflow-visible"
+        className={`shrink-0 overflow-visible ${
+          isHero ? 'w-10 h-10 sm:w-14 sm:h-14' : 'w-8 h-8 sm:w-9 sm:h-9'
+        }`}
         style={{
           filter: isHero
-            ? 'drop-shadow(0 0 18px rgba(217, 70, 239, 0.62))'
-            : 'drop-shadow(0 0 10px rgba(217, 70, 239, 0.5))',
+            ? 'drop-shadow(0 0 14px rgba(217, 70, 239, 0.58))'
+            : 'drop-shadow(0 0 8px rgba(217, 70, 239, 0.45))',
         }}
       >
         <defs>
@@ -133,41 +135,52 @@ export const HelloEonLogo: React.FC<HelloEonLogoProps> = ({
         <circle cx="43.5" cy="32" r="4.5" stroke="#E879F9" strokeWidth="1.1" strokeOpacity="0.9" />
       </svg>
 
-      {/* Right Wordmark: HELLO (Space Grotesk 500, 0.28em) + EON (800, 0.2em metallic white-to-lavender) */}
+      {/* Right Wordmark: HELLO (Space Grotesk 500, wide tracked) + EON (800, metallic white-to-lavender) */}
       <span
         className={`inline-flex items-baseline leading-none ${
-          isHero ? 'gap-3 sm:gap-4' : 'gap-2 sm:gap-2.5'
+          isHero ? 'gap-2 sm:gap-4' : 'gap-1.5 sm:gap-2.5'
         }`}
       >
         <span
           className={`uppercase text-[#E9E6F7] ${
-            isHero ? 'text-2xl sm:text-4xl' : 'text-[17px] sm:text-[21px]'
+            isHero ? 'text-xl sm:text-4xl' : 'text-[16px] sm:text-[21px]'
           }`}
           style={{
             fontFamily: '"Space Grotesk", "Plus Jakarta Sans", sans-serif',
             fontWeight: 500,
-            letterSpacing: '0.28em',
+            letterSpacing: isHero ? '0.22em' : '0.24em',
             textShadow: '0 0 12px rgba(168, 85, 247, 0.28)',
           }}
         >
           HELLO
         </span>
+        {/* Separate glow wrapper from background-clip:text to prevent iOS Safari WebKit invisible-text clipping bugs */}
         <span
-          className={`uppercase bg-clip-text text-transparent ${
-            isHero ? 'text-3xl sm:text-5xl' : 'text-[20px] sm:text-[25px]'
-          }`}
+          className="inline-block"
           style={{
-            fontFamily: '"Space Grotesk", "Plus Jakarta Sans", sans-serif',
-            fontWeight: 800,
-            letterSpacing: '0.2em',
-            backgroundImage:
-              'linear-gradient(135deg, #FFFFFF 0%, #FAF5FF 36%, #F0ABFC 70%, #D946EF 100%)',
             filter: isHero
-              ? 'drop-shadow(0 0 18px rgba(217, 70, 239, 0.65)) drop-shadow(0 0 6px rgba(168, 85, 247, 0.55))'
-              : 'drop-shadow(0 0 12px rgba(217, 70, 239, 0.55)) drop-shadow(0 0 4px rgba(168, 85, 247, 0.45))',
+              ? 'drop-shadow(0 0 14px rgba(217, 70, 239, 0.58))'
+              : 'drop-shadow(0 0 10px rgba(217, 70, 239, 0.48))',
           }}
         >
-          EON
+          <span
+            className={`inline-block uppercase pr-[0.06em] ${
+              isHero ? 'text-2xl sm:text-5xl' : 'text-[19px] sm:text-[25px]'
+            }`}
+            style={{
+              fontFamily: '"Space Grotesk", "Plus Jakarta Sans", sans-serif',
+              fontWeight: 800,
+              letterSpacing: '0.18em',
+              backgroundImage:
+                'linear-gradient(135deg, #FFFFFF 0%, #FAF5FF 36%, #F0ABFC 70%, #D946EF 100%)',
+              WebkitBackgroundClip: 'text',
+              backgroundClip: 'text',
+              WebkitTextFillColor: 'transparent',
+              color: 'transparent',
+            }}
+          >
+            EON
+          </span>
         </span>
       </span>
     </span>

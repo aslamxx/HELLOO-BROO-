@@ -256,7 +256,7 @@ function enhanceMaterialWithHolographicRim(
     const loadMap = (path: string, isColor: boolean) => {
       const tex = texLoader.load(path);
       tex.flipY = false;
-      tex.anisotropy = isSoftwareGl ? 1 : 8;
+      tex.anisotropy = isSoftwareGl ? 1 : 4;
       if (isColor) tex.colorSpace = THREE.SRGBColorSpace;
       helperDisposables.push(tex);
       return tex;
@@ -274,7 +274,7 @@ function enhanceMaterialWithHolographicRim(
   }
 
   // Ensure crisp anisotropic filtering and accurate color space on embedded GLB PBR textures
-  const maxAniso = isSoftwareGl ? 1 : 8;
+  const maxAniso = isSoftwareGl ? 1 : 4;
   if (stdMat.map) {
     stdMat.map.colorSpace = THREE.SRGBColorSpace;
     stdMat.map.anisotropy = Math.max(stdMat.map.anisotropy || 1, maxAniso);
@@ -343,9 +343,11 @@ void main() {`
 async function fetchAndParseGltf(url: string, signal?: AbortSignal): Promise<GLTF> {
   const loader = new GLTFLoader();
   const dracoLoader = new DRACOLoader();
-  // Local Three.js glTF Draco WASM decoder served from public/draco/ (zero external CDN dependency)
+  // Local Three.js glTF Draco decoder served from public/draco/ (uses WASM when supported, JS fallback on iOS Lockdown Mode)
   dracoLoader.setDecoderPath('/draco/');
-  dracoLoader.setDecoderConfig({ type: 'wasm' });
+  if (typeof WebAssembly !== 'object') {
+    dracoLoader.setDecoderConfig({ type: 'js' });
+  }
   loader.setDRACOLoader(dracoLoader);
   loader.setMeshoptDecoder(MeshoptDecoder);
 
@@ -910,14 +912,16 @@ export async function loadCustomGlbAvatar(
   const accentScratch = new THREE.Color(0x22d3ee);
 
   let smoothedSpeak = 0;
+  let mountFade = 0;
   let targetManualYaw = 0;
   let currentManualYaw = 0;
   let targetManualPitch = 0;
   let currentManualPitch = 0;
 
-  const addManualRotation = (deltaYaw: number, deltaPitch = 0) => {
+  const addManualRotation = (deltaYaw: number, _deltaPitch = 0) => {
     targetManualYaw += deltaYaw;
-    targetManualPitch = THREE.MathUtils.clamp(targetManualPitch + deltaPitch, -0.36, 0.36);
+    // Keep standing sculpted avatar upright (never tip forward/back at an awkward pitch angle)
+    targetManualPitch = 0;
   };
 
   const resetPose = () => {
@@ -972,10 +976,13 @@ export async function loadCustomGlbAvatar(
     modelPivot.rotation.y = currentManualYaw;
     modelPivot.rotation.x = currentManualPitch;
 
-    // Awakening Intro smooth emergence
-    const revealMul = introReveal
+    // Smooth post-mount arrival ease + Awakening Intro emergence (prevents abrupt GLB pop-in on mobile)
+    mountFade = Math.min(1, mountFade + safeDt * (reducedMotion ? 5.0 : 2.6));
+    const smoothMount = mountFade * mountFade * (3 - 2 * mountFade);
+    const introMul = introReveal
       ? Math.max(0.001, Math.max(introReveal.glassOpacityMul, introReveal.wireOpacityMul * 0.55))
       : 1;
+    const revealMul = introMul * smoothMount;
     const scaleEmergence = 0.88 + 0.12 * revealMul;
     motionPivot.visible = revealMul > 0.03;
 

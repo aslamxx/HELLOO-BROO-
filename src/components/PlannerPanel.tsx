@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  ArrowLeft,
   Calendar,
   Check,
   CheckSquare,
@@ -13,7 +14,6 @@ import {
   RefreshCw,
   Table2,
   Trash2,
-  X,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import type {
@@ -322,42 +322,81 @@ export const PlannerPanel: React.FC<PlannerPanelProps> = ({
   };
 
   return (
-    <div className="absolute inset-y-4 left-4 z-30 w-[calc(100%-2rem)] max-w-[560px] rounded-xl uai-panel-strong flex flex-col overflow-hidden">
-      {/* Header */}
-      <div
-        className="px-5 py-4 border-b border-[rgba(217,70,239,0.2)] flex items-center justify-between gap-3"
-        style={{
-          background:
-            'radial-gradient(60% 130% at 0% 0%, rgba(76, 29, 149, 0.34) 0%, rgba(17, 17, 24, 0) 72%)',
-        }}
-      >
-        <div>
-          <div className="font-mono text-[10px] tracking-[0.2em] uppercase text-[#E879F9]">
-            [ SHEETS LOG ]
-          </div>
-          <h2 className="font-display text-lg font-semibold text-[#F5F3FF] flex items-center gap-2 mt-0.5">
-            <Table2 className="w-5 h-5 text-[#E879F9]" />
-            Daily Tasks &amp; Google Sheets
-          </h2>
-          <p className="text-xs text-[#C7C3D8] mt-0.5">
-            {googleConnected
-              ? `Synced with Google Workspace · ${user?.email || 'Signed in'}`
-              : 'Connect Google to save tasks directly to Sheets'}
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Close Daily Tasks Panel"
-          title="Close"
-          className="p-1.5 rounded-md text-[#B8B0CE] hover:text-[#E879F9] hover:bg-[#1B1329] transition-colors"
-        >
-          <X className="w-4 h-4" />
-        </button>
+    <section className="absolute inset-0 z-20 bg-[#060609] overflow-hidden flex flex-col uai-page-enter">
+      {/* Animated Pink-Orchid Atmospheric Backdrop */}
+      <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
+        <div
+          className="absolute -top-28 -right-20 h-[440px] w-[440px] rounded-full uai-orb-float"
+          style={{
+            background:
+              'radial-gradient(circle, rgba(236, 72, 153, 0.24) 0%, rgba(168, 85, 247, 0.08) 46%, transparent 72%)',
+          }}
+        />
+        <div
+          className="absolute -bottom-32 -left-20 h-[460px] w-[460px] rounded-full uai-orb-float-delayed"
+          style={{
+            background:
+              'radial-gradient(circle, rgba(217, 70, 239, 0.22) 0%, rgba(76, 29, 149, 0.08) 50%, transparent 74%)',
+          }}
+        />
+        <div className="absolute inset-0 uai-grid-overlay opacity-70" />
       </div>
 
-      {/* Google Workspace Auth Strip */}
-      <div className="px-5 py-3 bg-[#0B0B11] border-b border-[rgba(217,70,239,0.16)] flex flex-wrap items-center justify-between gap-3">
+      {/* Full-Page Workspace Container */}
+      <div className="relative z-10 flex-1 min-h-0 flex flex-col max-w-6xl w-full mx-auto px-4 sm:px-8 py-5">
+        <div className="flex-1 min-h-0 rounded-2xl uai-panel-strong flex flex-col overflow-hidden">
+          {/* Animated Hero Header */}
+          <div
+            className="relative px-5 sm:px-7 py-4 border-b border-[rgba(244,114,182,0.22)] flex items-center justify-between gap-3 overflow-hidden"
+            style={{
+              background:
+                'radial-gradient(60% 150% at 0% 0%, rgba(236, 72, 153, 0.26) 0%, rgba(76, 29, 149, 0.14) 45%, rgba(17, 17, 24, 0) 76%)',
+            }}
+          >
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute right-6 top-1/2 -translate-y-1/2 opacity-25 hidden sm:block"
+            >
+              <svg width="112" height="112" viewBox="0 0 112 112" fill="none">
+                <g className="uai-orbit-spin" style={{ transformOrigin: '56px 56px' }}>
+                  <circle cx="56" cy="56" r="44" stroke="#F472B6" strokeWidth="1" strokeDasharray="8 8" />
+                  <circle cx="100" cy="56" r="2.8" fill="#F472B6" />
+                </g>
+                <g className="uai-orbit-spin-reverse" style={{ transformOrigin: '56px 56px' }}>
+                  <circle cx="56" cy="56" r="30" stroke="#E879F9" strokeWidth="1" strokeDasharray="14 10" />
+                </g>
+              </svg>
+            </div>
+
+            <div className="relative z-10 flex items-center gap-3.5 min-w-0">
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Back to 3D Stage"
+                title="Back to 3D Stage"
+                className="h-10 w-10 rounded-xl bg-[#0B0912] border border-[rgba(244,114,182,0.3)] text-[#F8E7FA] hover:border-[#F472B6] hover:text-[#F472B6] flex items-center justify-center transition-colors shrink-0"
+              >
+                <ArrowLeft className="w-4 h-4" />
+              </button>
+              <div className="min-w-0">
+                <div className="font-mono text-[10px] tracking-[0.18em] uppercase text-[#F472B6]">
+                  Neural Planner · Workspace Hub
+                </div>
+                <h2 className="font-display text-xl font-semibold text-[#FFF5FC] flex items-center gap-2 mt-0.5 truncate">
+                  <Table2 className="w-5 h-5 text-[#F472B6] shrink-0" />
+                  Daily Tasks, Google Sheets &amp; Calendar
+                </h2>
+                <p className="text-xs text-[#C7C3D8] mt-0.5 truncate">
+                  {googleConnected
+                    ? `Synced with Google Workspace · ${user?.email || 'Signed in'}`
+                    : 'Connect Google to save tasks directly to Sheets, Tasks, and Calendar'}
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {/* Google Workspace Auth Strip */}
+          <div className="px-5 sm:px-7 py-3 bg-[#0B0B11] border-b border-[rgba(244,114,182,0.16)] flex flex-wrap items-center justify-between gap-3">
         {!googleConnected ? (
           <>
             <div className="text-xs text-[#C7C3D8] max-w-[270px] leading-snug">
@@ -1152,6 +1191,8 @@ export const PlannerPanel: React.FC<PlannerPanelProps> = ({
           </>
         )}
       </div>
-    </div>
+        </div>
+      </div>
+    </section>
   );
 };

@@ -1809,9 +1809,9 @@ export function createEonProceduralAvatar(_isSoftwareGl: boolean): EonAvatarHand
   let targetManualPitch = 0;
   let currentManualPitch = 0;
 
-  const addManualRotation = (deltaYaw: number, deltaPitch = 0) => {
+  const addManualRotation = (deltaYaw: number, _deltaPitch = 0) => {
     targetManualYaw += deltaYaw;
-    targetManualPitch = THREE.MathUtils.clamp(targetManualPitch + deltaPitch, -0.32, 0.32);
+    targetManualPitch = 0;
   };
 
   const resetPose = () => {

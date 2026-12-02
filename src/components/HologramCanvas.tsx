@@ -1,4 +1,5 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { RotateCcw } from 'lucide-react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import type {
@@ -25,7 +26,10 @@ import {
   loadDefaultGlbAvatar,
 } from '../engine/avatar/glbAvatarLoader';
 import { buildFormationPositions, SPATIAL_NODES } from '../engine/cosmos/formations';
-import { NeuralCosmosManager } from '../engine/cosmos/neuralCosmosManager';
+import {
+  COSMOS_CANOPY_NODES,
+  NeuralCosmosManager,
+} from '../engine/cosmos/neuralCosmosManager';
 import {
   SynapticNebulaNetwork,
   SYNAPTIC_NEBULA_NODES,
@@ -88,16 +92,33 @@ function detectSoftwareWebGL(): boolean {
     const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
     if (!gl) return true;
     const ext = gl.getExtension('WEBGL_debug_renderer_info');
-    if (ext) {
-      const renderer = String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) || '');
-      if (/SwiftShader|llvmpipe|Software|Mesa|Microsoft Basic/i.test(renderer)) {
-        return true;
-      }
-    }
-    return false;
+    const renderer = ext
+      ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) || '')
+      : String(gl.getParameter(gl.RENDERER) || '');
+    // Always free probe context immediately so iOS Safari never hits WebGL context limits
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    return /SwiftShader|llvmpipe|softpipe|Software|Mesa|Microsoft Basic/i.test(renderer);
   } catch {
     return true;
   }
+}
+
+function detectIOSDevice(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  return (
+    /iPhone|iPad|iPod/i.test(ua) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+  );
+}
+
+function detectMobileGpu(): boolean {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') return false;
+  return (
+    detectIOSDevice() ||
+    /Android|Mobile|Silk/i.test(navigator.userAgent || '') ||
+    (window.matchMedia?.('(hover: none) and (pointer: coarse)').matches ?? false)
+  );
 }
 
 export const HologramCanvas: React.FC<HologramCanvasProps> = ({
@@ -127,6 +148,8 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
   onIntroComplete,
 }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
+  const [webglUnavailable, setWebglUnavailable] = useState(false);
+  const [retryNonce, setRetryNonce] = useState(0);
 
   // Latest reactive props read inside the single rAF loop without recreating WebGLRenderer
   const presetRef = useRef(preset);
@@ -282,10 +305,12 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
     if (!container) return;
 
     const isSoftwareGl = detectSoftwareWebGL();
+    const isIOS = detectIOSDevice();
+    const isMobileGpu = detectMobileGpu();
     isSoftwareGlRef.current = isSoftwareGl;
 
-    const width = container.clientWidth || window.innerWidth;
-    const height = container.clientHeight || window.innerHeight;
+    const width = Math.max(1, container.clientWidth || window.innerWidth);
+    const height = Math.max(1, container.clientHeight || window.innerHeight);
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x060914);
@@ -294,15 +319,23 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
 
     const camera = new THREE.PerspectiveCamera(46, width / Math.max(1, height), 0.05, 90);
 
-    const renderer = new THREE.WebGLRenderer({
-      antialias: !isSoftwareGl,
-      powerPreference: isSoftwareGl ? 'default' : 'high-performance',
-      alpha: false,
-    });
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({
+        antialias: !isSoftwareGl,
+        powerPreference: isSoftwareGl || isIOS ? 'default' : 'high-performance',
+        alpha: false,
+      });
+    } catch {
+      setWebglUnavailable(true);
+      onIntroCompleteRef.current?.();
+      return;
+    }
+    setWebglUnavailable(false);
     const dprCap =
       isSoftwareGl || settingsRef.current.graphicsTier === 'low'
         ? 1
-        : settingsRef.current.graphicsTier === 'balanced'
+        : isMobileGpu || settingsRef.current.graphicsTier === 'balanced'
           ? 1.5
           : 2;
     const pixelRatio = Math.min(window.devicePixelRatio || 1, dprCap);
@@ -311,26 +344,32 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 0.94;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.shadowMap.enabled = !isSoftwareGl;
+    renderer.shadowMap.enabled = !isSoftwareGl && !isIOS;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.domElement.style.touchAction = 'none';
+    renderer.domElement.style.display = 'block';
     container.appendChild(renderer.domElement);
 
     // Procedural studio PBR environment for crisp brass, leather & skin reflections without glare
-    const pmrem = new THREE.PMREMGenerator(renderer);
-    const roomEnv = new RoomEnvironment();
-    const envRT: THREE.WebGLRenderTarget = pmrem.fromScene(roomEnv, 0.04);
-    scene.environment = envRT.texture;
-    scene.environmentIntensity = 0.56;
-    roomEnv.dispose();
-    pmrem.dispose();
+    let envRT: THREE.WebGLRenderTarget | null = null;
+    try {
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      const roomEnv = new RoomEnvironment();
+      envRT = pmrem.fromScene(roomEnv, 0.04);
+      scene.environment = envRT.texture;
+      scene.environmentIntensity = 0.56;
+      roomEnv.dispose();
+      pmrem.dispose();
+    } catch {
+      envRT = null;
+    }
 
     // Balanced Cinema Studio Lighting + Shadow-Casting Key Light + Smart Room Synced Accent
     const hemiLight = new THREE.HemisphereLight(0xd6e6f5, 0x140f24, 0.38);
     const shadowKeyLight = new THREE.DirectionalLight(0xfff0e6, 0.72);
     shadowKeyLight.position.set(3.2, 8.6, 5.4);
-    shadowKeyLight.castShadow = !isSoftwareGl;
-    shadowKeyLight.shadow.mapSize.set(1024, 1024);
+    shadowKeyLight.castShadow = !isSoftwareGl && !isIOS;
+    shadowKeyLight.shadow.mapSize.set(isMobileGpu ? 512 : 1024, isMobileGpu ? 512 : 1024);
     shadowKeyLight.shadow.camera.near = 1;
     shadowKeyLight.shadow.camera.far = 24;
     shadowKeyLight.shadow.camera.left = -7;
@@ -349,7 +388,7 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
     scene.add(hemiLight, shadowKeyLight, keyLight, magentaRimLight, crownFillLight);
 
     // 360° Living Cinematic Photo + Volumetric Motion Backdrop Dome behind the Neural Cosmos
-    const backdropDome = new CinematicBackdropDome();
+    const backdropDome = new CinematicBackdropDome(isSoftwareGl || isMobileGpu);
     backdropDome.setMode(visualModeRef.current);
     backdropDome.setBackdropScene(settingsRef.current.backdropScene);
     backdropDomeRef.current = backdropDome;
@@ -484,9 +523,11 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
     const particleCount =
       isSoftwareGl || settingsRef.current.graphicsTier === 'low'
         ? 4200
-        : settingsRef.current.graphicsTier === 'balanced'
-          ? 8400
-          : 12000;
+        : isMobileGpu
+          ? 4800
+          : settingsRef.current.graphicsTier === 'balanced'
+            ? 8400
+            : 12000;
 
     const formationCache = new Map<HologramFormation, Float32Array>();
     const getFormationBuffer = (formation: HologramFormation) => {
@@ -569,15 +610,22 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
     cameraActionRef.current = {
       applyPreset: (p) => cameraCtrl.applyPreset(p),
       focusNode: (nodeId, dist) => {
+        const canopyNode = COSMOS_CANOPY_NODES.find((n) => n.id === nodeId);
         const node =
+          canopyNode ??
           SPATIAL_NODES.find((n) => n.id === nodeId) ??
           SYNAPTIC_NEBULA_NODES.find((n) => n.id === nodeId);
         if (node) {
-          const isSynaptic = nodeId.startsWith('nebula-');
+          const isSynaptic = !canopyNode && nodeId.startsWith('nebula-');
           if (isSynaptic) {
             synapticNet.triggerNodePulse(nodeId);
           }
-          cameraCtrl.focusOnPoint(node.position, dist ?? (isSynaptic ? 4.8 : 2.75));
+          const defaultDist = canopyNode
+            ? Math.max(3.6, canopyNode.radius * 2.55)
+            : isSynaptic
+              ? 4.8
+              : 2.75;
+          cameraCtrl.focusOnPoint(node.position, dist ?? defaultDist);
         }
       },
       resetCamera: () => {
@@ -592,6 +640,7 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
     };
 
     // GPU-gated Selective Bloom + Camera-Velocity Motion Blur pipeline
+    // On iOS WebKit, bypass MSAA HalfFloat EffectComposer to avoid Metal FBO flicker & VRAM crashes
     const bloomPipeline = new SelectiveBloomPipeline(
       renderer,
       scene,
@@ -602,7 +651,8 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
       settingsRef.current.bloomEnabled && settingsRef.current.graphicsTier !== 'low',
       settingsRef.current.motionBlurEnabled &&
         !settingsRef.current.reducedMotion &&
-        settingsRef.current.graphicsTier !== 'low'
+        settingsRef.current.graphicsTier !== 'low',
+      isIOS
     );
     bloomRef.current = bloomPipeline;
 
@@ -633,10 +683,14 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
       pointerNdc.y = -((clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1;
     };
 
+    let avatarDragExceededThreshold = false;
+    const AVATAR_DRAG_DEADZONE_PX = 16;
+
     const endAvatarDrag = (pointerId?: number) => {
       if (!isDraggingAvatar) return;
       if (pointerId !== undefined && pointerId !== avatarDragPointerId) return;
       isDraggingAvatar = false;
+      avatarDragExceededThreshold = false;
       if (
         avatarDragPointerId >= 0 &&
         renderer.domElement.hasPointerCapture?.(avatarDragPointerId)
@@ -648,6 +702,8 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
         }
       }
       avatarDragPointerId = -1;
+      // Smoothly return avatar to front-facing pose so accidental clicks or releases never leave her stuck at an odd angle
+      avatarHandleRef.current?.resetPose();
       cameraCtrl.controls.enabled = !settingsRef.current.cameraLocked;
       renderer.domElement.style.cursor = settingsRef.current.cameraLocked ? 'default' : 'grab';
     };
@@ -668,6 +724,7 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
       const avatarHits = raycaster.intersectObject(avatar.hitProxy, false);
       if (avatarHits.length > 0) {
         isDraggingAvatar = true;
+        avatarDragExceededThreshold = false;
         avatarDragPointerId = e.pointerId;
         lastAvatarDragX = e.clientX;
         lastAvatarDragY = e.clientY;
@@ -686,16 +743,24 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
     const onPointerMove = (e: PointerEvent) => {
       if (introCtrl.isActive()) return;
 
-      // Active manual EON avatar rotation drag
+      // Active manual EON avatar rotation drag (only engages after intentional horizontal drag deadzone)
       if (isDraggingAvatar && e.pointerId === avatarDragPointerId) {
+        const totalDist = Math.hypot(e.clientX - pointerDownX, e.clientY - pointerDownY);
+        if (!avatarDragExceededThreshold) {
+          if (totalDist < AVATAR_DRAG_DEADZONE_PX) {
+            lastAvatarDragX = e.clientX;
+            lastAvatarDragY = e.clientY;
+            return;
+          }
+          avatarDragExceededThreshold = true;
+        }
         const dx = e.clientX - lastAvatarDragX;
-        const dy = e.clientY - lastAvatarDragY;
         lastAvatarDragX = e.clientX;
         lastAvatarDragY = e.clientY;
 
-        avatarHandleRef.current?.addManualRotation(dx * 0.0095, dy * 0.0045);
-        avatarSpinBlurX = THREE.MathUtils.clamp(dx * 0.00055, -0.018, 0.018);
-        avatarSpinBlurY = THREE.MathUtils.clamp(-dy * 0.00035, -0.012, 0.012);
+        avatarHandleRef.current?.addManualRotation(dx * 0.0085, 0);
+        avatarSpinBlurX = THREE.MathUtils.clamp(dx * 0.00045, -0.014, 0.014);
+        avatarSpinBlurY = 0;
         return;
       }
 
@@ -823,19 +888,40 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
     renderer.domElement.addEventListener('pointercancel', onPointerCancel);
     renderer.domElement.addEventListener('dblclick', onDoubleClick);
 
-    // ResizeObserver for crisp responsive viewport adaptation
+    // ResizeObserver for crisp responsive viewport adaptation (guarded against iOS Safari URL-bar jitter)
+    let lastWidth = width;
+    let lastHeight = height;
     const handleResize = () => {
-      if (!container) return;
-      const w = container.clientWidth || window.innerWidth;
-      const h = container.clientHeight || window.innerHeight;
+      if (!container || disposed) return;
+      const w = Math.max(1, container.clientWidth || window.innerWidth);
+      const h = Math.max(1, container.clientHeight || window.innerHeight);
+      if (w === lastWidth && h === lastHeight) return;
+      const significantLayoutChange = Math.abs(w - lastWidth) > 2 || Math.abs(h - lastHeight) > 84;
+      lastWidth = w;
+      lastHeight = h;
       camera.aspect = w / Math.max(1, h);
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
       bloomPipeline.setSize(w, h);
-      calibrateCamerasFromAvatar(avatarHandleRef.current);
+      if (significantLayoutChange) {
+        calibrateCamerasFromAvatar(avatarHandleRef.current);
+      }
     };
     const resizeObserver = new ResizeObserver(handleResize);
     resizeObserver.observe(container);
+
+    // Graceful WebGL context loss/restore recovery for iPhone Safari memory pressure & tab switches
+    let contextLost = false;
+    const onContextLost = (event: Event) => {
+      event.preventDefault();
+      contextLost = true;
+    };
+    const onContextRestored = () => {
+      contextLost = false;
+      lastTime = performance.now();
+    };
+    renderer.domElement.addEventListener('webglcontextlost', onContextLost, false);
+    renderer.domElement.addEventListener('webglcontextrestored', onContextRestored, false);
 
     // Software WebGL fenceSync pacing helper
     const gl = renderer.getContext() as WebGL2RenderingContext;
@@ -897,7 +983,7 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
       const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
       lastTime = now;
 
-      if (document.hidden) {
+      if (document.hidden || contextLost) {
         scheduleNext(tick);
         return;
       }
@@ -910,8 +996,8 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
       const spectrum = audioSpectrumRef.current;
       const avatarState = avatarStateRef.current;
 
-      // 0. Advance 7-second Awakening Intro Choreography if active
-      const introState = introCtrl.update(dt);
+      // 0. Advance 7-second Awakening Intro Choreography if active (paced cleanly until avatar mounts)
+      const introState = introCtrl.update(dt, Boolean(avatarHandleRef.current));
       let lodTier: CameraLodTier = 'inspection';
       if (introState.active) {
         cameraCtrl.setImmediatePose(introState.cameraPos, introState.cameraTarget);
@@ -991,7 +1077,8 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
         curSettings.reducedMotion
       );
       const activeAccentHex = curRoom.bulbs.on ? curRoom.bulbs.colorHex : '#22D3EE';
-      avatarHandleRef.current?.update(
+      const activeAvatar = avatarHandleRef.current;
+      activeAvatar?.update(
         dt,
         elapsed,
         expr,
@@ -1002,6 +1089,18 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
         introState.reveal,
         camera.position
       );
+
+      // Rhythmic 4-second sine-wave breathing scale animation simulating living presence
+      // (anchored at boots on the plinth y = 0.168 so VEXARIA subtly grows & shrinks without floating)
+      if (activeAvatar) {
+        const breathMotion = curSettings.reducedMotion ? 0.2 : 1.0;
+        const breathSine4s = Math.sin((elapsed * Math.PI * 2) / 4.0);
+        activeAvatar.group.scale.set(
+          1 + breathSine4s * 0.011 * breathMotion,
+          1 + breathSine4s * 0.016 * breathMotion,
+          1 + breathSine4s * 0.014 * breathMotion
+        );
+      }
 
       // 7. Update Neural Cosmos spatial nodes, synaptic web & floor emitter
       cosmos.update(
@@ -1089,6 +1188,8 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
       renderer.domElement.removeEventListener('pointercancel', onPointerCancel);
       renderer.domElement.removeEventListener('dblclick', onDoubleClick);
+      renderer.domElement.removeEventListener('webglcontextlost', onContextLost, false);
+      renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored, false);
 
       cameraActionRef.current = null;
       triggerFormationMorphRef.current = null;
@@ -1134,7 +1235,30 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
         container.removeChild(renderer.domElement);
       }
     };
-  }, [audioSpectrumRef, avatarStateRef, cameraActionRef]);
+  }, [audioSpectrumRef, avatarStateRef, cameraActionRef, retryNonce]);
 
-  return <div ref={mountRef} className="w-full h-full relative select-none touch-none" />;
+  return (
+    <div ref={mountRef} className="w-full h-full relative select-none touch-none">
+      {webglUnavailable && (
+        <div className="absolute inset-0 z-10 flex flex-col items-center justify-center px-6 text-center bg-[radial-gradient(circle_at_50%_38%,rgba(168,85,247,0.22),rgba(6,6,9,0.96)_70%)]">
+          <div className="max-w-sm rounded-2xl uai-panel-strong px-6 py-5 space-y-3">
+            <h2 className="font-display text-base font-semibold text-[#F5F3FF]">
+              3D Stage Unavailable on This Browser
+            </h2>
+            <p className="text-xs sm:text-sm text-[#C7C3D8] leading-relaxed">
+              WebGL hardware acceleration is disabled or busy. Voice, AI Chat, Gmail, Sheets, and Sound remain fully ready below.
+            </p>
+            <button
+              type="button"
+              onClick={() => setRetryNonce((n) => n + 1)}
+              className="uai-btn-primary inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold touch-manipulation"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              Retry 3D Stage
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
 };

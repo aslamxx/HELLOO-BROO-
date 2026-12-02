@@ -2,6 +2,7 @@ import React from 'react';
 import { ArrowRight, Crosshair, RotateCcw, X, ArrowUpRight } from 'lucide-react';
 import type { SpatialNode } from '../types/eon';
 import { SPATIAL_NODES } from '../engine/cosmos/formations';
+import { COSMOS_CANOPY_NODES } from '../engine/cosmos/neuralCosmosManager';
 import { SYNAPTIC_NEBULA_NODES } from '../engine/cosmos/synapticNebulaNetwork';
 
 interface NodeInspectorHudProps {
@@ -24,7 +25,9 @@ export const NodeInspectorHud: React.FC<NodeInspectorHudProps> = ({
   const connectedNodes = node.connections
     .map(
       (id) =>
-        SPATIAL_NODES.find((n) => n.id === id) ?? SYNAPTIC_NEBULA_NODES.find((n) => n.id === id)
+        COSMOS_CANOPY_NODES.find((n) => n.id === id) ??
+        SPATIAL_NODES.find((n) => n.id === id) ??
+        SYNAPTIC_NEBULA_NODES.find((n) => n.id === id)
     )
     .filter((n): n is SpatialNode => Boolean(n));
 
@@ -59,6 +62,12 @@ export const NodeInspectorHud: React.FC<NodeInspectorHudProps> = ({
       </div>
 
       <p className="mt-2.5 text-xs leading-relaxed text-[#C7C3D8]">{node.summary}</p>
+
+      {node.statusNote && (
+        <div className="mt-2.5 rounded-lg border border-[rgba(232,121,249,0.28)] bg-[#140D22]/85 px-2.5 py-2 text-[11px] leading-snug text-[#E4DFF2]">
+          {node.statusNote}
+        </div>
+      )}
 
       <div className="mt-3 grid grid-cols-2 gap-2.5 border-y border-[rgba(217,70,239,0.18)] py-2.5">
         {node.metrics.map((metric) => (
@@ -116,7 +125,7 @@ export const NodeInspectorHud: React.FC<NodeInspectorHudProps> = ({
           className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-[rgba(217,70,239,0.22)] bg-[#060609]/80 px-3 py-1.5 text-xs font-medium text-[#E4DFF2] transition hover:border-[#E879F9] hover:text-[#E879F9]"
         >
           <Crosshair className="h-3.5 w-3.5" />
-          Focus Orb
+          Focus Node
         </button>
         <button
           type="button"

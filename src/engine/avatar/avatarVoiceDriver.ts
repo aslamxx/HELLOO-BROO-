@@ -257,7 +257,7 @@ export class AvatarVoiceDriver {
     this.current.headPitch = expDamp(this.current.headPitch, targetPitch, 5.5, safeDt);
     this.current.headYaw = expDamp(this.current.headYaw, targetYaw, 4.5, safeDt);
     this.current.headRoll = expDamp(this.current.headRoll, targetRoll, 5.0, safeDt);
-    const breathWave = Math.sin(elapsed * 1.15);
+    const breathWave = Math.sin((elapsed * Math.PI * 2) / 4.0);
     this.current.breathOffset = breathWave * 0.026 * motionScale;
     this.current.breathPhase = (breathWave * 0.5 + 0.5) * motionScale;
     this.current.energyIntensity = expDamp(this.current.energyIntensity, targetEnergy, 6.5, safeDt);

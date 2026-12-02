@@ -162,25 +162,36 @@ export class AmbientMusicController {
     window.addEventListener('touchstart', onGesture, true);
   }
 
+  private async tryResumeWithTimeout(ctx: AudioContext, timeoutMs = 260): Promise<boolean> {
+    if (ctx.state === 'running') return true;
+    let timerId: number | undefined;
+    try {
+      await Promise.race([
+        ctx.resume(),
+        new Promise<void>((resolve) => {
+          timerId = window.setTimeout(resolve, timeoutMs);
+        }),
+      ]);
+    } catch {
+      return false;
+    } finally {
+      if (timerId !== undefined) {
+        window.clearTimeout(timerId);
+      }
+    }
+    return (ctx.state as AudioContextState) === 'running';
+  }
+
   async unlockAudio(): Promise<boolean> {
     if (this.disposed) return false;
     const ctx = this.ensureContext();
     if (!ctx) return false;
 
-    if (ctx.state === 'suspended') {
-      try {
-        await ctx.resume();
-      } catch {
-        this.autoplayBlocked = true;
-        this.bindAutoplayUnlockListener();
-        this.emitState();
-        return false;
-      }
-    }
-
-    const unlocked = ctx.state === 'running';
+    const unlocked = await this.tryResumeWithTimeout(ctx, 350);
     this.autoplayBlocked = !unlocked;
-    if (unlocked && this.playing && this.desiredKey && !this.activeHandle) {
+    if (!unlocked) {
+      this.bindAutoplayUnlockListener();
+    } else if (this.playing && this.desiredKey && !this.activeHandle) {
       this.crossfadeTo(this.desiredKey, 1.2);
     }
     this.emitState();
@@ -233,15 +244,8 @@ export class AmbientMusicController {
     const ctx = this.ensureContext();
     if (!ctx) return false;
 
-    if (ctx.state === 'suspended') {
-      try {
-        await ctx.resume();
-      } catch {
-        // Browser blocked autoplay prior to user gesture
-      }
-    }
-
-    if (ctx.state !== 'running') {
+    const running = await this.tryResumeWithTimeout(ctx, 240);
+    if (!running) {
       this.autoplayBlocked = true;
       this.bindAutoplayUnlockListener();
       this.emitState();

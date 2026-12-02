@@ -38,6 +38,7 @@ const BACKDROP_FRAGMENT_SHADER = /* glsl */ `
   uniform float uTime;
   uniform float uEnergy;
   uniform float uReducedMotion;
+  uniform float uFastQuality;
   uniform vec3 uColorPrimary;
   uniform vec3 uColorSecondary;
   uniform vec3 uColorWarm;
@@ -77,6 +78,12 @@ const BACKDROP_FRAGMENT_SHADER = /* glsl */ `
     return mix(nxy0, nxy1, f.z);
   }
 
+  float fbmFast(vec3 p) {
+    float val = 0.56 * noise3(p);
+    val += 0.28 * noise3(p * 2.04 + vec3(1.7, -1.2, 0.9));
+    return val;
+  }
+
   float fbm(vec3 p) {
     float val = 0.0;
     float amp = 0.52;
@@ -107,14 +114,23 @@ const BACKDROP_FRAGMENT_SHADER = /* glsl */ `
 
     // 1) Volumetric FBM living motion-picture aurora & nebula atmosphere
     vec3 p = dir * 2.55;
-    vec3 warp = vec3(
-      fbm(p + vec3(t * 0.7, -t * 0.4, t * 0.3)),
-      fbm(p + vec3(-t * 0.5, t * 0.6, -t * 0.25) + 4.2),
-      fbm(p + vec3(t * 0.35, t * 0.25, -t * 0.55) + 8.7)
-    );
-
-    float cloudA = fbm(p * 1.15 + warp * 1.65 + vec3(t * 0.55, 0.0, -t * 0.35));
-    float cloudB = fbm(p * 1.9 - warp * 1.35 + vec3(-t * 0.4, t * 0.35, t * 0.5));
+    vec3 warp;
+    float cloudA;
+    float cloudB;
+    if (uFastQuality > 0.5) {
+      float w1 = fbmFast(p + vec3(t * 0.65, -t * 0.35, t * 0.25));
+      warp = vec3(w1, fract(w1 * 1.7 + 0.25), 1.0 - w1);
+      cloudA = fbmFast(p * 1.15 + warp * 1.15 + vec3(t * 0.45, 0.0, -t * 0.3));
+      cloudB = fbmFast(p * 1.75 - warp * 0.95 + vec3(-t * 0.35, t * 0.28, t * 0.4));
+    } else {
+      warp = vec3(
+        fbm(p + vec3(t * 0.7, -t * 0.4, t * 0.3)),
+        fbm(p + vec3(-t * 0.5, t * 0.6, -t * 0.25) + 4.2),
+        fbm(p + vec3(t * 0.35, t * 0.25, -t * 0.55) + 8.7)
+      );
+      cloudA = fbm(p * 1.15 + warp * 1.65 + vec3(t * 0.55, 0.0, -t * 0.35));
+      cloudB = fbm(p * 1.9 - warp * 1.35 + vec3(-t * 0.4, t * 0.35, t * 0.5));
+    }
 
     float horizonBand = exp(-pow((dir.y - 0.14) * 2.8, 2.0));
     float ribbonWave = sin(dir.x * 5.2 + dir.z * 3.8 + warp.x * 5.6 - t * 3.2) * 0.5 + 0.5;
@@ -175,15 +191,19 @@ const BACKDROP_FRAGMENT_SHADER = /* glsl */ `
 
 /**
  * 360° Living Cinematic Photo + Volumetric Motion Backdrop Dome.
- * Combines real 8K generated cosmic/aurora photography with continuous cinema drift,
- * atmospheric parallax breathing, and volumetric aurora ribbons — also reflected
- * live in the obsidian stage floor mirror.
+ * Combines real generated cosmic/aurora photography with continuous cinema drift,
+ * atmospheric parallax breathing, and volumetric aurora ribbons — lazy-loading
+ * inactive scenes to keep mobile startup memory and GPU cost lean.
  */
 export class CinematicBackdropDome {
   readonly mesh: THREE.Mesh;
   private material: THREE.ShaderMaterial;
   private geometry: THREE.SphereGeometry;
   private disposables: Array<{ dispose: () => void }> = [];
+  private textureLoader = new THREE.TextureLoader();
+  private nebulaRequested = false;
+  private auroraRequested = false;
+  private disposed = false;
 
   private targetPrimary = new THREE.Color('#0e3c5c');
   private targetSecondary = new THREE.Color('#311a5e');
@@ -193,12 +213,12 @@ export class CinematicBackdropDome {
   private targetNebulaWeight = 1;
   private targetAuroraWeight = 0;
 
-  constructor() {
+  constructor(lightweightMode = false) {
     const emptyTex = new THREE.DataTexture(new Uint8Array([8, 10, 18, 255]), 1, 1, THREE.RGBAFormat);
     emptyTex.needsUpdate = true;
     this.disposables.push(emptyTex);
 
-    this.geometry = new THREE.SphereGeometry(56, 56, 36);
+    this.geometry = new THREE.SphereGeometry(56, lightweightMode ? 32 : 56, lightweightMode ? 22 : 36);
     this.material = new THREE.ShaderMaterial({
       vertexShader: BACKDROP_VERTEX_SHADER,
       fragmentShader: BACKDROP_FRAGMENT_SHADER,
@@ -215,6 +235,7 @@ export class CinematicBackdropDome {
         uTime: { value: 0 },
         uEnergy: { value: 0 },
         uReducedMotion: { value: 0 },
+        uFastQuality: { value: lightweightMode ? 1 : 0 },
         uColorPrimary: { value: this.targetPrimary.clone() },
         uColorSecondary: { value: this.targetSecondary.clone() },
         uColorWarm: { value: this.targetWarm.clone() },
@@ -224,33 +245,46 @@ export class CinematicBackdropDome {
     this.mesh = new THREE.Mesh(this.geometry, this.material);
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = -10;
+  }
 
-    // Load both real photographic panoramas asynchronously
-    const loader = new THREE.TextureLoader();
-    loader.load(cosmosNebulaUrl, (tex) => {
-      tex.colorSpace = THREE.SRGBColorSpace;
-      tex.wrapS = THREE.MirroredRepeatWrapping;
-      tex.wrapT = THREE.ClampToEdgeWrapping;
-      tex.minFilter = THREE.LinearMipmapLinearFilter;
-      tex.magFilter = THREE.LinearFilter;
-      this.disposables.push(tex);
-      this.material.uniforms.uPhotoNebula.value = tex;
-      this.material.uniforms.uPhotoNebulaLoaded.value = 1;
-    });
-
-    loader.load(auroraObsidianUrl, (tex) => {
-      tex.colorSpace = THREE.SRGBColorSpace;
-      tex.wrapS = THREE.MirroredRepeatWrapping;
-      tex.wrapT = THREE.ClampToEdgeWrapping;
-      tex.minFilter = THREE.LinearMipmapLinearFilter;
-      tex.magFilter = THREE.LinearFilter;
-      this.disposables.push(tex);
-      this.material.uniforms.uPhotoAurora.value = tex;
-      this.material.uniforms.uPhotoAuroraLoaded.value = 1;
-    });
+  private ensureSceneTexture(sceneId: BackdropSceneId) {
+    if (sceneId === 'cosmos_nebula' && !this.nebulaRequested) {
+      this.nebulaRequested = true;
+      this.textureLoader.load(cosmosNebulaUrl, (tex) => {
+        if (this.disposed) {
+          tex.dispose();
+          return;
+        }
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.wrapS = THREE.MirroredRepeatWrapping;
+        tex.wrapT = THREE.ClampToEdgeWrapping;
+        tex.minFilter = THREE.LinearMipmapLinearFilter;
+        tex.magFilter = THREE.LinearFilter;
+        this.disposables.push(tex);
+        this.material.uniforms.uPhotoNebula.value = tex;
+        this.material.uniforms.uPhotoNebulaLoaded.value = 1;
+      });
+    } else if (sceneId === 'aurora_obsidian' && !this.auroraRequested) {
+      this.auroraRequested = true;
+      this.textureLoader.load(auroraObsidianUrl, (tex) => {
+        if (this.disposed) {
+          tex.dispose();
+          return;
+        }
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.wrapS = THREE.MirroredRepeatWrapping;
+        tex.wrapT = THREE.ClampToEdgeWrapping;
+        tex.minFilter = THREE.LinearMipmapLinearFilter;
+        tex.magFilter = THREE.LinearFilter;
+        this.disposables.push(tex);
+        this.material.uniforms.uPhotoAurora.value = tex;
+        this.material.uniforms.uPhotoAuroraLoaded.value = 1;
+      });
+    }
   }
 
   setBackdropScene(sceneId: BackdropSceneId) {
+    this.ensureSceneTexture(sceneId);
     if (sceneId === 'cosmos_nebula') {
       this.targetNebulaWeight = 1;
       this.targetAuroraWeight = 0;
@@ -289,6 +323,7 @@ export class CinematicBackdropDome {
   }
 
   dispose() {
+    this.disposed = true;
     this.disposables.forEach((d) => d.dispose());
     this.geometry.dispose();
     this.material.dispose();

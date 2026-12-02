@@ -7,12 +7,18 @@ import {
   User,
 } from 'firebase/auth';
 import firebaseConfig from '../../firebase-applet-config.json';
-import type { CalendarEventItem, SheetTaskRow, TaskItem } from '../types/eon';
+import type {
+  CalendarEventItem,
+  GmailMessageItem,
+  SheetTaskRow,
+  TaskItem,
+} from '../types/eon';
 
 export const SCOPES = [
   'https://www.googleapis.com/auth/calendar.events',
   'https://www.googleapis.com/auth/tasks',
   'https://www.googleapis.com/auth/spreadsheets',
+  'https://www.googleapis.com/auth/gmail.modify',
 ];
 
 const app = getApps().length ? getApps()[0] : initializeApp(firebaseConfig);
@@ -522,6 +528,224 @@ export async function updateSheetTaskStatus(
       body: JSON.stringify({
         values: [[status]],
       }),
+    }
+  );
+}
+
+// --- Gmail API v1 (Read, Search, Send, Modify Labels & Trash) ---
+
+interface GmailPayloadPart {
+  mimeType?: string;
+  body?: { data?: string };
+  parts?: GmailPayloadPart[];
+  headers?: Array<{ name: string; value: string }>;
+}
+
+function decodeBase64Url(input?: string): string {
+  if (!input) return '';
+  try {
+    const normalized = input.replace(/-/g, '+').replace(/_/g, '/');
+    const padLen = (4 - (normalized.length % 4)) % 4;
+    const padded = normalized + '='.repeat(padLen);
+    const binary = atob(padded);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return new TextDecoder('utf-8').decode(bytes);
+  } catch {
+    return '';
+  }
+}
+
+function encodeBase64Url(str: string): string {
+  const bytes = new TextEncoder().encode(str);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+function stripHtmlToPlainText(html: string): string {
+  return html
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(p|div|li|tr|h[1-6])>/gi, '\n')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+function extractGmailBodyText(payload?: GmailPayloadPart): string {
+  if (!payload) return '';
+  if (payload.mimeType === 'text/plain' && payload.body?.data) {
+    return decodeBase64Url(payload.body.data).trim();
+  }
+  if (payload.parts && payload.parts.length > 0) {
+    for (const part of payload.parts) {
+      if (part.mimeType === 'text/plain' && part.body?.data) {
+        const text = decodeBase64Url(part.body.data).trim();
+        if (text) return text;
+      }
+    }
+    for (const part of payload.parts) {
+      const nested = extractGmailBodyText(part);
+      if (nested) return nested;
+    }
+  }
+  if (payload.mimeType === 'text/html' && payload.body?.data) {
+    return stripHtmlToPlainText(decodeBase64Url(payload.body.data));
+  }
+  if (payload.body?.data) {
+    return decodeBase64Url(payload.body.data).trim();
+  }
+  return '';
+}
+
+function getHeaderValue(
+  headers: Array<{ name: string; value: string }> | undefined,
+  name: string
+): string {
+  if (!headers) return '';
+  const target = name.toLowerCase();
+  return headers.find((h) => h.name.toLowerCase() === target)?.value || '';
+}
+
+export async function fetchGmailMessages(
+  query = '',
+  maxResults = 18
+): Promise<GmailMessageItem[]> {
+  const params = new URLSearchParams({
+    maxResults: String(maxResults),
+  });
+  if (query.trim()) {
+    params.set('q', query.trim());
+  }
+
+  const listData = await googleFetch<{
+    messages?: Array<{ id: string; threadId: string }>;
+  }>(`https://gmail.googleapis.com/gmail/v1/users/me/messages?${params.toString()}`);
+
+  const refs = listData.messages || [];
+  if (refs.length === 0) return [];
+
+  const detailed = await Promise.all(
+    refs.slice(0, maxResults).map(async (ref) => {
+      const msg = await googleFetch<{
+        id: string;
+        threadId: string;
+        snippet?: string;
+        labelIds?: string[];
+        internalDate?: string;
+        payload?: GmailPayloadPart;
+      }>(
+        `https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(
+          ref.id
+        )}?format=full`
+      );
+
+      const headers = msg.payload?.headers;
+      const from = getHeaderValue(headers, 'From') || 'Unknown Sender';
+      const to = getHeaderValue(headers, 'To') || '';
+      const subject = getHeaderValue(headers, 'Subject') || '(No Subject)';
+      const dateHeader = getHeaderValue(headers, 'Date');
+      const isoDate =
+        dateHeader && !Number.isNaN(new Date(dateHeader).getTime())
+          ? new Date(dateHeader).toISOString()
+          : msg.internalDate
+            ? new Date(Number(msg.internalDate)).toISOString()
+            : new Date().toISOString();
+      const labelIds = msg.labelIds || [];
+      const bodyText = extractGmailBodyText(msg.payload) || msg.snippet || '';
+
+      return {
+        id: msg.id,
+        threadId: msg.threadId,
+        from,
+        to,
+        subject,
+        date: isoDate,
+        snippet: msg.snippet || bodyText.slice(0, 140),
+        bodyText,
+        isUnread: labelIds.includes('UNREAD'),
+        isStarred: labelIds.includes('STARRED'),
+        labelIds,
+        source: 'gmail' as const,
+      };
+    })
+  );
+
+  return detailed;
+}
+
+export async function sendGmailMessage(input: {
+  to: string;
+  subject: string;
+  body: string;
+  threadId?: string;
+}): Promise<{ id: string; threadId?: string }> {
+  const safeTo = input.to.replace(/[\r\n]+/g, ' ').trim();
+  const safeSubject = input.subject.replace(/[\r\n]+/g, ' ').trim();
+  const mimeLines = [
+    `To: ${safeTo}`,
+    `Subject: =?UTF-8?B?${btoa(unescape(encodeURIComponent(safeSubject)))}?=`,
+    'MIME-Version: 1.0',
+    'Content-Type: text/plain; charset="UTF-8"',
+    'Content-Transfer-Encoding: 8bit',
+    '',
+    input.body.trim(),
+  ];
+
+  const raw = encodeBase64Url(mimeLines.join('\r\n'));
+  const payload: Record<string, string> = { raw };
+  if (input.threadId) {
+    payload.threadId = input.threadId;
+  }
+
+  return await googleFetch<{ id: string; threadId?: string }>(
+    'https://gmail.googleapis.com/gmail/v1/users/me/messages/send',
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
+export async function modifyGmailMessageLabels(
+  messageId: string,
+  addLabelIds: string[],
+  removeLabelIds: string[]
+): Promise<void> {
+  await googleFetch(
+    `https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(
+      messageId
+    )}/modify`,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        addLabelIds,
+        removeLabelIds,
+      }),
+    }
+  );
+}
+
+export async function trashGmailMessage(messageId: string): Promise<void> {
+  await googleFetch(
+    `https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(
+      messageId
+    )}/trash`,
+    {
+      method: 'POST',
     }
   );
 }

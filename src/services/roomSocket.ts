@@ -20,15 +20,39 @@ export interface RoomSocketCallbacks {
 export class RoomSocketClient {
   private ws: WebSocket | null = null;
   private reconnectTimer: number | null = null;
+  private reconnectAttempts = 0;
   private roomId = 'neural-cosmos';
   private presetId?: string;
   private handle = 'Explorer';
   private shouldReconnect = true;
   private callbacks: RoomSocketCallbacks;
   private lastCursorEmitAt = 0;
+  private lifecycleBound = false;
 
   constructor(callbacks: RoomSocketCallbacks) {
     this.callbacks = callbacks;
+  }
+
+  private onResumeHint = () => {
+    if (!this.shouldReconnect || document.hidden) return;
+    if (!this.ws || this.ws.readyState === WebSocket.CLOSED) {
+      this.reconnectAttempts = 0;
+      this.openSocket();
+    }
+  };
+
+  private bindLifecycleListeners() {
+    if (this.lifecycleBound || typeof window === 'undefined') return;
+    this.lifecycleBound = true;
+    window.addEventListener('online', this.onResumeHint);
+    document.addEventListener('visibilitychange', this.onResumeHint);
+  }
+
+  private unbindLifecycleListeners() {
+    if (!this.lifecycleBound || typeof window === 'undefined') return;
+    this.lifecycleBound = false;
+    window.removeEventListener('online', this.onResumeHint);
+    document.removeEventListener('visibilitychange', this.onResumeHint);
   }
 
   connect(roomId: string, handle: string, presetId?: string) {
@@ -36,7 +60,19 @@ export class RoomSocketClient {
     this.handle = handle;
     this.presetId = presetId;
     this.shouldReconnect = true;
+    this.reconnectAttempts = 0;
+    this.bindLifecycleListeners();
     this.openSocket();
+  }
+
+  private scheduleReconnect() {
+    if (!this.shouldReconnect) return;
+    if (this.reconnectTimer !== null) {
+      window.clearTimeout(this.reconnectTimer);
+    }
+    const delay = Math.min(15000, 2200 * Math.pow(1.4, this.reconnectAttempts));
+    this.reconnectAttempts = Math.min(this.reconnectAttempts + 1, 6);
+    this.reconnectTimer = window.setTimeout(() => this.openSocket(), delay);
   }
 
   private openSocket() {
@@ -46,7 +82,12 @@ export class RoomSocketClient {
     }
     if (this.ws) {
       this.ws.onclose = null;
-      this.ws.close();
+      this.ws.onerror = null;
+      try {
+        this.ws.close();
+      } catch {
+        // ignore
+      }
       this.ws = null;
     }
 
@@ -59,10 +100,18 @@ export class RoomSocketClient {
       params.set('preset', this.presetId);
     }
 
-    const ws = new WebSocket(`${protocol}//${window.location.host}/ws/room?${params.toString()}`);
+    let ws: WebSocket;
+    try {
+      ws = new WebSocket(`${protocol}//${window.location.host}/ws/room?${params.toString()}`);
+    } catch {
+      this.callbacks.onConnectionChange(false);
+      this.scheduleReconnect();
+      return;
+    }
     this.ws = ws;
 
     ws.onopen = () => {
+      this.reconnectAttempts = 0;
       this.callbacks.onConnectionChange(true);
     };
 
@@ -99,9 +148,7 @@ export class RoomSocketClient {
 
     ws.onclose = () => {
       this.callbacks.onConnectionChange(false);
-      if (this.shouldReconnect) {
-        this.reconnectTimer = window.setTimeout(() => this.openSocket(), 2200);
-      }
+      this.scheduleReconnect();
     };
 
     ws.onerror = () => {
@@ -152,13 +199,19 @@ export class RoomSocketClient {
 
   disconnect() {
     this.shouldReconnect = false;
+    this.unbindLifecycleListeners();
     if (this.reconnectTimer !== null) {
       window.clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
     }
     if (this.ws) {
       this.ws.onclose = null;
-      this.ws.close();
+      this.ws.onerror = null;
+      try {
+        this.ws.close();
+      } catch {
+        // ignore
+      }
       this.ws = null;
     }
   }

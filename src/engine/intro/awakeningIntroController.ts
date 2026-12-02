@@ -114,9 +114,12 @@ export class AwakeningIntroController {
     }
   }
 
+  private waitForAvatarElapsed = 0;
+
   start(reducedMotion: boolean) {
     this.active = true;
     this.elapsed = 0;
+    this.waitForAvatarElapsed = 0;
     this.duration = reducedMotion ? 1.8 : 7.0;
     this.greetingDispatched = false;
   }
@@ -136,7 +139,7 @@ export class AwakeningIntroController {
     };
   }
 
-  update(dt: number): AwakeningFrameState {
+  update(dt: number, avatarReady = true): AwakeningFrameState {
     if (!this.active) {
       this.camPosOut.copy(this.heroCamPos);
       this.camTargetOut.copy(this.heroTarget);
@@ -161,7 +164,17 @@ export class AwakeningIntroController {
     }
 
     const safeDt = Math.min(0.05, Math.max(0.001, dt));
-    this.elapsed = Math.min(this.duration, this.elapsed + safeDt);
+    const waitingOnModel = !avatarReady && this.waitForAvatarElapsed < 5.0;
+    if (waitingOnModel) {
+      this.waitForAvatarElapsed += safeDt;
+      // Gently advance up to 16% while GLB decodes so the camera never rushes past an empty stage
+      const holdCeiling = this.duration * 0.16;
+      if (this.elapsed < holdCeiling) {
+        this.elapsed = Math.min(holdCeiling, this.elapsed + safeDt * 0.65);
+      }
+    } else {
+      this.elapsed = Math.min(this.duration, this.elapsed + safeDt);
+    }
     const p = clamp01(this.elapsed / this.duration);
 
     // Normalized timeline mapped across the 7.0s story beats (compressed cleanly on reducedMotion)
@@ -197,7 +210,8 @@ export class AwakeningIntroController {
     this.camTargetOut.lerpVectors(this.startTarget, this.heroTarget, easeOutCubic(smoothstep(0.0, 0.85, p)));
 
     let phaseLabel = 'Cosmic Awakening';
-    if (p < 0.21) phaseLabel = 'Neural Particle Convergence';
+    if (waitingOnModel && p >= 0.12) phaseLabel = 'Loading EON Avatar';
+    else if (p < 0.21) phaseLabel = 'Neural Particle Convergence';
     else if (p < 0.46) phaseLabel = 'Topology Assembly';
     else if (p < 0.69) phaseLabel = 'Face Materialization';
     else if (p < 0.9) phaseLabel = 'Neural Pathway Ignition';

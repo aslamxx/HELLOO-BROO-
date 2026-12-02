@@ -3,7 +3,7 @@ import express from 'express';
 import http from 'http';
 import path from 'path';
 import { WebSocketServer, WebSocket } from 'ws';
-import { LiveServerMessage, Modality, ThinkingLevel } from '@google/genai';
+import { type LiveServerMessage, Modality, ThinkingLevel } from '@google/genai';
 import {
   buildHelloEonSystemInstruction,
   createGeminiClient,
@@ -12,6 +12,7 @@ import {
   isQuotaExhaustedError,
   runAdaptiveHighThinking,
   runMapsGrounding,
+  runPulseFormat,
   runSearchGrounding,
   synthesizeEonSpeech,
   transcribeAudioClip,
@@ -24,6 +25,7 @@ import type {
   HologramPreset,
   LearnedRoutine,
   Participant,
+  PulseFormatResult,
   SmartRoomState,
   TaskItem,
 } from './src/types/eon.ts';
@@ -240,39 +242,69 @@ async function startServer() {
         name: string;
         args: Record<string, unknown>;
       }> = [];
+      let pulseFormatResult: PulseFormatResult | undefined;
 
       if (functionCalls.length > 0) {
-        const responseParts = functionCalls.map((call) => {
-          const args = (call.args || {}) as Record<string, unknown>;
-          toolResults.push({
-            id: call.id,
-            name: call.name || 'unknown',
-            args,
-          });
+        const responseParts = await Promise.all(
+          functionCalls.map(async (call) => {
+            const args = (call.args || {}) as Record<string, unknown>;
 
-          if (call.name === 'learn_preference' && args.key && args.value) {
-            store.upsertPreference(
-              String(args.key),
-              String(args.value),
-              (args.category as AdaptivePreference['category']) || 'vibe',
-              0.9
-            );
-          }
+            if (call.name === 'pulse_format_text' && typeof args.text === 'string' && args.text.trim()) {
+              const formatted = await runPulseFormat(args.text);
+              pulseFormatResult = formatted;
+              store.logHabit('Used Pulse Format via EON Chat', 'voice', `${formatted.stats.totalFixes} fixes`);
+              toolResults.push({
+                id: call.id,
+                name: call.name,
+                args: {
+                  ...args,
+                  totalFixes: formatted.stats.totalFixes,
+                },
+              });
+              return {
+                functionResponse: {
+                  id: call.id,
+                  name: call.name,
+                  response: {
+                    status: 'ok',
+                    formattedText: formatted.formattedText,
+                    summary: formatted.summary,
+                    fixes: formatted.stats,
+                  },
+                },
+              };
+            }
 
-          return {
-            functionResponse: {
+            toolResults.push({
               id: call.id,
               name: call.name || 'unknown',
-              response: {
-                status: 'ok',
-                note:
-                  call.name === 'propose_task' || call.name === 'propose_calendar_event'
-                    ? 'Confirmation modal staged for user approval.'
-                    : 'Executed across HELLO EON room and Neural Cosmos.',
+              args,
+            });
+
+            if (call.name === 'learn_preference' && args.key && args.value) {
+              store.upsertPreference(
+                String(args.key),
+                String(args.value),
+                (args.category as AdaptivePreference['category']) || 'vibe',
+                0.9
+              );
+            }
+
+            return {
+              functionResponse: {
+                id: call.id,
+                name: call.name || 'unknown',
+                response: {
+                  status: 'ok',
+                  note:
+                    call.name === 'propose_task' || call.name === 'propose_calendar_event'
+                      ? 'Confirmation modal staged for user approval.'
+                      : 'Executed across HELLO EON room and Neural Cosmos.',
+                },
               },
-            },
-          };
-        });
+            };
+          })
+        );
 
         const modelContent = firstResponse.candidates?.[0]?.content;
         const followUpContents = [
@@ -291,8 +323,12 @@ async function startServer() {
         });
 
         res.json({
-          text: secondResponse.text?.trim() || 'Understood. Your environment has been updated.',
+          text:
+            pulseFormatResult?.formattedText ||
+            secondResponse.text?.trim() ||
+            'Understood. Your environment has been updated.',
           toolCalls: toolResults,
+          ...(pulseFormatResult ? { pulseFormat: pulseFormatResult } : {}),
           model,
           latencyMs: Date.now() - startedAt,
         });
@@ -309,6 +345,37 @@ async function startServer() {
       console.error('Chat API error:', err);
       res.status(500).json({
         error: err instanceof Error ? err.message : 'Failed to generate EON response.',
+      });
+    }
+  });
+
+  // --- EON Pulse Format (Instant Text Polisher — preserves every word) ---
+  app.post('/api/pulse-format', async (req, res) => {
+    const startedAt = Date.now();
+    try {
+      const { text } = req.body as { text?: string };
+      if (!text || !text.trim()) {
+        res.status(400).json({ error: 'Please provide text to polish with Pulse Format.' });
+        return;
+      }
+      const result = await runPulseFormat(text);
+      store.logHabit(
+        'Polished text with Pulse Format',
+        'voice',
+        `${result.stats.totalFixes} fixes across ${result.stats.wordCount} words`
+      );
+      res.json({
+        result,
+        model: 'gemini-4-hydrogen',
+        latencyMs: Date.now() - startedAt,
+      });
+    } catch (err) {
+      console.error('Pulse Format API error:', err);
+      res.status(500).json({
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Pulse Format requires an active AI connection. Please try again.',
       });
     }
   });
@@ -695,41 +762,91 @@ async function startServer() {
 
             const calls = message.toolCall?.functionCalls ?? [];
             if (calls.length > 0 && session) {
-              const responses = calls.map((call) => {
-                const args = (call.args || {}) as Record<string, unknown>;
-                if (call.name === 'learn_preference' && args.key && args.value) {
-                  store.upsertPreference(
-                    String(args.key),
-                    String(args.value),
-                    (args.category as AdaptivePreference['category']) || 'vibe',
-                    0.9
-                  );
-                }
-                clientWs.send(
-                  JSON.stringify({
-                    type: 'tool_call',
-                    call: {
+              const activeSession = session;
+              void (async () => {
+                const responses = await Promise.all(
+                  calls.map(async (call) => {
+                    const args = (call.args || {}) as Record<string, unknown>;
+                    if (call.name === 'learn_preference' && args.key && args.value) {
+                      store.upsertPreference(
+                        String(args.key),
+                        String(args.value),
+                        (args.category as AdaptivePreference['category']) || 'vibe',
+                        0.9
+                      );
+                    }
+                    if (
+                      call.name === 'pulse_format_text' &&
+                      typeof args.text === 'string' &&
+                      args.text.trim()
+                    ) {
+                      try {
+                        const formatted = await runPulseFormat(args.text);
+                        if (clientWs.readyState === WebSocket.OPEN) {
+                          clientWs.send(
+                            JSON.stringify({
+                              type: 'tool_call',
+                              call: {
+                                id: call.id,
+                                name: call.name,
+                                args: {
+                                  ...args,
+                                  pulseFormatResult: formatted,
+                                },
+                              },
+                            })
+                          );
+                        }
+                        return {
+                          id: call.id,
+                          name: call.name,
+                          response: {
+                            status: 'ok',
+                            formattedText: formatted.formattedText,
+                            summary: formatted.summary,
+                          },
+                        };
+                      } catch (err) {
+                        return {
+                          id: call.id,
+                          name: call.name,
+                          response: {
+                            status: 'error',
+                            error: err instanceof Error ? err.message : 'Pulse Format failed.',
+                          },
+                        };
+                      }
+                    }
+
+                    if (clientWs.readyState === WebSocket.OPEN) {
+                      clientWs.send(
+                        JSON.stringify({
+                          type: 'tool_call',
+                          call: {
+                            id: call.id,
+                            name: call.name,
+                            args,
+                          },
+                        })
+                      );
+                    }
+                    return {
                       id: call.id,
-                      name: call.name,
-                      args,
-                    },
+                      name: call.name || 'unknown',
+                      response: {
+                        result:
+                          call.name === 'propose_task' || call.name === 'propose_calendar_event'
+                            ? 'Confirmation modal displayed for user approval.'
+                            : 'Applied across HELLO EON room and Neural Cosmos.',
+                      },
+                    };
                   })
                 );
-                return {
-                  id: call.id,
-                  name: call.name || 'unknown',
-                  response: {
-                    result:
-                      call.name === 'propose_task' || call.name === 'propose_calendar_event'
-                        ? 'Confirmation modal displayed for user approval.'
-                        : 'Applied across HELLO EON room and Neural Cosmos.',
-                  },
-                };
-              });
 
-              session.sendToolResponse({
-                functionResponses: responses,
-              });
+                activeSession.sendToolResponse({
+                  functionResponses: responses,
+                });
+              })();
             }
           },
           onerror: (err) => {
