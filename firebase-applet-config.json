@@ -3,6 +3,7 @@
   "appId": "1:171677593381:web:ee7934e6b4dff6564d74cc",
   "apiKey": "AIzaSyDuWY_ZcylPmvOmDpC0ziBWQm4KDa7nnvw",
   "authDomain": "gmp-demo-project-011494364.firebaseapp.com",
+  "firestoreDatabaseId": "ai-studio-helloeon-859aebfd-4a2e-41da-b04c-2764219398b7",
   "storageBucket": "gmp-demo-project-011494364.firebasestorage.app",
   "messagingSenderId": "171677593381",
   "measurementId": "",

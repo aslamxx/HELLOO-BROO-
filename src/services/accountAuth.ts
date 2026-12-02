@@ -1,11 +1,19 @@
+import {
+  createUserWithEmailAndPassword,
+  onAuthStateChanged,
+  reload,
+  sendEmailVerification,
+  signInWithEmailAndPassword,
+  signOut,
+  updateProfile,
+  type User,
+} from 'firebase/auth';
+import { auth, authPersistenceReady } from './firebase';
 import type {
   AuthRedirectTarget,
   EonAccountUser,
   EonVoiceName,
 } from '../types/eon';
-
-// Strictly in-memory session token for HELLO EON email accounts (never localStorage or sessionStorage)
-let inMemorySessionToken: string | null = null;
 
 const ALLOWED_REDIRECTS = new Set<AuthRedirectTarget>([
   'assistant',
@@ -98,82 +106,162 @@ export function pushAppRoute(target: AuthRedirectTarget): void {
   }
 }
 
+export function mapFirebaseUserToAccount(
+  user: User,
+  preferredVoice?: EonVoiceName
+): EonAccountUser {
+  const isGoogle = user.providerData?.some((p) => p.providerId === 'google.com');
+  return {
+    id: user.uid,
+    email: user.email || '',
+    displayName: user.displayName || user.email?.split('@')[0] || 'Explorer',
+    photoURL: user.photoURL || undefined,
+    provider: isGoogle ? 'google' : 'email',
+    emailVerified: user.emailVerified,
+    preferredVoice,
+    createdAt: user.metadata?.creationTime || new Date().toISOString(),
+  };
+}
+
+function formatFirebaseAuthError(error: unknown, fallback: string): Error {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code || '')
+      : '';
+
+  switch (code) {
+    case 'auth/email-already-in-use':
+      return new Error('An account with this email already exists. Try logging in instead.');
+    case 'auth/invalid-email':
+      return new Error('Please enter a valid email address.');
+    case 'auth/weak-password':
+      return new Error('Please choose a stronger password (at least 6 characters).');
+    case 'auth/invalid-credential':
+    case 'auth/wrong-password':
+    case 'auth/user-not-found':
+      return new Error('Invalid email or password. Please check your details and try again.');
+    case 'auth/user-disabled':
+      return new Error('This account has been disabled.');
+    case 'auth/too-many-requests':
+      return new Error('Too many attempts. Please wait a moment and try again.');
+    case 'auth/network-request-failed':
+      return new Error('Network error while contacting Firebase. Check your connection.');
+    case 'auth/operation-not-allowed':
+      return new Error(
+        'Email/Password sign-in is not yet enabled in your Firebase Authentication console. Enable Email/Password in Firebase Auth or sign in with Google above.'
+      );
+    case 'auth/popup-closed-by-user':
+      return new Error('Sign-in popup was closed before finishing. Please try again.');
+    case 'auth/popup-blocked':
+      return new Error('Your browser blocked the sign-in popup. Please allow popups and try again.');
+    default:
+      return error instanceof Error ? new Error(error.message || fallback) : new Error(fallback);
+  }
+}
+
+export function subscribeToAuthSession(
+  callback: (firebaseUser: User | null, account: EonAccountUser | null) => void
+): () => void {
+  return onAuthStateChanged(auth, (fbUser) => {
+    if (fbUser) {
+      callback(fbUser, mapFirebaseUserToAccount(fbUser));
+    } else {
+      callback(null, null);
+    }
+  });
+}
+
 export async function signUpWithEmail(input: {
   displayName: string;
   email: string;
   password: string;
   preferredVoice: EonVoiceName;
 }): Promise<EonAccountUser> {
-  const res = await fetch('/api/auth/signup', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(input),
-  });
-  const data = (await res.json()) as {
-    user?: EonAccountUser;
-    token?: string;
-    error?: string;
-  };
-  if (!res.ok || !data.user || !data.token) {
-    throw new Error(data.error || 'Unable to create your account. Please try again.');
+  try {
+    await authPersistenceReady;
+    const credential = await createUserWithEmailAndPassword(
+      auth,
+      input.email.trim(),
+      input.password
+    );
+    const cleanName = input.displayName.trim().slice(0, 80);
+    if (cleanName) {
+      await updateProfile(credential.user, { displayName: cleanName });
+    }
+    // Send verification email in background so Firestore cloud sync unlocks upon verification
+    void sendEmailVerification(credential.user).catch(() => {
+      // Non-fatal if email verification rate-limited or unavailable
+    });
+    return mapFirebaseUserToAccount(credential.user, input.preferredVoice);
+  } catch (err) {
+    throw formatFirebaseAuthError(err, 'Unable to create your Firebase account. Please try again.');
   }
-  inMemorySessionToken = data.token;
-  return data.user;
 }
 
 export async function loginWithEmail(input: {
   email: string;
   password: string;
 }): Promise<EonAccountUser> {
-  const res = await fetch('/api/auth/login', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(input),
-  });
-  const data = (await res.json()) as {
-    user?: EonAccountUser;
-    token?: string;
-    error?: string;
-  };
-  if (!res.ok || !data.user || !data.token) {
-    throw new Error(data.error || 'Invalid email or password.');
+  try {
+    await authPersistenceReady;
+    const credential = await signInWithEmailAndPassword(
+      auth,
+      input.email.trim(),
+      input.password
+    );
+    return mapFirebaseUserToAccount(credential.user);
+  } catch (err) {
+    throw formatFirebaseAuthError(err, 'Invalid email or password.');
   }
-  inMemorySessionToken = data.token;
-  return data.user;
+}
+
+export async function resendVerificationEmail(): Promise<void> {
+  const user = auth.currentUser;
+  if (!user) {
+    throw new Error('Please sign in first.');
+  }
+  if (user.emailVerified) return;
+  try {
+    await sendEmailVerification(user);
+  } catch (err) {
+    throw formatFirebaseAuthError(err, 'Could not send verification email right now.');
+  }
+}
+
+export async function refreshAuthVerificationStatus(): Promise<{
+  user: User | null;
+  account: EonAccountUser | null;
+}> {
+  const user = auth.currentUser;
+  if (!user) return { user: null, account: null };
+  await reload(user);
+  const refreshed = auth.currentUser;
+  return {
+    user: refreshed,
+    account: refreshed ? mapFirebaseUserToAccount(refreshed) : null,
+  };
 }
 
 export async function updateEmailAccountProfile(patch: {
   displayName?: string;
   preferredVoice?: EonVoiceName;
 }): Promise<EonAccountUser | null> {
-  if (!inMemorySessionToken) return null;
-  const res = await fetch('/api/auth/profile', {
-    method: 'PATCH',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${inMemorySessionToken}`,
-    },
-    body: JSON.stringify(patch),
-  });
-  if (!res.ok) return null;
-  const data = (await res.json()) as { user?: EonAccountUser };
-  return data.user ?? null;
+  const user = auth.currentUser;
+  if (!user) return null;
+  if (patch.displayName && patch.displayName.trim()) {
+    await updateProfile(user, { displayName: patch.displayName.trim().slice(0, 80) });
+  }
+  return mapFirebaseUserToAccount(user, patch.preferredVoice);
 }
 
 export async function logoutEmailAccount(): Promise<void> {
-  const token = inMemorySessionToken;
-  inMemorySessionToken = null;
-  if (!token) return;
   try {
-    await fetch('/api/auth/logout', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${token}` },
-    });
+    await signOut(auth);
   } catch {
-    // ignore network failure on sign-out
+    // ignore sign-out error
   }
 }
 
-export function hasEmailSessionToken(): boolean {
-  return Boolean(inMemorySessionToken);
+export function getCurrentFirebaseUser(): User | null {
+  return auth.currentUser;
 }

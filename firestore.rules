@@ -1,0 +1,619 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Global Default-Deny Safety Net (MUST be first)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Hardened Reusable Primitives ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    // Pillar 1: Master Gate helper (only invoked AFTER auth + static validation)
+    function hasParentUser(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId));
+    }
+
+    // Pillar 1 + Pillar 7: Atomic parent thread existence & ownership verification
+    function hasParentChatThreadAfter(userId, threadId) {
+      return existsAfter(/databases/$(database)/documents/users/$(userId)/chatThreads/$(threadId)) &&
+        getAfter(/databases/$(database)/documents/users/$(userId)/chatThreads/$(threadId)).data.ownerId == request.auth.uid;
+    }
+
+    // --- Pillar 2: Standalone Validation Blueprints (Anti-Update-Gap) ---
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+        'uid',
+        'displayName',
+        'email',
+        'voiceName',
+        'backdropScene',
+        'graphicsTier',
+        'ambientTrack',
+        'userHandle',
+        'musicEnabled',
+        'musicVolume',
+        'voiceVolume',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'uid',
+        'displayName',
+        'email',
+        'photoURL',
+        'voiceName',
+        'backdropScene',
+        'graphicsTier',
+        'ambientTrack',
+        'userHandle',
+        'musicEnabled',
+        'musicVolume',
+        'voiceVolume',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.uid is string &&
+      data.uid.size() >= 1 &&
+      data.uid.size() <= 128 &&
+      isValidId(data.uid) &&
+      data.uid == userId &&
+      data.uid == request.auth.uid &&
+      data.displayName is string &&
+      data.displayName.size() >= 1 &&
+      data.displayName.size() <= 80 &&
+      data.email is string &&
+      data.email.size() >= 3 &&
+      data.email.size() <= 254 &&
+      (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 1024)) &&
+      data.voiceName is string &&
+      data.voiceName.size() >= 1 &&
+      data.voiceName.size() <= 24 &&
+      data.voiceName in ['Kore', 'Zephyr', 'Puck', 'Charon', 'Fenrir'] &&
+      data.backdropScene is string &&
+      data.backdropScene.size() >= 1 &&
+      data.backdropScene.size() <= 32 &&
+      data.backdropScene in ['cosmos_nebula', 'aurora_obsidian', 'volumetric_void'] &&
+      data.graphicsTier is string &&
+      data.graphicsTier.size() >= 1 &&
+      data.graphicsTier.size() <= 16 &&
+      data.graphicsTier in ['auto', 'high', 'balanced', 'low'] &&
+      data.ambientTrack is string &&
+      data.ambientTrack.size() >= 1 &&
+      data.ambientTrack.size() <= 40 &&
+      data.ambientTrack in [
+        'neural_cosmos',
+        'cybernetic_intelligence',
+        'celestial_realm',
+        'intelligence_core',
+        'spatial_architecture'
+      ] &&
+      data.userHandle is string &&
+      data.userHandle.size() >= 1 &&
+      data.userHandle.size() <= 40 &&
+      data.musicEnabled is bool &&
+      data.musicVolume is number &&
+      data.musicVolume >= 0 &&
+      data.musicVolume <= 1 &&
+      data.voiceVolume is number &&
+      data.voiceVolume >= 0 &&
+      data.voiceVolume <= 1 &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidUserHologramPreset(data, userId) {
+      return data.keys().hasAll([
+        'ownerId',
+        'name',
+        'formation',
+        'ultravioletWeight',
+        'magentaWeight',
+        'limeWeight',
+        'turbulence',
+        'audioGain',
+        'speed',
+        'cameraPreset',
+        'bulbColorHex',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'ownerId',
+        'name',
+        'formation',
+        'ultravioletWeight',
+        'magentaWeight',
+        'limeWeight',
+        'turbulence',
+        'audioGain',
+        'speed',
+        'cameraPreset',
+        'bulbColorHex',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.ownerId is string &&
+      data.ownerId.size() >= 1 &&
+      data.ownerId.size() <= 128 &&
+      isValidId(data.ownerId) &&
+      data.ownerId == userId &&
+      data.ownerId == request.auth.uid &&
+      data.name is string &&
+      data.name.size() >= 1 &&
+      data.name.size() <= 60 &&
+      data.formation is string &&
+      data.formation.size() >= 1 &&
+      data.formation.size() <= 32 &&
+      data.formation in ['eon_constellation', 'nebula', 'torus', 'helix', 'matrix', 'vortex'] &&
+      data.ultravioletWeight is number &&
+      data.ultravioletWeight >= 0 &&
+      data.ultravioletWeight <= 1.5 &&
+      data.magentaWeight is number &&
+      data.magentaWeight >= 0 &&
+      data.magentaWeight <= 1.5 &&
+      data.limeWeight is number &&
+      data.limeWeight >= 0 &&
+      data.limeWeight <= 1.5 &&
+      data.turbulence is number &&
+      data.turbulence >= 0 &&
+      data.turbulence <= 1.5 &&
+      data.audioGain is number &&
+      data.audioGain >= 0 &&
+      data.audioGain <= 3.0 &&
+      data.speed is number &&
+      data.speed >= 0 &&
+      data.speed <= 3.0 &&
+      data.cameraPreset is string &&
+      data.cameraPreset.size() >= 1 &&
+      data.cameraPreset.size() <= 20 &&
+      data.cameraPreset in ['overview', 'hero', 'closeup', 'top', 'orbit'] &&
+      data.bulbColorHex is string &&
+      data.bulbColorHex.size() == 7 &&
+      data.bulbColorHex.matches('^#[0-9a-fA-F]{6}$') &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidUserDailyNote(data, userId) {
+      return data.keys().hasAll([
+        'ownerId',
+        'title',
+        'category',
+        'priority',
+        'status',
+        'notes',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'ownerId',
+        'title',
+        'category',
+        'priority',
+        'status',
+        'notes',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.ownerId is string &&
+      data.ownerId.size() >= 1 &&
+      data.ownerId.size() <= 128 &&
+      isValidId(data.ownerId) &&
+      data.ownerId == userId &&
+      data.ownerId == request.auth.uid &&
+      data.title is string &&
+      data.title.size() >= 1 &&
+      data.title.size() <= 160 &&
+      data.category is string &&
+      data.category.size() >= 1 &&
+      data.category.size() <= 24 &&
+      data.category in ['Work', 'Personal', 'General', 'Daily'] &&
+      data.priority is string &&
+      data.priority.size() >= 1 &&
+      data.priority.size() <= 16 &&
+      data.priority in ['Low', 'Medium', 'High'] &&
+      data.status is string &&
+      data.status.size() >= 1 &&
+      data.status.size() <= 16 &&
+      data.status in ['open', 'completed'] &&
+      data.notes is string &&
+      data.notes.size() <= 600 &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidUserChatThread(data, userId) {
+      return data.keys().hasAll([
+        'ownerId',
+        'title',
+        'lastMode',
+        'lastMessagePreview',
+        'messageCount',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'ownerId',
+        'title',
+        'lastMode',
+        'lastMessagePreview',
+        'messageCount',
+        'createdAt',
+        'updatedAt'
+      ]) &&
+      data.ownerId is string &&
+      data.ownerId.size() >= 1 &&
+      data.ownerId.size() <= 128 &&
+      isValidId(data.ownerId) &&
+      data.ownerId == userId &&
+      data.ownerId == request.auth.uid &&
+      data.title is string &&
+      data.title.size() >= 1 &&
+      data.title.size() <= 120 &&
+      data.lastMode is string &&
+      data.lastMode.size() >= 1 &&
+      data.lastMode.size() <= 20 &&
+      data.lastMode in ['companion', 'fast', 'think', 'pulse_format'] &&
+      data.lastMessagePreview is string &&
+      data.lastMessagePreview.size() <= 240 &&
+      data.messageCount is int &&
+      data.messageCount >= 0 &&
+      data.messageCount <= 5000 &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidActionSummaries(data) {
+      return !('actionSummaries' in data) || (
+        data.actionSummaries is list &&
+        data.actionSummaries.size() <= 10 &&
+        (
+          data.actionSummaries.size() == 0 ||
+          (
+            data.actionSummaries[0] is string &&
+            data.actionSummaries[0].size() >= 1 &&
+            data.actionSummaries[0].size() <= 240
+          )
+        )
+      );
+    }
+
+    function isValidUserChatMessage(data, userId, threadId) {
+      return data.keys().hasAll([
+        'ownerId',
+        'threadId',
+        'role',
+        'text',
+        'mode',
+        'sequence',
+        'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'ownerId',
+        'threadId',
+        'role',
+        'text',
+        'mode',
+        'latencyMs',
+        'actionSummaries',
+        'sequence',
+        'createdAt'
+      ]) &&
+      data.ownerId is string &&
+      data.ownerId.size() >= 1 &&
+      data.ownerId.size() <= 128 &&
+      isValidId(data.ownerId) &&
+      data.ownerId == userId &&
+      data.ownerId == request.auth.uid &&
+      data.threadId is string &&
+      data.threadId.size() >= 1 &&
+      data.threadId.size() <= 128 &&
+      isValidId(data.threadId) &&
+      data.threadId == threadId &&
+      data.role is string &&
+      data.role.size() >= 1 &&
+      data.role.size() <= 16 &&
+      data.role in ['user', 'assistant'] &&
+      data.text is string &&
+      data.text.size() >= 1 &&
+      data.text.size() <= 16000 &&
+      data.mode is string &&
+      data.mode.size() >= 1 &&
+      data.mode.size() <= 20 &&
+      data.mode in ['companion', 'fast', 'think', 'pulse_format'] &&
+      (!('latencyMs' in data) || (data.latencyMs is number && data.latencyMs >= 0 && data.latencyMs <= 300000)) &&
+      isValidActionSummaries(data) &&
+      data.sequence is number &&
+      data.sequence >= 0 &&
+      data.sequence <= 10000000000000 &&
+      data.createdAt is timestamp;
+    }
+
+    // --- Collection 1: /users/{userId} (PII-Protected Owner Profile & Settings) ---
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isVerifiedUser() &&
+        isOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser() &&
+        isOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          // Action: Update Profile Identity
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName',
+            'email',
+            'photoURL',
+            'userHandle',
+            'updatedAt'
+          ]) ||
+          // Action: Update Assistant Preferences
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'voiceName',
+            'backdropScene',
+            'graphicsTier',
+            'ambientTrack',
+            'userHandle',
+            'musicEnabled',
+            'musicVolume',
+            'voiceVolume',
+            'updatedAt'
+          ]) ||
+          // Action: Full Sync (Identity + Preferences)
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName',
+            'email',
+            'photoURL',
+            'voiceName',
+            'backdropScene',
+            'graphicsTier',
+            'ambientTrack',
+            'userHandle',
+            'musicEnabled',
+            'musicVolume',
+            'voiceVolume',
+            'updatedAt'
+          ])
+        );
+
+      allow delete: if isVerifiedUser() && isOwner(userId) && isValidId(userId);
+
+      // --- Collection 2: /users/{userId}/presets/{presetId} ---
+      match /presets/{presetId} {
+        allow get: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(presetId) &&
+          existing().ownerId == request.auth.uid;
+
+        // Pillar 8: Secure List Enforcer (no get/exists, no isValidId on queried doc ID)
+        allow list: if isOwner(userId) &&
+          isValidId(userId) &&
+          existing().ownerId == request.auth.uid;
+
+        allow create: if isVerifiedUser() &&
+          isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(presetId) &&
+          isValidUserHologramPreset(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          hasParentUser(userId);
+
+        allow update: if isVerifiedUser() &&
+          isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(presetId) &&
+          isValidUserHologramPreset(incoming(), userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            // Action: Rename Preset
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'updatedAt']) ||
+            // Action: Tune Preset Visual Parameters
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name',
+              'formation',
+              'ultravioletWeight',
+              'magentaWeight',
+              'limeWeight',
+              'turbulence',
+              'audioGain',
+              'speed',
+              'cameraPreset',
+              'bulbColorHex',
+              'updatedAt'
+            ])
+          ) &&
+          hasParentUser(userId);
+
+        allow delete: if isVerifiedUser() &&
+          isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(presetId) &&
+          existing().ownerId == request.auth.uid &&
+          hasParentUser(userId);
+      }
+
+      // --- Collection 3: /users/{userId}/notes/{noteId} ---
+      match /notes/{noteId} {
+        allow get: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(noteId) &&
+          existing().ownerId == request.auth.uid;
+
+        // Pillar 8: Secure List Enforcer (no get/exists, no isValidId on queried doc ID)
+        allow list: if isOwner(userId) &&
+          isValidId(userId) &&
+          existing().ownerId == request.auth.uid;
+
+        allow create: if isVerifiedUser() &&
+          isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(noteId) &&
+          isValidUserDailyNote(incoming(), userId) &&
+          incoming().status == 'open' &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          hasParentUser(userId);
+
+        allow update: if isVerifiedUser() &&
+          isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(noteId) &&
+          isValidUserDailyNote(incoming(), userId) &&
+          existing().status != 'completed' &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            // Action: Edit Open Note Details
+            (
+              incoming().status == 'open' &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'title',
+                'category',
+                'priority',
+                'notes',
+                'updatedAt'
+              ])
+            ) ||
+            // Action: Mark Note Completed (Terminal State)
+            (
+              incoming().status == 'completed' &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+            )
+          ) &&
+          hasParentUser(userId);
+
+        allow delete: if isVerifiedUser() &&
+          isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(noteId) &&
+          existing().ownerId == request.auth.uid &&
+          hasParentUser(userId);
+      }
+
+      // --- Collection 4: /users/{userId}/chatThreads/{threadId} ---
+      match /chatThreads/{threadId} {
+        allow get: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(threadId) &&
+          existing().ownerId == request.auth.uid;
+
+        // Pillar 8: Secure List Enforcer (no get/exists, no isValidId on queried doc ID)
+        allow list: if isOwner(userId) &&
+          isValidId(userId) &&
+          existing().ownerId == request.auth.uid;
+
+        allow create: if isVerifiedUser() &&
+          isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(threadId) &&
+          isValidUserChatThread(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          hasParentUser(userId);
+
+        allow update: if isVerifiedUser() &&
+          isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(threadId) &&
+          isValidUserChatThread(incoming(), userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            // Action: Rename Chat Thread
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'updatedAt']) ||
+            // Action: Append Message Activity Metadata
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title',
+              'lastMode',
+              'lastMessagePreview',
+              'messageCount',
+              'updatedAt'
+            ])
+          ) &&
+          hasParentUser(userId);
+
+        allow delete: if isVerifiedUser() &&
+          isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(threadId) &&
+          existing().ownerId == request.auth.uid &&
+          hasParentUser(userId);
+
+        // --- Collection 5: /users/{userId}/chatThreads/{threadId}/messages/{messageId} ---
+        match /messages/{messageId} {
+          allow get: if isOwner(userId) &&
+            isValidId(userId) &&
+            isValidId(threadId) &&
+            isValidId(messageId) &&
+            existing().ownerId == request.auth.uid;
+
+          // Pillar 8: Secure List Enforcer (no get/exists, no isValidId on queried messageId)
+          allow list: if isOwner(userId) &&
+            isValidId(userId) &&
+            isValidId(threadId) &&
+            existing().ownerId == request.auth.uid;
+
+          allow create: if isVerifiedUser() &&
+            isOwner(userId) &&
+            isValidId(userId) &&
+            isValidId(threadId) &&
+            isValidId(messageId) &&
+            isValidUserChatMessage(incoming(), userId, threadId) &&
+            incoming().createdAt == request.time &&
+            hasParentUser(userId) &&
+            hasParentChatThreadAfter(userId, threadId);
+
+          // Messages are immutable append-only records
+          allow update: if false;
+
+          allow delete: if isVerifiedUser() &&
+            isOwner(userId) &&
+            isValidId(userId) &&
+            isValidId(threadId) &&
+            isValidId(messageId) &&
+            existing().ownerId == request.auth.uid &&
+            hasParentUser(userId);
+        }
+      }
+    }
+  }
+}

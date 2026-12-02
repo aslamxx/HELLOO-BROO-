@@ -17,9 +17,20 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
   }
 
   static getDerivedStateFromError(error: Error): ErrorBoundaryState {
+    let readableMessage = error?.message || 'An unexpected display error occurred.';
+    try {
+      const parsed = JSON.parse(readableMessage) as { error?: string; operationType?: string };
+      if (parsed && typeof parsed.error === 'string') {
+        readableMessage = parsed.error.includes('Missing or insufficient permissions')
+          ? 'Your cloud sync session needs permission refresh. Please reload or sign in again.'
+          : parsed.error;
+      }
+    } catch {
+      // keep original message
+    }
     return {
       hasError: true,
-      message: error?.message || 'An unexpected display error occurred.',
+      message: readableMessage,
     };
   }
 

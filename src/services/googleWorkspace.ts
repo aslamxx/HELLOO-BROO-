@@ -1,12 +1,10 @@
-import { initializeApp, getApps } from 'firebase/app';
 import {
-  getAuth,
   GoogleAuthProvider,
   onAuthStateChanged,
   signInWithPopup,
   User,
 } from 'firebase/auth';
-import firebaseConfig from '../../firebase-applet-config.json';
+import { auth, authPersistenceReady } from './firebase';
 import type {
   CalendarEventItem,
   GmailMessageItem,
@@ -20,9 +18,6 @@ export const SCOPES = [
   'https://www.googleapis.com/auth/spreadsheets',
   'https://www.googleapis.com/auth/gmail.modify',
 ];
-
-const app = getApps().length ? getApps()[0] : initializeApp(firebaseConfig);
-const auth = getAuth(app);
 
 const provider = new GoogleAuthProvider();
 for (const scope of SCOPES) {
@@ -61,6 +56,7 @@ export const signInWithGoogleWorkspace = async (): Promise<{
 }> => {
   try {
     isSigningIn = true;
+    await authPersistenceReady;
     const result = await signInWithPopup(auth, provider);
     const credential = GoogleAuthProvider.credentialFromResult(result);
     if (!credential?.accessToken) {

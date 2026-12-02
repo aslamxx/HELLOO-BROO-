@@ -37,11 +37,28 @@ import { AwakeningOverlay } from './components/AwakeningOverlay';
 import { HelloEonLogo } from './components/HelloEonLogo';
 import { AuthPage, type AuthPageMode } from './components/AuthPage';
 import {
+  getCurrentFirebaseUser,
   logoutEmailAccount,
+  mapFirebaseUserToAccount,
   parseAuthRouteFromLocation,
   pushAppRoute,
   pushAuthRoute,
+  refreshAuthVerificationStatus,
+  resendVerificationEmail,
+  subscribeToAuthSession,
 } from './services/accountAuth';
+import {
+  createChatThreadId,
+  deleteChatThreadFromCloud,
+  persistChatMessageToCloud,
+  renameChatThreadInCloud,
+  saveUserPreferencesToCloud,
+  subscribeChatThreadMessages,
+  subscribeUserChatThreads,
+  subscribeUserPresets,
+  subscribeUserProfile,
+  upsertUserProfile,
+} from './services/firestoreSync';
 import { LiveVoiceClient } from './services/liveVoiceClient';
 import { RoomSocketClient } from './services/roomSocket';
 import { AmbientMusicController } from './services/audio/ambientMusicController';
@@ -79,6 +96,7 @@ import type {
   CameraLodTier,
   ChatMessage,
   ChatMode,
+  ChatThread,
   EonAccountUser,
   EonSettings,
   EonVisualMode,
@@ -102,6 +120,17 @@ import type {
 
 const SETTINGS_STORAGE_KEY = 'hello-eon-settings-v1';
 const SHEET_ID_STORAGE_KEY = 'hello_eon_sheet_id_v1';
+const ACTIVE_CHAT_THREAD_STORAGE_PREFIX = 'hello-eon-active-chat-thread-v1-';
+
+function createWelcomeMessage(): ChatMessage {
+  return {
+    id: 'welcome-1',
+    role: 'assistant',
+    text: 'Hello! I am EON, your everyday AI assistant. Ask me any problem and I will give you a clear, step-by-step solution — or tell me any daily task and I will note it down in your Google Sheet, Tasks, or Calendar.',
+    mode: 'companion',
+    timestamp: new Date().toISOString(),
+  };
+}
 
 const INITIAL_PRESET: HologramPreset = {
   id: 'eon-neural-cosmos',
@@ -265,6 +294,9 @@ export default function App() {
     initialAuthRoute.redirectTarget
   );
   const [accountUser, setAccountUser] = useState<EonAccountUser | null>(null);
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [cloudSyncActive, setCloudSyncActive] = useState(false);
+  const [verificationBusy, setVerificationBusy] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
   const [gmailOpen, setGmailOpen] = useState(false);
@@ -316,19 +348,15 @@ export default function App() {
   const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(null);
   const [testingVoice, setTestingVoice] = useState(false);
 
-  // Multi-Turn Chat State
+  // Multi-Turn Chat & Cloud-Synced Thread History State
   const [chatMode, setChatMode] = useState<ChatMode>('companion');
   const [chatBusy, setChatBusy] = useState(false);
   const [fastBusy, setFastBusy] = useState(false);
-  const [messages, setMessages] = useState<ChatMessage[]>([
-    {
-      id: 'welcome-1',
-      role: 'assistant',
-      text: 'Hello! I am EON, your everyday AI assistant. Ask me any problem and I will give you a clear, step-by-step solution — or tell me any daily task and I will note it down in your Google Sheet, Tasks, or Calendar.',
-      mode: 'companion',
-      timestamp: new Date().toISOString(),
-    },
-  ]);
+  const [chatThreads, setChatThreads] = useState<ChatThread[]>([]);
+  const [activeChatThreadId, setActiveChatThreadId] = useState<string | null>(null);
+  const [chatThreadsLoading, setChatThreadsLoading] = useState(false);
+  const [chatMessagesLoading, setChatMessagesLoading] = useState(false);
+  const [messages, setMessages] = useState<ChatMessage[]>(() => [createWelcomeMessage()]);
 
   // Google Workspace (Sheets + Tasks + Calendar) State
   const [googleUser, setGoogleUser] = useState<User | null>(null);
@@ -410,6 +438,30 @@ export default function App() {
   useEffect(() => {
     introActiveRef.current = introActive;
   }, [introActive]);
+  const firebaseUserRef = useRef<User | null>(firebaseUser);
+  const applyingCloudPatchRef = useRef(false);
+  const prefSyncTimerRef = useRef<number | null>(null);
+  const activeChatThreadIdRef = useRef<string | null>(activeChatThreadId);
+  const chatBusyRef = useRef(false);
+  const profileReadyPromiseRef = useRef<Promise<unknown> | null>(null);
+  const hasAutoSelectedInitialThreadRef = useRef(false);
+  const skipNextThreadLoaderRef = useRef(false);
+  const localPulseFormatsRef = useRef<Map<string, PulseFormatResult>>(new Map());
+  const messagesRef = useRef<ChatMessage[]>(messages);
+
+  useEffect(() => {
+    firebaseUserRef.current = firebaseUser;
+  }, [firebaseUser]);
+  useEffect(() => {
+    activeChatThreadIdRef.current = activeChatThreadId;
+  }, [activeChatThreadId]);
+  useEffect(() => {
+    chatBusyRef.current = chatBusy || fastBusy;
+  }, [chatBusy, fastBusy]);
+  useEffect(() => {
+    messagesRef.current = messages;
+  }, [messages]);
+
   useEffect(() => {
     settingsRef.current = settings;
     try {
@@ -421,7 +473,34 @@ export default function App() {
     musicCtrlRef.current?.setVolume(settings.musicVolume);
     musicCtrlRef.current?.setMuted(settings.musicMuted);
     musicCtrlRef.current?.setDuckMode(settings.musicDuckMode);
+
+    // Debounced Firestore sync of assistant preferences for authenticated & verified users
+    const activeFbUser = firebaseUserRef.current;
+    if (activeFbUser && activeFbUser.emailVerified && !applyingCloudPatchRef.current) {
+      if (prefSyncTimerRef.current) {
+        window.clearTimeout(prefSyncTimerRef.current);
+      }
+      prefSyncTimerRef.current = window.setTimeout(() => {
+        const latestUser = firebaseUserRef.current;
+        if (!latestUser || !latestUser.emailVerified) return;
+        void saveUserPreferencesToCloud(latestUser, settingsRef.current)
+          .then(() => {
+            setCloudSyncActive(true);
+          })
+          .catch(() => {
+            // Structured error already logged by handleFirestoreError
+          });
+      }, 650);
+    }
   }, [settings]);
+
+  useEffect(() => {
+    return () => {
+      if (prefSyncTimerRef.current) {
+        window.clearTimeout(prefSyncTimerRef.current);
+      }
+    };
+  }, []);
 
   // Single shared Web Audio Ambient Music Engine lifecycle
   useEffect(() => {
@@ -655,67 +734,210 @@ export default function App() {
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
+  // Persist and restore Firebase Authentication sessions (Email/Password + Google) across reloads
   useEffect(() => {
-    const unsubscribe = initGoogleAuth(
+    const unsubscribeSession = subscribeToAuthSession((fbUser, mapped) => {
+      setFirebaseUser(fbUser);
+      setAccountUser(mapped);
+      if (fbUser && mapped?.provider === 'google') {
+        setGoogleUser(fbUser);
+      } else if (!fbUser) {
+        setGoogleUser(null);
+        setGoogleConnected(false);
+        setCloudSyncActive(false);
+      }
+    });
+
+    const unsubscribeWorkspace = initGoogleAuth(
       (user) => {
         setGoogleUser(user);
         setGoogleConnected(true);
-        setAccountUser({
-          id: user.uid,
-          email: user.email || '',
-          displayName: user.displayName || user.email?.split('@')[0] || 'Explorer',
-          photoURL: user.photoURL || undefined,
-          provider: 'google',
-          createdAt: user.metadata.creationTime || new Date().toISOString(),
-        });
+        setFirebaseUser(user);
+        setAccountUser(mapFirebaseUserToAccount(user));
         void syncGoogleWorkspaceData();
       },
       () => {
         setGoogleConnected(false);
+      }
+    );
+
+    return () => {
+      unsubscribeSession();
+      unsubscribeWorkspace();
+    };
+  }, [syncGoogleWorkspaceData]);
+
+  // Firestore real-time cloud sync for authenticated & email-verified Firebase users
+  useEffect(() => {
+    if (!firebaseUser || !firebaseUser.emailVerified) {
+      setCloudSyncActive(false);
+      setChatThreads([]);
+      setActiveChatThreadId(null);
+      activeChatThreadIdRef.current = null;
+      setChatThreadsLoading(false);
+      setChatMessagesLoading(false);
+      profileReadyPromiseRef.current = null;
+      hasAutoSelectedInitialThreadRef.current = false;
+      return;
+    }
+
+    let cancelled = false;
+    setChatThreadsLoading(true);
+    hasAutoSelectedInitialThreadRef.current = false;
+
+    const profilePromise = upsertUserProfile(firebaseUser, settingsRef.current)
+      .then((cloudPatch) => {
+        if (cancelled) return;
+        setCloudSyncActive(true);
+        if (cloudPatch && Object.keys(cloudPatch).length > 0) {
+          applyingCloudPatchRef.current = true;
+          setSettings((prev) => ({ ...prev, ...cloudPatch }));
+          window.setTimeout(() => {
+            applyingCloudPatchRef.current = false;
+          }, 0);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setCloudSyncActive(false);
+      });
+    profileReadyPromiseRef.current = profilePromise;
+
+    const unsubProfile = subscribeUserProfile(
+      firebaseUser,
+      (patch: Partial<EonSettings>) => {
+        if (cancelled) return;
+        setCloudSyncActive(true);
+        applyingCloudPatchRef.current = true;
+        setSettings((prev) => ({ ...prev, ...patch }));
+        window.setTimeout(() => {
+          applyingCloudPatchRef.current = false;
+        }, 0);
       },
-      (fbUser) => {
-        if (fbUser) {
-          setGoogleUser(fbUser);
-          setAccountUser((prev) =>
-            prev?.provider === 'email'
-              ? prev
-              : {
-                  id: fbUser.uid,
-                  email: fbUser.email || '',
-                  displayName: fbUser.displayName || fbUser.email?.split('@')[0] || 'Explorer',
-                  photoURL: fbUser.photoURL || undefined,
-                  provider: 'google',
-                  createdAt: fbUser.metadata.creationTime || new Date().toISOString(),
-                }
-          );
-        } else {
-          setGoogleUser(null);
-          setAccountUser((prev) => (prev?.provider === 'google' ? null : prev));
+      () => {
+        if (!cancelled) setCloudSyncActive(false);
+      }
+    );
+
+    const unsubPresets = subscribeUserPresets(
+      firebaseUser,
+      (cloudPresets: HologramPreset[]) => {
+        if (cancelled || cloudPresets.length === 0) return;
+        setPresets((prev) => {
+          const cloudIds = new Set(cloudPresets.map((p) => p.id));
+          return [...cloudPresets, ...prev.filter((p) => !cloudIds.has(p.id))];
+        });
+      },
+      () => {
+        // Error already reported via handleFirestoreError
+      }
+    );
+
+    const unsubChatThreads = subscribeUserChatThreads(
+      firebaseUser,
+      (threads: ChatThread[]) => {
+        if (cancelled) return;
+        setChatThreads(threads);
+        setChatThreadsLoading(false);
+        setCloudSyncActive(true);
+
+        if (!hasAutoSelectedInitialThreadRef.current) {
+          hasAutoSelectedInitialThreadRef.current = true;
+          if (!activeChatThreadIdRef.current && threads.length > 0) {
+            let preferredId: string | null = null;
+            try {
+              preferredId = window.localStorage.getItem(
+                `${ACTIVE_CHAT_THREAD_STORAGE_PREFIX}${firebaseUser.uid}`
+              );
+            } catch {
+              preferredId = null;
+            }
+            const matched = preferredId ? threads.find((t) => t.id === preferredId) : null;
+            const targetId = matched ? matched.id : threads[0].id;
+            activeChatThreadIdRef.current = targetId;
+            setActiveChatThreadId(targetId);
+          }
+        }
+      },
+      () => {
+        if (!cancelled) {
+          setChatThreadsLoading(false);
         }
       }
     );
-    return () => unsubscribe();
-  }, [syncGoogleWorkspaceData]);
+
+    return () => {
+      cancelled = true;
+      unsubProfile();
+      unsubPresets();
+      unsubChatThreads();
+    };
+  }, [firebaseUser]);
+
+  // Real-time Firestore subscription for the active AI chat thread's messages
+  useEffect(() => {
+    if (!firebaseUser || !firebaseUser.emailVerified || !activeChatThreadId) {
+      setChatMessagesLoading(false);
+      return;
+    }
+
+    try {
+      window.localStorage.setItem(
+        `${ACTIVE_CHAT_THREAD_STORAGE_PREFIX}${firebaseUser.uid}`,
+        activeChatThreadId
+      );
+    } catch {
+      // ignore storage quota errors
+    }
+
+    let cancelled = false;
+    if (skipNextThreadLoaderRef.current) {
+      skipNextThreadLoaderRef.current = false;
+    } else {
+      setChatMessagesLoading(true);
+    }
+
+    const unsubMessages = subscribeChatThreadMessages(
+      firebaseUser,
+      activeChatThreadId,
+      (cloudMessages: ChatMessage[]) => {
+        if (cancelled) return;
+        setChatMessagesLoading(false);
+        if (cloudMessages.length > 0) {
+          const hydrated = cloudMessages.map((msg) => {
+            const cachedPf = localPulseFormatsRef.current.get(msg.id);
+            return cachedPf ? { ...msg, pulseFormat: cachedPf } : msg;
+          });
+          setMessages(hydrated);
+        } else if (!chatBusyRef.current) {
+          setMessages([createWelcomeMessage()]);
+        }
+      },
+      () => {
+        if (!cancelled) {
+          setChatMessagesLoading(false);
+        }
+      }
+    );
+
+    return () => {
+      cancelled = true;
+      unsubMessages();
+    };
+  }, [firebaseUser, activeChatThreadId]);
 
   const handleGoogleSignIn = async (): Promise<EonAccountUser | null> => {
     setAuthLoading(true);
     setWorkspaceError(null);
     try {
       const res = await signInWithGoogleWorkspace();
-      const mapped: EonAccountUser = {
-        id: res.user.uid,
-        email: res.user.email || '',
-        displayName: res.user.displayName || res.user.email?.split('@')[0] || 'Explorer',
-        photoURL: res.user.photoURL || undefined,
-        provider: 'google',
-        createdAt: res.user.metadata.creationTime || new Date().toISOString(),
-      };
+      const mapped = mapFirebaseUserToAccount(res.user);
+      setFirebaseUser(res.user);
       setGoogleUser(res.user);
       setGoogleConnected(true);
       setAccountUser(mapped);
       updateSettings({ userHandle: mapped.displayName });
       await syncGoogleWorkspaceData();
-      showToast(`Signed in as ${mapped.displayName} · Workspace synced`);
+      showToast(`Signed in as ${mapped.displayName} · Session & Workspace synced`);
       return mapped;
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Google sign-in failed.';
@@ -726,10 +948,42 @@ export default function App() {
     }
   };
 
+  const handleResendVerification = async () => {
+    setVerificationBusy(true);
+    try {
+      await resendVerificationEmail();
+      showToast('Verification email sent — check your inbox');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not send verification email.');
+    } finally {
+      setVerificationBusy(false);
+    }
+  };
+
+  const handleRefreshVerification = async () => {
+    setVerificationBusy(true);
+    try {
+      const { user, account } = await refreshAuthVerificationStatus();
+      setFirebaseUser(user);
+      setAccountUser(account);
+      if (user?.emailVerified) {
+        showToast('Email verified — Firebase Cloud Sync is now active');
+      } else {
+        showToast('Email not verified yet — please click the link in your inbox');
+      }
+    } catch {
+      showToast('Unable to refresh verification status right now.');
+    } finally {
+      setVerificationBusy(false);
+    }
+  };
+
   const handleGoogleSignOut = async () => {
     await Promise.all([signOutGoogleWorkspace(), logoutEmailAccount()]);
+    setFirebaseUser(null);
     setGoogleUser(null);
     setGoogleConnected(false);
+    setCloudSyncActive(false);
     setAccountUser(null);
     setAccountMenuOpen(false);
     setSpreadsheetUrl(null);
@@ -738,6 +992,11 @@ export default function App() {
     setEvents(INITIAL_LOCAL_EVENTS);
     setTasks(INITIAL_LOCAL_TASKS);
     setGmailMessages(INITIAL_LOCAL_GMAIL_MESSAGES);
+    setChatThreads([]);
+    setActiveChatThreadId(null);
+    activeChatThreadIdRef.current = null;
+    setMessages([createWelcomeMessage()]);
+    localPulseFormatsRef.current.clear();
     showToast('Signed out of HELLO EON');
   };
 
@@ -1464,30 +1723,67 @@ export default function App() {
             setRoomOpen(false);
             setChatMode('pulse_format');
             setChatOpen(true);
+            const nowMs = Date.now();
+            const userPfMsg: ChatMessage = {
+              id: `u-pf-${nowMs}-${Math.random().toString(36).slice(2, 6)}`,
+              role: 'user',
+              text: pfResult.originalText,
+              mode: 'pulse_format',
+              timestamp: new Date(nowMs).toISOString(),
+              sequence: nowMs,
+            };
+            const assistantPfMsg: ChatMessage = {
+              id: `a-pf-${nowMs + 1}-${Math.random().toString(36).slice(2, 6)}`,
+              role: 'assistant',
+              text: pfResult.formattedText,
+              mode: 'pulse_format',
+              timestamp: new Date(nowMs + 1).toISOString(),
+              sequence: nowMs + 1,
+              pulseFormat: pfResult,
+              actions: [
+                {
+                  type: 'pulse_format',
+                  summary: pfResult.summary,
+                },
+              ],
+            };
+            localPulseFormatsRef.current.set(assistantPfMsg.id, pfResult);
             setMessages((prev) => [
-              ...prev,
-              {
-                id: `u-pf-${Date.now()}`,
-                role: 'user',
-                text: pfResult.originalText,
-                mode: 'pulse_format',
-                timestamp: new Date().toISOString(),
-              },
-              {
-                id: `a-pf-${Date.now() + 1}`,
-                role: 'assistant',
-                text: pfResult.formattedText,
-                mode: 'pulse_format',
-                timestamp: new Date().toISOString(),
-                pulseFormat: pfResult,
-                actions: [
-                  {
-                    type: 'pulse_format',
-                    summary: pfResult.summary,
-                  },
-                ],
-              },
+              ...prev.filter((m) => m.id !== 'welcome-1'),
+              userPfMsg,
+              assistantPfMsg,
             ]);
+
+            const fbUser = firebaseUserRef.current;
+            if (fbUser && fbUser.emailVerified) {
+              let targetId = activeChatThreadIdRef.current;
+              if (!targetId) {
+                targetId = createChatThreadId();
+                skipNextThreadLoaderRef.current = true;
+                hasAutoSelectedInitialThreadRef.current = true;
+                activeChatThreadIdRef.current = targetId;
+                setActiveChatThreadId(targetId);
+              }
+              const threadIdToSave = targetId;
+              void (async () => {
+                try {
+                  if (profileReadyPromiseRef.current) {
+                    await profileReadyPromiseRef.current;
+                  }
+                  await persistChatMessageToCloud(fbUser, {
+                    threadId: threadIdToSave,
+                    message: userPfMsg,
+                    titleHint: pfResult.originalText,
+                  });
+                  await persistChatMessageToCloud(fbUser, {
+                    threadId: threadIdToSave,
+                    message: assistantPfMsg,
+                  });
+                } catch {
+                  // Structured error already logged by handleFirestoreError
+                }
+              })();
+            }
           }
           logs.push({
             type: 'pulse_format',
@@ -1794,21 +2090,133 @@ export default function App() {
     [showToast]
   );
 
+  const persistChatMessageIfSynced = useCallback(
+    async (threadId: string | null, message: ChatMessage, titleHint?: string) => {
+      const fbUser = firebaseUserRef.current;
+      if (!threadId || !fbUser || !fbUser.emailVerified) return;
+      try {
+        if (profileReadyPromiseRef.current) {
+          await profileReadyPromiseRef.current;
+        }
+        await persistChatMessageToCloud(fbUser, {
+          threadId,
+          message,
+          titleHint,
+        });
+      } catch {
+        // Structured error already logged by handleFirestoreError
+      }
+    },
+    []
+  );
+
+  const handleNewChatThread = useCallback(() => {
+    activeChatThreadIdRef.current = null;
+    setActiveChatThreadId(null);
+    setChatMessagesLoading(false);
+    setMessages([createWelcomeMessage()]);
+    const fbUser = firebaseUserRef.current;
+    if (fbUser) {
+      try {
+        window.localStorage.removeItem(`${ACTIVE_CHAT_THREAD_STORAGE_PREFIX}${fbUser.uid}`);
+      } catch {
+        // ignore storage errors
+      }
+    }
+  }, []);
+
+  const handleSelectChatThread = useCallback(
+    (threadId: string) => {
+      if (threadId === activeChatThreadIdRef.current) return;
+      activeChatThreadIdRef.current = threadId;
+      setActiveChatThreadId(threadId);
+      const matched = chatThreads.find((t) => t.id === threadId);
+      if (matched) {
+        setChatMode(matched.lastMode);
+      }
+    },
+    [chatThreads]
+  );
+
+  const handleRenameChatThread = useCallback(
+    async (threadId: string, nextTitle: string) => {
+      const fbUser = firebaseUserRef.current;
+      if (!fbUser || !fbUser.emailVerified) return;
+      try {
+        await renameChatThreadInCloud(fbUser, threadId, nextTitle);
+        showToast('Conversation renamed');
+      } catch {
+        showToast('Could not rename conversation right now.');
+      }
+    },
+    [showToast]
+  );
+
+  const handleDeleteChatThread = useCallback(
+    async (threadId: string) => {
+      const fbUser = firebaseUserRef.current;
+      if (!fbUser || !fbUser.emailVerified) return;
+
+      const remaining = chatThreads.filter((t) => t.id !== threadId);
+      setChatThreads(remaining);
+      if (activeChatThreadIdRef.current === threadId) {
+        if (remaining.length > 0) {
+          activeChatThreadIdRef.current = remaining[0].id;
+          setActiveChatThreadId(remaining[0].id);
+        } else {
+          activeChatThreadIdRef.current = null;
+          setActiveChatThreadId(null);
+          setMessages([createWelcomeMessage()]);
+          try {
+            window.localStorage.removeItem(`${ACTIVE_CHAT_THREAD_STORAGE_PREFIX}${fbUser.uid}`);
+          } catch {
+            // ignore
+          }
+        }
+      }
+
+      try {
+        await deleteChatThreadFromCloud(fbUser, threadId);
+        showToast('Conversation deleted');
+      } catch {
+        showToast('Could not delete conversation right now.');
+      }
+    },
+    [chatThreads, showToast]
+  );
+
   // Send message to Multi-Turn Chat, Quick Command Bar, or One-Tap Pulse Format
   const sendChatRequest = async (text: string, modeOverride?: ChatMode) => {
     const effectiveMode = modeOverride || chatMode;
+    const nowMs = Date.now();
     const userMsg: ChatMessage = {
-      id: `u-${Date.now()}`,
+      id: `u-${nowMs}-${Math.random().toString(36).slice(2, 6)}`,
       role: 'user',
       text,
       mode: effectiveMode,
-      timestamp: new Date().toISOString(),
+      timestamp: new Date(nowMs).toISOString(),
+      sequence: nowMs,
     };
-    const nextHistory = [...messages, userMsg];
+
+    // Prepare or reuse a Firestore chat thread ID for verified authenticated users
+    const fbUser = firebaseUserRef.current;
+    let targetThreadId = activeChatThreadIdRef.current;
+    if (fbUser && fbUser.emailVerified && !targetThreadId) {
+      targetThreadId = createChatThreadId();
+      skipNextThreadLoaderRef.current = true;
+      hasAutoSelectedInitialThreadRef.current = true;
+      activeChatThreadIdRef.current = targetThreadId;
+      setActiveChatThreadId(targetThreadId);
+    }
+
+    const baseHistory = messagesRef.current.filter((m) => m.id !== 'welcome-1');
+    const nextHistory = [...baseHistory, userMsg];
     setMessages(nextHistory);
 
     if (modeOverride === 'fast') setFastBusy(true);
     else setChatBusy(true);
+
+    const userPersistPromise = persistChatMessageIfSynced(targetThreadId, userMsg, text);
 
     try {
       if (effectiveMode === 'pulse_format') {
@@ -1829,19 +2237,22 @@ export default function App() {
         }
 
         const pf = data.result;
-        setMessages((prev) => [
-          ...prev,
-          {
-            id: `a-pf-${Date.now()}`,
-            role: 'assistant',
-            text: pf.formattedText,
-            mode: 'pulse_format',
-            timestamp: new Date().toISOString(),
-            latencyMs: data.latencyMs,
-            pulseFormat: pf,
-            actions: [{ type: 'pulse_format', summary: pf.summary }],
-          },
-        ]);
+        const replySeq = Math.max(Date.now(), nowMs + 1);
+        const pfReplyMsg: ChatMessage = {
+          id: `a-pf-${replySeq}-${Math.random().toString(36).slice(2, 6)}`,
+          role: 'assistant',
+          text: pf.formattedText,
+          mode: 'pulse_format',
+          timestamp: new Date(replySeq).toISOString(),
+          sequence: replySeq,
+          latencyMs: data.latencyMs,
+          pulseFormat: pf,
+          actions: [{ type: 'pulse_format', summary: pf.summary }],
+        };
+        localPulseFormatsRef.current.set(pfReplyMsg.id, pf);
+        setMessages((prev) => [...prev, pfReplyMsg]);
+        await userPersistPromise;
+        void persistChatMessageIfSynced(targetThreadId, pfReplyMsg);
         showToast(
           `Pulse Format: ${pf.stats.totalFixes} fix${pf.stats.totalFixes === 1 ? '' : 'es'} · 0 words changed`
         );
@@ -1868,32 +2279,41 @@ export default function App() {
       if (!resp.ok) throw new Error(data.error || 'EON request failed.');
 
       const executedLogs = data.toolCalls?.length ? applyAiToolCalls(data.toolCalls) : [];
+      const replySeq = Math.max(Date.now(), nowMs + 1);
       const replyMsg: ChatMessage = {
-        id: `a-${Date.now()}`,
+        id: `a-${replySeq}-${Math.random().toString(36).slice(2, 6)}`,
         role: 'assistant',
         text: data.pulseFormat?.formattedText || data.text || 'Done. Your space is updated.',
         mode: data.pulseFormat ? 'pulse_format' : effectiveMode,
-        timestamp: new Date().toISOString(),
+        timestamp: new Date(replySeq).toISOString(),
+        sequence: replySeq,
         latencyMs: data.latencyMs,
         actions: executedLogs,
         pulseFormat: data.pulseFormat,
       };
+      if (data.pulseFormat) {
+        localPulseFormatsRef.current.set(replyMsg.id, data.pulseFormat);
+      }
       setMessages((prev) => [...prev, replyMsg]);
+      await userPersistPromise;
+      void persistChatMessageIfSynced(targetThreadId, replyMsg);
       if (modeOverride === 'fast') {
         showToast(replyMsg.text.slice(0, 96));
       }
     } catch (err) {
       const errText = err instanceof Error ? err.message : 'Something went wrong.';
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `err-${Date.now()}`,
-          role: 'assistant',
-          text: errText,
-          mode: effectiveMode,
-          timestamp: new Date().toISOString(),
-        },
-      ]);
+      const errSeq = Math.max(Date.now(), nowMs + 1);
+      const errMsg: ChatMessage = {
+        id: `err-${errSeq}-${Math.random().toString(36).slice(2, 6)}`,
+        role: 'assistant',
+        text: errText,
+        mode: effectiveMode,
+        timestamp: new Date(errSeq).toISOString(),
+        sequence: errSeq,
+      };
+      setMessages((prev) => [...prev, errMsg]);
+      await userPersistPromise;
+      void persistChatMessageIfSynced(targetThreadId, errMsg);
       showToast(errText);
     } finally {
       setFastBusy(false);
@@ -2022,6 +2442,7 @@ export default function App() {
 
   const handleEmailAuthenticated = useCallback(
     (user: EonAccountUser, isNewAccount: boolean) => {
+      setFirebaseUser(getCurrentFirebaseUser());
       setAccountUser(user);
       updateSettings({
         userHandle: user.displayName,
@@ -2158,11 +2579,40 @@ export default function App() {
                       <p className="text-[11px] text-[#F9A8D4] pt-0.5">
                         {accountUser.provider === 'google'
                           ? googleConnected
-                            ? 'Google Account · Workspace Connected'
-                            : 'Google Account · Reconnect for Gmail/Sheets'
-                          : 'HELLO EON Account'}
+                            ? cloudSyncActive
+                              ? 'Google · Workspace & Cloud Sync Active'
+                              : 'Google · Workspace Connected'
+                            : cloudSyncActive
+                              ? 'Google Session · Cloud Sync Active'
+                              : 'Google Session · Reconnect for Gmail/Sheets'
+                          : accountUser.emailVerified
+                            ? cloudSyncActive
+                              ? 'Firebase Account · Cloud Sync Active'
+                              : 'Firebase Account · Verified'
+                            : 'Firebase Account · Verify email for Cloud Sync'}
                       </p>
                     </div>
+
+                    {accountUser.provider === 'email' && !accountUser.emailVerified && (
+                      <div className="space-y-1.5 pb-1 border-b border-white/10">
+                        <button
+                          type="button"
+                          onClick={() => void handleResendVerification()}
+                          disabled={verificationBusy}
+                          className="w-full min-h-[36px] px-3 py-1.5 rounded-lg bg-[#EC4899]/14 hover:bg-[#EC4899]/22 border border-[#F472B6]/35 text-xs font-medium text-[#FCE7F3] text-left transition-colors disabled:opacity-60 touch-manipulation"
+                        >
+                          {verificationBusy ? 'Sending...' : 'Resend Verification Email'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleRefreshVerification()}
+                          disabled={verificationBusy}
+                          className="w-full min-h-[36px] px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-medium text-[#DECBE9] text-left transition-colors disabled:opacity-60 touch-manipulation"
+                        >
+                          I&apos;ve Verified — Refresh Status
+                        </button>
+                      </div>
+                    )}
 
                     {!googleConnected && (
                       <button
@@ -2451,12 +2901,29 @@ export default function App() {
           <ChatDrawer
             open={chatOpen && !authRouteMode}
             messages={messages}
+            threads={chatThreads}
+            activeThreadId={activeChatThreadId}
+            threadsLoading={chatThreadsLoading}
+            messagesLoading={chatMessagesLoading}
+            syncState={
+              firebaseUser
+                ? firebaseUser.emailVerified
+                  ? 'synced'
+                  : 'unverified'
+                : 'guest'
+            }
             mode={chatMode}
             busy={chatBusy}
             speakingMessageId={speakingMessageId}
             onModeChange={setChatMode}
             onSendMessage={(txt) => sendChatRequest(txt)}
             onSpeakMessage={(id, txt) => void synthesizeAndPlaySpeech(txt, undefined, id)}
+            onNewThread={handleNewChatThread}
+            onSelectThread={handleSelectChatThread}
+            onRenameThread={handleRenameChatThread}
+            onDeleteThread={handleDeleteChatThread}
+            onRequestSignIn={() => handleNavigateToAuth('login', 'chat')}
+            onRequestVerifyRefresh={() => void handleRefreshVerification()}
             onOpenGmail={() => handleSelectTopNav('gmail')}
             onOpenSheets={() => handleSelectTopNav('sheets')}
             onClose={() => handleSelectTopNav('assistant')}

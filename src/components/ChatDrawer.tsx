@@ -1,31 +1,49 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Brain,
   Check,
+  Cloud,
   Copy,
   Mail,
+  MessageSquare,
   Mic,
+  Pencil,
+  Plus,
+  Search,
   Send,
   Sparkles,
   Square,
   Table2,
+  Trash2,
   Volume2,
   Wand2,
+  X,
   Zap,
 } from 'lucide-react';
-import type { ChatMessage, ChatMode } from '../types/eon';
+import type { ChatMessage, ChatMode, ChatThread } from '../types/eon';
 import { useVoiceRecorder } from '../hooks/useVoiceRecorder';
 
 interface ChatDrawerProps {
   open: boolean;
   messages: ChatMessage[];
+  threads: ChatThread[];
+  activeThreadId: string | null;
+  threadsLoading: boolean;
+  messagesLoading: boolean;
+  syncState: 'synced' | 'unverified' | 'guest';
   mode: ChatMode;
   busy: boolean;
   speakingMessageId: string | null;
   onModeChange: (mode: ChatMode) => void;
   onSendMessage: (text: string) => Promise<void>;
   onSpeakMessage: (messageId: string, text: string) => void;
+  onNewThread: () => void;
+  onSelectThread: (threadId: string) => void;
+  onRenameThread: (threadId: string, nextTitle: string) => Promise<void>;
+  onDeleteThread: (threadId: string) => Promise<void>;
+  onRequestSignIn: () => void;
+  onRequestVerifyRefresh: () => void;
   onOpenSheets?: () => void;
   onOpenGmail?: () => void;
   onClose: () => void;
@@ -53,18 +71,33 @@ const MODE_LABELS: Record<ChatMode, string> = {
 export const ChatDrawer: React.FC<ChatDrawerProps> = ({
   open,
   messages,
+  threads,
+  activeThreadId,
+  threadsLoading,
+  messagesLoading,
+  syncState,
   mode,
   busy,
   speakingMessageId,
   onModeChange,
   onSendMessage,
   onSpeakMessage,
+  onNewThread,
+  onSelectThread,
+  onRenameThread,
+  onDeleteThread,
+  onRequestSignIn,
+  onRequestVerifyRefresh,
   onOpenSheets,
   onOpenGmail,
   onClose,
 }) => {
   const [input, setInput] = useState('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [threadSearch, setThreadSearch] = useState('');
+  const [renamingThreadId, setRenamingThreadId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
   const { recording, transcribing, toggleRecording } = useVoiceRecorder({
@@ -72,6 +105,20 @@ export const ChatDrawer: React.FC<ChatDrawerProps> = ({
       setInput((prev) => (prev ? `${prev} ${transcript}` : transcript));
     },
   });
+
+  const filteredThreads = useMemo(() => {
+    const q = threadSearch.trim().toLowerCase();
+    if (!q) return threads;
+    return threads.filter(
+      (t) =>
+        t.title.toLowerCase().includes(q) || t.lastMessagePreview.toLowerCase().includes(q)
+    );
+  }, [threads, threadSearch]);
+
+  const activeThread = useMemo(
+    () => threads.find((t) => t.id === activeThreadId) ?? null,
+    [threads, activeThreadId]
+  );
 
   useEffect(() => {
     if (scrollRef.current) {
@@ -109,6 +156,26 @@ export const ChatDrawer: React.FC<ChatDrawerProps> = ({
     } catch {
       return '';
     }
+  };
+
+  const formatThreadDate = (iso: string) => {
+    try {
+      const date = new Date(iso);
+      const now = new Date();
+      if (date.toDateString() === now.toDateString()) {
+        return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      }
+      return date.toLocaleDateString([], { month: 'short', day: 'numeric' });
+    } catch {
+      return '';
+    }
+  };
+
+  const commitRename = async (threadId: string) => {
+    const cleaned = renameDraft.trim();
+    setRenamingThreadId(null);
+    if (!cleaned) return;
+    await onRenameThread(threadId, cleaned);
   };
 
   return (
@@ -170,12 +237,23 @@ export const ChatDrawer: React.FC<ChatDrawerProps> = ({
                 <span className="text-[#C7C3D8]">EON Intelligence</span>
               </div>
               <h1 className="font-display text-xl sm:text-2xl font-semibold text-[#FFF5FC] tracking-tight truncate">
-                {isPulseMode ? 'Instant Text Polish' : 'Conversational Intelligence'}
+                {isPulseMode
+                  ? 'Instant Text Polish'
+                  : activeThread?.title || 'Conversational Intelligence'}
               </h1>
             </div>
           </div>
 
           <div className="relative z-10 flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={onNewThread}
+              disabled={busy}
+              className="h-9 px-3 rounded-lg bg-[#160D26] border border-[rgba(244,114,182,0.38)] text-xs font-medium text-[#FFF5FC] hover:border-[#F472B6] hover:text-[#F9A8D4] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap disabled:opacity-50"
+            >
+              <Plus className="w-3.5 h-3.5 text-[#F472B6]" />
+              <span>New Chat</span>
+            </button>
             {onOpenGmail && (
               <button
                 type="button"
@@ -201,10 +279,219 @@ export const ChatDrawer: React.FC<ChatDrawerProps> = ({
 
         {/* Main Workspace Split */}
         <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-4">
-          {/* Left Rail: Mode Controls, Pulse Format & Prompts */}
+          {/* Left Rail: Cloud Thread History, Mode Controls, Pulse Format & Prompts */}
           <aside className="lg:col-span-4 rounded-2xl uai-panel-strong p-4 sm:p-5 flex flex-col gap-4 overflow-y-auto custom-scroll">
+            {/* Cloud-Synced Conversation History */}
+            <div className="space-y-2.5 pb-4 border-b border-white/10">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-[#FFF5FC] tracking-tight">
+                  Conversations
+                </span>
+                <div className="flex items-center gap-1.5 text-[11px] text-[#B8B0CE] tabular-nums">
+                  {syncState === 'synced' ? (
+                    <>
+                      <Cloud className="w-3.5 h-3.5 text-[#F472B6] shrink-0" />
+                      <span>Cloud synced</span>
+                      <span aria-hidden="true">·</span>
+                      <span>{threads.length}</span>
+                    </>
+                  ) : syncState === 'unverified' ? (
+                    <button
+                      type="button"
+                      onClick={onRequestVerifyRefresh}
+                      className="text-[#F9A8D4] hover:text-white underline underline-offset-2 whitespace-nowrap"
+                    >
+                      Verify email to sync
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={onRequestSignIn}
+                      className="text-[#F9A8D4] hover:text-white underline underline-offset-2 whitespace-nowrap"
+                    >
+                      Sign in to sync
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {syncState === 'synced' && threads.length > 3 && (
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-[#8E87A8] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={threadSearch}
+                    onChange={(e) => setThreadSearch(e.target.value)}
+                    placeholder="Filter conversations..."
+                    aria-label="Filter conversations"
+                    className="w-full h-9 pl-8 pr-3 rounded-lg bg-[#08070F] border border-white/10 text-xs text-[#FFF5FC] placeholder:text-[#8E87A8] focus:outline-none focus:border-[#F472B6]"
+                  />
+                </div>
+              )}
+
+              {syncState === 'synced' ? (
+                threadsLoading ? (
+                  <div className="space-y-2" aria-label="Loading conversation history">
+                    {[0, 1, 2].map((i) => (
+                      <div
+                        key={i}
+                        className="h-12 rounded-xl bg-white/[0.04] border border-white/[0.06] animate-pulse"
+                      />
+                    ))}
+                  </div>
+                ) : filteredThreads.length === 0 ? (
+                  <p className="text-xs leading-relaxed text-[#9B95B3] py-1">
+                    {threads.length === 0
+                      ? 'Start a message and your conversation will save and sync across all your sessions.'
+                      : 'No conversations match your filter.'}
+                  </p>
+                ) : (
+                  <div className="max-h-[210px] overflow-y-auto custom-scroll space-y-1 pr-0.5">
+                    {filteredThreads.map((thread) => {
+                      const isActive = thread.id === activeThreadId;
+                      const isRenaming = renamingThreadId === thread.id;
+                      const isConfirmingDelete = confirmDeleteId === thread.id;
+
+                      return (
+                        <div
+                          key={thread.id}
+                          className={`group rounded-xl border transition-colors ${
+                            isActive
+                              ? 'bg-[#1A102B] border-[rgba(244,114,182,0.45)]'
+                              : 'bg-[#090811] border-white/[0.07] hover:border-[rgba(244,114,182,0.28)]'
+                          }`}
+                        >
+                          {isRenaming ? (
+                            <form
+                              onSubmit={(e) => {
+                                e.preventDefault();
+                                void commitRename(thread.id);
+                              }}
+                              className="flex items-center gap-1.5 p-2"
+                            >
+                              <input
+                                type="text"
+                                value={renameDraft}
+                                onChange={(e) => setRenameDraft(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Escape') setRenamingThreadId(null);
+                                }}
+                                maxLength={120}
+                                autoFocus
+                                className="flex-1 min-w-0 h-8 px-2.5 rounded-lg bg-[#060609] border border-[#F472B6]/50 text-xs text-[#FFF5FC] focus:outline-none"
+                              />
+                              <button
+                                type="submit"
+                                aria-label="Save title"
+                                className="h-8 w-8 rounded-lg bg-[#F472B6]/20 text-[#F9A8D4] hover:text-white flex items-center justify-center shrink-0"
+                              >
+                                <Check className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setRenamingThreadId(null)}
+                                aria-label="Cancel rename"
+                                className="h-8 w-8 rounded-lg bg-white/5 text-[#9B95B3] hover:text-white flex items-center justify-center shrink-0"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            </form>
+                          ) : (
+                            <div className="flex items-center gap-1.5 px-2.5 py-2">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setConfirmDeleteId(null);
+                                  onSelectThread(thread.id);
+                                }}
+                                className="flex-1 min-w-0 text-left space-y-0.5 py-0.5"
+                              >
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  <MessageSquare
+                                    className={`w-3.5 h-3.5 shrink-0 ${
+                                      isActive ? 'text-[#F472B6]' : 'text-[#8E87A8]'
+                                    }`}
+                                  />
+                                  <span
+                                    className={`text-xs font-medium truncate ${
+                                      isActive ? 'text-[#FFF5FC]' : 'text-[#DFDAEE]'
+                                    }`}
+                                  >
+                                    {thread.title}
+                                  </span>
+                                </div>
+                                <div className="flex items-center gap-1.5 pl-5 text-[11px] font-mono tabular-nums text-[#9B95B3]">
+                                  <span>{thread.messageCount} msgs</span>
+                                  <span aria-hidden="true">·</span>
+                                  <span>{formatThreadDate(thread.updatedAt)}</span>
+                                </div>
+                              </button>
+
+                              {isConfirmingDelete ? (
+                                <div className="flex items-center gap-1 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setConfirmDeleteId(null);
+                                      void onDeleteThread(thread.id);
+                                    }}
+                                    className="h-7 px-2 rounded-md bg-[#F43F5E]/20 border border-[#F43F5E]/50 text-[11px] font-medium text-[#FDA4AF] hover:bg-[#F43F5E]/30 whitespace-nowrap"
+                                  >
+                                    Delete
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteId(null)}
+                                    aria-label="Cancel delete"
+                                    className="h-7 w-7 rounded-md text-[#9B95B3] hover:text-white flex items-center justify-center"
+                                  >
+                                    <X className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              ) : (
+                                <div className="flex items-center gap-0.5 shrink-0 opacity-80 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setConfirmDeleteId(null);
+                                      setRenamingThreadId(thread.id);
+                                      setRenameDraft(thread.title);
+                                    }}
+                                    aria-label={`Rename ${thread.title}`}
+                                    title="Rename conversation"
+                                    className="h-7 w-7 rounded-md text-[#9B95B3] hover:text-[#FFF5FC] hover:bg-white/10 flex items-center justify-center transition-colors"
+                                  >
+                                    <Pencil className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteId(thread.id)}
+                                    aria-label={`Delete ${thread.title}`}
+                                    title="Delete conversation"
+                                    className="h-7 w-7 rounded-md text-[#9B95B3] hover:text-[#FDA4AF] hover:bg-[#F43F5E]/15 flex items-center justify-center transition-colors"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )
+              ) : (
+                <p className="text-xs leading-relaxed text-[#9B95B3]">
+                  {syncState === 'unverified'
+                    ? 'Verify your email address to persist and sync AI conversations across devices.'
+                    : 'Sign in with Google or email to save and sync your AI chat threads across sessions.'}
+                </p>
+              )}
+            </div>
+
             <div className="space-y-2">
-              <div className="font-mono text-[10px] uppercase tracking-[0.16em] text-[#F472B6]">
+              <div className="text-xs font-semibold text-[#FFF5FC] tracking-tight">
                 Response Mode
               </div>
               <div className="grid grid-cols-2 gap-1.5 bg-[#08070F] p-1.5 rounded-xl border border-white/8">
@@ -306,12 +593,24 @@ export const ChatDrawer: React.FC<ChatDrawerProps> = ({
           {/* Right Stage: Full Editorial Conversation Thread + Composer */}
           <div className="lg:col-span-8 rounded-2xl uai-panel-strong flex flex-col min-h-0 overflow-hidden">
             <div ref={scrollRef} className="flex-1 overflow-y-auto custom-scroll px-5 sm:px-7 py-5 space-y-5">
-              {messages.map((msg) => {
-                const isSpeakingThis = speakingMessageId === msg.id;
-                const isUser = msg.role === 'user';
-                const pf = msg.pulseFormat;
-                const displayCopyText = pf ? pf.formattedText : msg.text;
-                const timeLabel = formatTime(msg.timestamp);
+              {messagesLoading ? (
+                <div className="space-y-4 py-2" aria-label="Loading conversation messages">
+                  {[0, 1, 2].map((idx) => (
+                    <div
+                      key={idx}
+                      className={`rounded-2xl border border-white/[0.06] bg-white/[0.03] animate-pulse ${
+                        idx % 2 === 0 ? 'h-16 w-2/3 ml-auto' : 'h-24 w-full'
+                      }`}
+                    />
+                  ))}
+                </div>
+              ) : (
+                messages.map((msg) => {
+                  const isSpeakingThis = speakingMessageId === msg.id;
+                  const isUser = msg.role === 'user';
+                  const pf = msg.pulseFormat;
+                  const displayCopyText = pf ? pf.formattedText : msg.text;
+                  const timeLabel = formatTime(msg.timestamp);
 
                 return (
                   <article
@@ -503,7 +802,8 @@ export const ChatDrawer: React.FC<ChatDrawerProps> = ({
                     </div>
                   </article>
                 );
-              })}
+              })
+              )}
 
               {busy && (
                 <div className="flex items-center gap-3 py-1">

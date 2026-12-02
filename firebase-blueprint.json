@@ -1,0 +1,401 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private owner-scoped HELLO EON account profile and synced assistant preferences.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Immutable Firebase Auth UID matching the document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User display name shown in the HELLO EON header.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Private account email address (PII, strictly owner-only).",
+          "minLength": 3,
+          "maxLength": 254
+        },
+        "photoURL": {
+          "type": "string",
+          "description": "Optional profile avatar URL.",
+          "maxLength": 1024
+        },
+        "voiceName": {
+          "type": "string",
+          "description": "Preferred Gemini Live / TTS voice.",
+          "enum": ["Kore", "Zephyr", "Puck", "Charon", "Fenrir"],
+          "maxLength": 24
+        },
+        "backdropScene": {
+          "type": "string",
+          "description": "Selected 3D cosmic backdrop theme.",
+          "enum": ["cosmos_nebula", "aurora_obsidian", "volumetric_void"],
+          "maxLength": 32
+        },
+        "graphicsTier": {
+          "type": "string",
+          "description": "Graphics performance profile.",
+          "enum": ["auto", "high", "balanced", "low"],
+          "maxLength": 16
+        },
+        "ambientTrack": {
+          "type": "string",
+          "description": "Selected neural soundscape environment track.",
+          "enum": [
+            "neural_cosmos",
+            "cybernetic_intelligence",
+            "celestial_realm",
+            "intelligence_core",
+            "spatial_architecture"
+          ],
+          "maxLength": 40
+        },
+        "userHandle": {
+          "type": "string",
+          "description": "User handle displayed in collaborative 3D sessions.",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "musicEnabled": {
+          "type": "boolean",
+          "description": "Whether ambient soundscape playback is enabled."
+        },
+        "musicVolume": {
+          "type": "number",
+          "description": "Ambient soundscape volume between 0 and 1."
+        },
+        "voiceVolume": {
+          "type": "number",
+          "description": "EON voice playback volume between 0 and 1."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server timestamp when profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest profile update."
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "email",
+        "voiceName",
+        "backdropScene",
+        "graphicsTier",
+        "ambientTrack",
+        "userHandle",
+        "musicEnabled",
+        "musicVolume",
+        "voiceVolume",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserHologramPreset": {
+      "title": "UserHologramPreset",
+      "description": "Owner-scoped saved 3D hologram preset synchronized via Firestore.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Immutable Firebase Auth UID of the preset owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Preset display name.",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "formation": {
+          "type": "string",
+          "description": "3D particle hologram formation.",
+          "enum": ["eon_constellation", "nebula", "torus", "helix", "matrix", "vortex"],
+          "maxLength": 32
+        },
+        "ultravioletWeight": {
+          "type": "number",
+          "description": "Ultraviolet channel weight (0 to 1.5)."
+        },
+        "magentaWeight": {
+          "type": "number",
+          "description": "Magenta channel weight (0 to 1.5)."
+        },
+        "limeWeight": {
+          "type": "number",
+          "description": "Lime channel weight (0 to 1.5)."
+        },
+        "turbulence": {
+          "type": "number",
+          "description": "Particle field turbulence (0 to 1.5)."
+        },
+        "audioGain": {
+          "type": "number",
+          "description": "Audio reactivity gain (0 to 3.0)."
+        },
+        "speed": {
+          "type": "number",
+          "description": "Formation animation speed (0 to 3.0)."
+        },
+        "cameraPreset": {
+          "type": "string",
+          "description": "Associated camera framing preset.",
+          "enum": ["overview", "hero", "closeup", "top", "orbit"],
+          "maxLength": 20
+        },
+        "bulbColorHex": {
+          "type": "string",
+          "description": "Smart room ambient light hex color.",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server timestamp when preset was saved."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest preset update."
+        }
+      },
+      "required": [
+        "ownerId",
+        "name",
+        "formation",
+        "ultravioletWeight",
+        "magentaWeight",
+        "limeWeight",
+        "turbulence",
+        "audioGain",
+        "speed",
+        "cameraPreset",
+        "bulbColorHex",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserDailyNote": {
+      "title": "UserDailyNote",
+      "description": "Owner-scoped daily task/note stored in Firestore with terminal completion lock.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Immutable Firebase Auth UID of the note owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Short task or note title.",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "category": {
+          "type": "string",
+          "description": "Note category.",
+          "enum": ["Work", "Personal", "General", "Daily"],
+          "maxLength": 24
+        },
+        "priority": {
+          "type": "string",
+          "description": "Task priority level.",
+          "enum": ["Low", "Medium", "High"],
+          "maxLength": 16
+        },
+        "status": {
+          "type": "string",
+          "description": "Lifecycle status with terminal completion lock.",
+          "enum": ["open", "completed"],
+          "maxLength": 16
+        },
+        "notes": {
+          "type": "string",
+          "description": "Optional note details.",
+          "maxLength": 600
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server timestamp when note was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest note update."
+        }
+      },
+      "required": [
+        "ownerId",
+        "title",
+        "category",
+        "priority",
+        "status",
+        "notes",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserChatThread": {
+      "title": "UserChatThread",
+      "description": "Owner-scoped AI chat conversation thread persisted in Firestore for cross-session history.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Immutable Firebase Auth UID of the thread owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Concise conversation thread title derived from the user's prompt.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "lastMode": {
+          "type": "string",
+          "description": "Most recent AI chat mode used in this thread.",
+          "enum": ["companion", "fast", "think", "pulse_format"],
+          "maxLength": 20
+        },
+        "lastMessagePreview": {
+          "type": "string",
+          "description": "Short text preview of the latest message in the thread.",
+          "maxLength": 240
+        },
+        "messageCount": {
+          "type": "number",
+          "description": "Total number of persisted messages in this thread (0 to 5000)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server timestamp when the chat thread was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the most recent message or title update."
+        }
+      },
+      "required": [
+        "ownerId",
+        "title",
+        "lastMode",
+        "lastMessagePreview",
+        "messageCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserChatMessage": {
+      "title": "UserChatMessage",
+      "description": "Append-only AI chat message belonging to a user's Firestore chat thread.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Immutable Firebase Auth UID of the message owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "threadId": {
+          "type": "string",
+          "description": "Immutable parent chat thread ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "role": {
+          "type": "string",
+          "description": "Speaker role for the chat message.",
+          "enum": ["user", "assistant"],
+          "maxLength": 16
+        },
+        "text": {
+          "type": "string",
+          "description": "Message body text.",
+          "minLength": 1,
+          "maxLength": 16000
+        },
+        "mode": {
+          "type": "string",
+          "description": "AI response mode active for this message.",
+          "enum": ["companion", "fast", "think", "pulse_format"],
+          "maxLength": 20
+        },
+        "latencyMs": {
+          "type": "number",
+          "description": "Optional assistant response latency in milliseconds (0 to 300000)."
+        },
+        "actionSummaries": {
+          "type": "array",
+          "description": "Optional bounded list (up to 10 items) of executed action summary strings."
+        },
+        "sequence": {
+          "type": "number",
+          "description": "Monotonic numeric timestamp for deterministic client-side message ordering."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server timestamp when the message was persisted."
+        }
+      },
+      "required": [
+        "ownerId",
+        "threadId",
+        "role",
+        "text",
+        "mode",
+        "sequence",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user account profile and synced HELLO EON settings; strictly owner-only."
+    },
+    "/users/{userId}/presets/{presetId}": {
+      "schema": { "$ref": "#/entities/UserHologramPreset" },
+      "description": "User's cloud-saved 3D hologram presets, gated by parent user profile existence."
+    },
+    "/users/{userId}/notes/{noteId}": {
+      "schema": { "$ref": "#/entities/UserDailyNote" },
+      "description": "User's cloud-saved daily notes/tasks with terminal completion locking."
+    },
+    "/users/{userId}/chatThreads/{threadId}": {
+      "schema": { "$ref": "#/entities/UserChatThread" },
+      "description": "User's cloud-synced AI chat conversation threads, gated by parent user profile existence."
+    },
+    "/users/{userId}/chatThreads/{threadId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/UserChatMessage" },
+      "description": "Append-only AI chat messages within a user's thread, atomically gated by parent user and thread ownership."
+    }
+  }
+}

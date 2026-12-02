@@ -252,11 +252,23 @@ export interface ChatMessage {
   text: string;
   mode: ChatMode;
   timestamp: string;
+  sequence?: number;
   latencyMs?: number;
   actions?: ExecutedActionLog[];
   webSources?: GroundingWebSource[];
   mapPlaces?: GroundingMapPlace[];
   pulseFormat?: PulseFormatResult;
+}
+
+export interface ChatThread {
+  id: string;
+  ownerId: string;
+  title: string;
+  lastMode: ChatMode;
+  lastMessagePreview: string;
+  messageCount: number;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface CalendarEventItem {
@@ -367,7 +379,9 @@ export interface EonAccountUser {
   displayName: string;
   photoURL?: string;
   provider: AccountAuthProvider;
+  emailVerified?: boolean;
   preferredVoice?: EonVoiceName;
   createdAt: string;
 }
+
 

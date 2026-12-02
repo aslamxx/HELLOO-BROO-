@@ -238,8 +238,10 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                 </p>
                 <p className="text-xs text-[#B8B0CE]">
                   {authenticatedUser.user.provider === 'google'
-                    ? 'Signed in with Google Workspace'
-                    : 'HELLO EON account active'}
+                    ? 'Signed in with Google · Firebase session persisted'
+                    : authenticatedUser.user.emailVerified
+                      ? 'Firebase account active · Cloud sync enabled'
+                      : 'Firebase account active · Check your inbox to verify email for cloud sync'}
                 </p>
               </div>
               <button
