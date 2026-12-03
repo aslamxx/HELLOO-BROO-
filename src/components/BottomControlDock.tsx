@@ -5,6 +5,7 @@ import {
   ChevronDown,
   ChevronUp,
   Image as ImageIcon,
+  Layers,
   Loader2,
   MessageCircle,
   Mic,
@@ -100,7 +101,7 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
   const isVoiceConnecting = voiceStatus === 'connecting';
 
   return (
-    <div className="pointer-events-none absolute bottom-0 inset-x-0 z-20 flex flex-col items-center justify-end px-3 sm:px-4 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:pb-2.5 max-h-[calc(100%-0.5rem)]">
+    <div className="pointer-events-none absolute bottom-0 inset-x-0 z-20 flex flex-col items-center justify-end px-3 sm:px-4 pb-[calc(64px+env(safe-area-inset-bottom))] md:pb-2.5 max-h-[calc(100%-0.5rem)]">
       {/* Live Voice Dialogue Stage stacked cleanly above controls so overlap is impossible */}
       {voiceDialogueSlot && (
         <div className="pointer-events-none w-full max-w-[580px] mb-2.5 sm:mb-3.5">
@@ -361,16 +362,32 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
         </div>
       )}
 
-      {/* Extreme Lower-Middle Compact Controls Trigger */}
-      <button
-        type="button"
-        onClick={onToggleCollapse}
-        aria-expanded={!collapsed}
-        className="pointer-events-auto min-h-[32px] sm:min-h-0 px-4 sm:px-3.5 py-1 rounded-t-lg rounded-b-md uai-panel font-mono text-[10px] tracking-[0.16em] uppercase text-[#C7C3D8] hover:border-[#E879F9] hover:text-[#E879F9] flex items-center gap-1.5 transition-colors whitespace-nowrap touch-manipulation"
-      >
-        {collapsed ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-        {collapsed ? 'Show Controls' : 'Hide Controls'}
-      </button>
+      {/* Extreme Lower-Middle Compact Controls & Visual Modes Trigger Row */}
+      <div className="pointer-events-auto flex items-center gap-1.5">
+        <button
+          type="button"
+          onClick={() => onChangePopover(activePopover === 'modes' ? 'none' : 'modes')}
+          aria-expanded={activePopover === 'modes'}
+          className={`min-h-[34px] md:min-h-0 px-3.5 py-1 rounded-t-lg rounded-b-md font-mono text-[10px] tracking-[0.16em] uppercase flex items-center gap-1.5 transition-colors whitespace-nowrap touch-manipulation ${
+            activePopover === 'modes'
+              ? 'uai-btn-primary'
+              : 'uai-panel text-[#E5E0F5] hover:border-[#E879F9] hover:text-[#E879F9]'
+          }`}
+        >
+          <Layers className="w-3.5 h-3.5" />
+          Modes
+        </button>
+
+        <button
+          type="button"
+          onClick={onToggleCollapse}
+          aria-expanded={!collapsed}
+          className="min-h-[34px] md:min-h-0 px-4 sm:px-3.5 py-1 rounded-t-lg rounded-b-md uai-panel font-mono text-[10px] tracking-[0.16em] uppercase text-[#C7C3D8] hover:border-[#E879F9] hover:text-[#E879F9] flex items-center gap-1.5 transition-colors whitespace-nowrap touch-manipulation"
+        >
+          {collapsed ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+          {collapsed ? 'Controls' : 'Hide Controls'}
+        </button>
+      </div>
     </div>
   );
 };

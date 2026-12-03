@@ -43,7 +43,7 @@ export const NodeInspectorHud: React.FC<NodeInspectorHudProps> = ({
               className="h-2 w-2 rounded-full shrink-0"
               style={{ backgroundColor: node.colorHex }}
             />
-            <span>[ {node.cluster} ]</span>
+            <span>{node.cluster}</span>
           </div>
           <h3 className="mt-1 font-display text-base font-semibold tracking-tight text-[#F5F3FF]">
             {node.label}
@@ -96,7 +96,7 @@ export const NodeInspectorHud: React.FC<NodeInspectorHudProps> = ({
       {connectedNodes.length > 0 && (
         <div className="mt-3">
           <div className="font-mono text-[10px] uppercase tracking-[0.16em] text-[#9B95B3]">
-            [ Linked Nodes ]
+            Linked Nodes
           </div>
           <div className="mt-1.5 flex flex-wrap gap-1.5">
             {connectedNodes.map((conn) => (

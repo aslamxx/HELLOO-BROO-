@@ -1,6 +1,8 @@
 import 'dotenv/config';
 import express from 'express';
+import { promises as dns } from 'dns';
 import http from 'http';
+import net from 'net';
 import path from 'path';
 import { WebSocketServer, WebSocket } from 'ws';
 import { type LiveServerMessage, Modality, ThinkingLevel } from '@google/genai';
@@ -313,6 +315,149 @@ async function startServer() {
   app.delete('/api/routines/:id', (req, res) => {
     const deleted = store.deleteRoutine(req.params.id);
     res.json({ deleted });
+  });
+
+  // --- Smart Home Webhook Bridge Relay (SSRF-hardened HTTPS-only outbound dispatch) ---
+  const isPrivateOrReservedIp = (ip: string): boolean => {
+    const normalized = ip.toLowerCase().trim();
+    if (normalized.startsWith('::ffff:')) {
+      return isPrivateOrReservedIp(normalized.slice(7));
+    }
+    if (net.isIPv4(normalized)) {
+      const parts = normalized.split('.').map(Number);
+      if (parts.length !== 4 || parts.some((n) => Number.isNaN(n) || n < 0 || n > 255)) return true;
+      const [a, b] = parts;
+      if (a === 0 || a === 10 || a === 127) return true;
+      if (a === 169 && b === 254) return true; // link-local & cloud metadata
+      if (a === 172 && b >= 16 && b <= 31) return true;
+      if (a === 192 && b === 168) return true;
+      if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT
+      if (a >= 224) return true; // multicast/reserved
+      return false;
+    }
+    if (net.isIPv6(normalized)) {
+      if (normalized === '::1' || normalized === '::') return true;
+      if (normalized.startsWith('fc') || normalized.startsWith('fd')) return true; // unique local
+      if (normalized.startsWith('fe8') || normalized.startsWith('fe9') || normalized.startsWith('fea') || normalized.startsWith('feb')) {
+        return true; // link-local
+      }
+      return false;
+    }
+    return true;
+  };
+
+  const ALLOWED_BRIDGE_AUTH_HEADERS = new Set([
+    'authorization',
+    'x-api-key',
+    'x-webhook-secret',
+    'x-ha-token',
+  ]);
+
+  app.post('/api/smart-bridge/trigger', async (req, res) => {
+    try {
+      const { webhookUrl, authHeaderName, authToken, payload } = (req.body || {}) as {
+        webhookUrl?: string;
+        authHeaderName?: string;
+        authToken?: string;
+        payload?: Record<string, unknown>;
+      };
+
+      if (typeof webhookUrl !== 'string' || webhookUrl.trim().length < 10 || webhookUrl.length > 512) {
+        res.status(400).json({ error: 'Provide a valid HTTPS webhook URL.' });
+        return;
+      }
+
+      let parsed: URL;
+      try {
+        parsed = new URL(webhookUrl.trim());
+      } catch {
+        res.status(400).json({ error: 'Invalid webhook URL format.' });
+        return;
+      }
+
+      if (parsed.protocol !== 'https:') {
+        res.status(400).json({ error: 'Only secure https:// webhook endpoints are permitted.' });
+        return;
+      }
+      if (parsed.username || parsed.password) {
+        res.status(400).json({ error: 'Webhook URLs must not contain embedded credentials.' });
+        return;
+      }
+
+      const host = parsed.hostname.toLowerCase();
+      if (
+        host === 'localhost' ||
+        host.endsWith('.local') ||
+        host.endsWith('.internal') ||
+        host.endsWith('.localhost') ||
+        (net.isIP(host) && isPrivateOrReservedIp(host))
+      ) {
+        res.status(403).json({ error: 'Private or local network webhook targets are blocked.' });
+        return;
+      }
+
+      // Resolve DNS and verify every resolved address is strictly public (prevents DNS rebinding)
+      let resolved: Array<{ address: string }>;
+      try {
+        resolved = await dns.lookup(host, { all: true, verbatim: true });
+      } catch {
+        res.status(400).json({ error: 'Could not resolve webhook hostname.' });
+        return;
+      }
+      if (!resolved.length || resolved.some((entry) => isPrivateOrReservedIp(entry.address))) {
+        res.status(403).json({ error: 'Webhook hostname resolves to a restricted network address.' });
+        return;
+      }
+
+      const serializedBody = JSON.stringify({
+        source: 'hello-eon',
+        timestamp: new Date().toISOString(),
+        ...(payload && typeof payload === 'object' ? payload : {}),
+      });
+      if (serializedBody.length > 16_384) {
+        res.status(413).json({ error: 'Webhook payload exceeds size limit.' });
+        return;
+      }
+
+      const outboundHeaders: Record<string, string> = {
+        'Content-Type': 'application/json',
+        'User-Agent': 'HELLO-EON-SmartBridge/1.0',
+      };
+      if (typeof authToken === 'string' && authToken.trim().length > 0 && authToken.length <= 512) {
+        const headerKey = (typeof authHeaderName === 'string' ? authHeaderName.trim().toLowerCase() : 'authorization');
+        if (ALLOWED_BRIDGE_AUTH_HEADERS.has(headerKey)) {
+          outboundHeaders[headerKey] = authToken.trim();
+        }
+      }
+
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5000);
+      try {
+        const upstream = await fetch(parsed.toString(), {
+          method: 'POST',
+          headers: outboundHeaders,
+          body: serializedBody,
+          redirect: 'error',
+          signal: controller.signal,
+        });
+        res.status(upstream.ok ? 200 : 502).json({
+          ok: upstream.ok,
+          statusCode: upstream.status,
+          message: upstream.ok
+            ? `Delivered to ${host} (${upstream.status}).`
+            : `Endpoint returned status ${upstream.status}.`,
+        });
+      } finally {
+        clearTimeout(timer);
+      }
+    } catch (err) {
+      const isTimeout = err instanceof Error && err.name === 'AbortError';
+      res.status(isTimeout ? 504 : 502).json({
+        error: isTimeout
+          ? 'Smart Bridge timed out after 5 seconds.'
+          : 'Smart Bridge could not reach the remote webhook endpoint.',
+      });
+    }
   });
 
   // --- EON Speech Synthesis (gemini-3.8-flash-lite-tts with flash-tts fallback & cache) ---

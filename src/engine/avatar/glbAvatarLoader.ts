@@ -625,6 +625,8 @@ export async function loadCustomGlbAvatar(
   };
 
   const boundMorphs: BoundMorphTarget[] = [];
+  let totalMorphCount = 0;
+  let boundMouthMorphCount = 0;
   const discoveredBones: THREE.Object3D[] = [];
   const boneSet = new Set<THREE.Object3D>();
   const patchedMaterials = new Set<THREE.Material>();
@@ -675,6 +677,7 @@ export async function loadCustomGlbAvatar(
     // Inspect SkinnedMesh / Mesh morphTargetDictionary for ARKit, Oculus/RPM visemes, VRM & CC4 names
     if (mesh.morphTargetDictionary && mesh.morphTargetInfluences) {
       const dict = mesh.morphTargetDictionary;
+      totalMorphCount += Object.keys(dict).length;
       const jawOpenIndices = collectMorphIndices(
         dict,
         [
@@ -787,14 +790,50 @@ export async function loadCustomGlbAvatar(
         ['mouthsmile', 'smile']
       );
 
+      // Generic fallback for custom GLBs using non-standard mouth/jaw/viseme morph target names
+      if (
+        jawOpenIndices.length === 0 &&
+        mouthWideIndices.length === 0 &&
+        mouthFunnelIndices.length === 0 &&
+        visemeAAIndices.length === 0 &&
+        visemeEEIndices.length === 0 &&
+        visemeOOIndices.length === 0
+      ) {
+        const genericMouth = new Set<number>();
+        for (const [key, idx] of Object.entries(dict)) {
+          const lower = key.toLowerCase();
+          if (
+            (lower.includes('mouth') ||
+              lower.includes('jaw') ||
+              lower.includes('viseme') ||
+              lower.includes('lip') ||
+              lower.includes('talk') ||
+              lower.includes('speak')) &&
+            !lower.includes('smile') &&
+            !lower.includes('frown') &&
+            !lower.includes('close')
+          ) {
+            genericMouth.add(idx);
+          }
+        }
+        for (const idx of genericMouth) {
+          jawOpenIndices.push(idx);
+        }
+      }
+
+      const uniqueMeshMouthIndices = new Set<number>([
+        ...jawOpenIndices,
+        ...mouthWideIndices,
+        ...mouthFunnelIndices,
+        ...mouthCloseIndices,
+        ...visemeAAIndices,
+        ...visemeEEIndices,
+        ...visemeOOIndices,
+      ]);
+      boundMouthMorphCount += uniqueMeshMouthIndices.size;
+
       const hasAnyBinding =
-        jawOpenIndices.length > 0 ||
-        mouthWideIndices.length > 0 ||
-        mouthFunnelIndices.length > 0 ||
-        mouthCloseIndices.length > 0 ||
-        visemeAAIndices.length > 0 ||
-        visemeEEIndices.length > 0 ||
-        visemeOOIndices.length > 0 ||
+        uniqueMeshMouthIndices.size > 0 ||
         blinkIndices.length > 0 ||
         browIndices.length > 0 ||
         smileIndices.length > 0;
@@ -912,6 +951,7 @@ export async function loadCustomGlbAvatar(
   const accentScratch = new THREE.Color(0x22d3ee);
 
   let smoothedSpeak = 0;
+  let mouthSyncWasActive = false;
   let mountFade = 0;
   let targetManualYaw = 0;
   let currentManualYaw = 0;
@@ -954,7 +994,9 @@ export async function loadCustomGlbAvatar(
     _lodTier: CameraLodTier,
     accentHex: string,
     reducedMotion: boolean,
-    introReveal?: AvatarIntroReveal
+    introReveal?: AvatarIntroReveal,
+    _cameraPos?: THREE.Vector3,
+    syncMouthToVoice = true
   ) => {
     const safeDt = Math.min(0.05, Math.max(0.001, dt));
     const motion = reducedMotion ? 0.18 : 1.0;
@@ -1076,41 +1118,76 @@ export async function loadCustomGlbAvatar(
 
       // Jaw bone fallback when GLB has skeletal jaw rig without facial blendshapes
       if (jawBone && !hasJawMorph) {
-        const jawOpenRad = THREE.MathUtils.clamp(expr.jawOpen, 0, 1) * 0.24;
-        if (mixer && !reducedMotion) {
-          jawBone.bone.rotation.x += jawOpenRad;
-        } else {
-          jawBone.bone.rotation.x = jawBone.restX + jawOpenRad;
+        if (syncMouthToVoice) {
+          const jawOpenRad = THREE.MathUtils.clamp(expr.jawOpen, 0, 1) * 0.24;
+          if (mixer && !reducedMotion) {
+            jawBone.bone.rotation.x += jawOpenRad;
+          } else {
+            jawBone.bone.rotation.x = jawBone.restX + jawOpenRad;
+          }
+        } else if (mouthSyncWasActive && !(mixer && !reducedMotion)) {
+          jawBone.bone.rotation.x = jawBone.restX;
         }
       }
     }
 
-    // Drive all bound SkinnedMesh / Mesh morph targets strictly from real audio FFT
+    // Drive all bound SkinnedMesh / Mesh morph targets strictly from real audio FFT when Sync Mouth to Voice is enabled
+    const shouldDriveMouthMorphs = syncMouthToVoice || mouthSyncWasActive;
+    let maxMouthWeight = 0;
+    if (syncMouthToVoice) {
+      mouthSyncWasActive = true;
+    }
+
     for (const target of boundMorphs) {
-      for (const idx of target.jawOpenIndices) {
-        target.influences[idx] = THREE.MathUtils.clamp(expr.jawOpen, 0, 1);
-      }
-      for (const idx of target.mouthWideIndices) {
-        target.influences[idx] = THREE.MathUtils.clamp(expr.mouthWide, 0, 1);
-      }
-      for (const idx of target.mouthFunnelIndices) {
-        target.influences[idx] = THREE.MathUtils.clamp(expr.mouthFunnel, 0, 0.88);
-      }
-      for (const idx of target.mouthCloseIndices) {
-        target.influences[idx] = THREE.MathUtils.clamp(expr.mouthClose, 0, 0.65);
-      }
-      for (const idx of target.visemeAAIndices) {
-        target.influences[idx] = THREE.MathUtils.clamp(
-          Math.max(expr.jawOpen * 0.85, expr.visemeAA),
-          0,
-          1
-        );
-      }
-      for (const idx of target.visemeEEIndices) {
-        target.influences[idx] = THREE.MathUtils.clamp(expr.visemeEE, 0, 0.92);
-      }
-      for (const idx of target.visemeOOIndices) {
-        target.influences[idx] = THREE.MathUtils.clamp(expr.visemeOO, 0, 0.88);
+      if (shouldDriveMouthMorphs) {
+        const jawVal = THREE.MathUtils.clamp(expr.jawOpen, 0, 1);
+        const wideVal = THREE.MathUtils.clamp(expr.mouthWide, 0, 1);
+        const funnelVal = THREE.MathUtils.clamp(expr.mouthFunnel, 0, 0.88);
+        const closeVal = THREE.MathUtils.clamp(expr.mouthClose, 0, 0.65);
+        const aaVal = THREE.MathUtils.clamp(Math.max(expr.jawOpen * 0.85, expr.visemeAA), 0, 1);
+        const eeVal = THREE.MathUtils.clamp(expr.visemeEE, 0, 0.92);
+        const ooVal = THREE.MathUtils.clamp(expr.visemeOO, 0, 0.88);
+
+        const releaseSnap = !syncMouthToVoice &&
+          jawVal < 0.002 &&
+          wideVal < 0.002 &&
+          funnelVal < 0.002 &&
+          closeVal < 0.002 &&
+          aaVal < 0.002 &&
+          eeVal < 0.002 &&
+          ooVal < 0.002;
+
+        const wJaw = releaseSnap ? 0 : jawVal;
+        const wWide = releaseSnap ? 0 : wideVal;
+        const wFunnel = releaseSnap ? 0 : funnelVal;
+        const wClose = releaseSnap ? 0 : closeVal;
+        const wAA = releaseSnap ? 0 : aaVal;
+        const wEE = releaseSnap ? 0 : eeVal;
+        const wOO = releaseSnap ? 0 : ooVal;
+
+        maxMouthWeight = Math.max(maxMouthWeight, wJaw, wWide, wFunnel, wClose, wAA, wEE, wOO);
+
+        for (const idx of target.jawOpenIndices) {
+          target.influences[idx] = wJaw;
+        }
+        for (const idx of target.mouthWideIndices) {
+          target.influences[idx] = wWide;
+        }
+        for (const idx of target.mouthFunnelIndices) {
+          target.influences[idx] = wFunnel;
+        }
+        for (const idx of target.mouthCloseIndices) {
+          target.influences[idx] = wClose;
+        }
+        for (const idx of target.visemeAAIndices) {
+          target.influences[idx] = wAA;
+        }
+        for (const idx of target.visemeEEIndices) {
+          target.influences[idx] = wEE;
+        }
+        for (const idx of target.visemeOOIndices) {
+          target.influences[idx] = wOO;
+        }
       }
       for (const idx of target.blinkIndices) {
         target.influences[idx] = THREE.MathUtils.clamp(expr.eyeBlink, 0, 1);
@@ -1121,6 +1198,10 @@ export async function loadCustomGlbAvatar(
       for (const idx of target.smileIndices) {
         target.influences[idx] = THREE.MathUtils.clamp(expr.smileSubtle, 0, 0.72);
       }
+    }
+
+    if (!syncMouthToVoice && maxMouthWeight < 0.002) {
+      mouthSyncWasActive = false;
     }
 
     // Soft Cyan & Magenta silhouette-only Fresnel Rim Pulses + rear rim lights (keeps face crisp & clear)
@@ -1184,6 +1265,12 @@ export async function loadCustomGlbAvatar(
     group: root,
     hitProxy,
     isCustomGlb: true,
+    morphSyncInfo: {
+      source: 'glb',
+      boundMouthMorphCount,
+      totalMorphCount,
+      hasJawBone: Boolean(jawBone),
+    },
     addManualRotation,
     resetPose,
     getNeuralAnchors,

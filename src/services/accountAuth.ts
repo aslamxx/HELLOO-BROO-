@@ -17,9 +17,12 @@ import type {
 
 const ALLOWED_REDIRECTS = new Set<AuthRedirectTarget>([
   'assistant',
+  'chat',
   'gmail',
   'sheets',
-  'chat',
+  'room',
+  'explore',
+  'brain',
   'sound',
 ]);
 
@@ -37,13 +40,19 @@ export function getRedirectLabel(target: AuthRedirectTarget): string {
     case 'gmail':
       return 'Gmail';
     case 'sheets':
-      return 'Sheets & Tasks';
+      return 'Planner';
     case 'chat':
-      return 'AI Chat';
+      return 'Chat';
+    case 'room':
+      return 'Room';
+    case 'explore':
+      return 'Explore';
+    case 'brain':
+      return 'Brain';
     case 'sound':
-      return 'Soundscapes';
+      return 'Sound';
     default:
-      return '3D Assistant Stage';
+      return 'Stage';
   }
 }
 

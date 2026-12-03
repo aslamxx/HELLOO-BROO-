@@ -70,7 +70,8 @@ export class AvatarVoiceDriver {
     state: AvatarBehaviorState,
     spectrum: AudioSpectrumFrame,
     fftSensitivity: number,
-    reducedMotion: boolean
+    reducedMotion: boolean,
+    syncMouthToVoice = true
   ): AvatarExpressionOutput {
     const safeDt = Math.min(0.05, Math.max(0.001, dt));
     const gain = Math.max(0.4, Math.min(2.2, fftSensitivity));
@@ -90,14 +91,34 @@ export class AvatarVoiceDriver {
       }
     }
 
-    // Real audio FFT-driven speech envelope & viseme approximations (zero fake timers)
-    const isSpeaking = state === 'speaking' || (state === 'high_energy' && spectrum.agent > 0.025);
+    // Real audio FFT-driven speech envelope & viseme approximations from LiveVoiceClient (zero fake timers)
+    const hasAgentAudio = spectrum.agent > 0.015;
+    const isSpeaking =
+      state === 'speaking' ||
+      (state === 'high_energy' && spectrum.agent > 0.025) ||
+      hasAgentAudio;
     const agentEnergy = Math.min(1, spectrum.agent * gain);
     const micEnergy = Math.min(1, spectrum.mic * gain);
+
+    // Zero-GC band averages across the 16-bin real-time FFT amplitude spectrum from LiveVoiceClient
+    let binsLow = 0;
+    let binsMid = 0;
+    let binsHigh = 0;
+    const bins = spectrum.bins;
+    const binLen = bins.length;
+    if (binLen >= 16) {
+      binsLow = (bins[0] + bins[1] + bins[2] + bins[3]) * 0.25;
+      binsMid = (bins[4] + bins[5] + bins[6] + bins[7] + bins[8] + bins[9]) / 6;
+      binsHigh = (bins[10] + bins[11] + bins[12] + bins[13] + bins[14] + bins[15]) / 6;
+    }
+
     const rawVocalEnv = isSpeaking
       ? Math.min(
           1,
-          (spectrum.agentMid * 0.72 + spectrum.agentBass * 0.42 + spectrum.agentTreble * 0.28) *
+          (spectrum.agentMid * 0.64 +
+            spectrum.agentBass * 0.36 +
+            spectrum.agentTreble * 0.24 +
+            binsMid * 0.22) *
             gain *
             1.38
         )
@@ -112,32 +133,37 @@ export class AvatarVoiceDriver {
         ? Math.min(0.45, micEnergy * 0.45)
         : 0;
 
-    const rawJaw = isSpeaking
-      ? Math.min(1, (spectrum.agentMid * 0.85 + spectrum.agentBass * 0.55) * gain * 1.45)
+    const mouthActive = syncMouthToVoice && isSpeaking;
+    const lowBand = spectrum.agentBass * 0.72 + binsLow * 0.28;
+    const midBand = spectrum.agentMid * 0.7 + binsMid * 0.3;
+    const highBand = spectrum.agentTreble * 0.68 + binsHigh * 0.32;
+
+    const rawJaw = mouthActive
+      ? Math.min(1, (midBand * 0.85 + lowBand * 0.55 + spectrum.agent * 0.18) * gain * 1.45)
       : 0;
-    const rawWide = isSpeaking
-      ? Math.min(1, (spectrum.sibilance * 0.95 + spectrum.agentTreble * 0.45) * gain * 1.35)
+    const rawWide = mouthActive
+      ? Math.min(1, (spectrum.sibilance * 0.92 + highBand * 0.48) * gain * 1.35)
       : 0;
-    const rawFunnel = isSpeaking
+    const rawFunnel = mouthActive
       ? Math.min(
           1,
-          Math.max(0, spectrum.agentBass * 0.95 - spectrum.sibilance * 0.35 + spectrum.agentMid * 0.25) *
+          Math.max(0, lowBand * 0.95 - spectrum.sibilance * 0.35 + midBand * 0.25) *
             gain *
             1.25
         )
       : 0;
-    const rawVisemeAA = isSpeaking
-      ? Math.min(1, (spectrum.agentMid * 0.92 + spectrum.agentBass * 0.38) * gain * 1.35)
+    const rawVisemeAA = mouthActive
+      ? Math.min(1, (midBand * 0.92 + lowBand * 0.38) * gain * 1.35)
       : 0;
-    const rawVisemeEE = isSpeaking
-      ? Math.min(1, (spectrum.agentTreble * 0.72 + spectrum.sibilance * 0.65) * gain * 1.25)
+    const rawVisemeEE = mouthActive
+      ? Math.min(1, (highBand * 0.72 + spectrum.sibilance * 0.65) * gain * 1.25)
       : 0;
-    const rawVisemeOO = isSpeaking
-      ? Math.min(1, (spectrum.agentBass * 0.95 + spectrum.agentMid * 0.22) * gain * 1.2)
+    const rawVisemeOO = mouthActive
+      ? Math.min(1, (lowBand * 0.95 + midBand * 0.22) * gain * 1.2)
       : 0;
     // Brief bilabial closure between spoken syllables when agent voice drops low while active
     const rawMouthClose =
-      isSpeaking && rawJaw < 0.09 && agentEnergy > 0.02
+      mouthActive && rawJaw < 0.09 && agentEnergy > 0.02
         ? Math.min(0.45, (0.09 - rawJaw) * 4.5)
         : 0;
 

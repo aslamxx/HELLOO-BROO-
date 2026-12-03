@@ -11,15 +11,30 @@ import {
   Sliders,
   User,
   Eye,
+  Bell,
+  Smartphone,
 } from 'lucide-react';
-import type { AmbientTrackId, EonSettings, EonVoiceName, GraphicsTier } from '../types/eon';
+import type {
+  AmbientTrackId,
+  AvatarMorphSyncInfo,
+  EonSettings,
+  EonVoiceName,
+  GraphicsTier,
+} from '../types/eon';
 import { AMBIENT_TRACKS } from '../services/audio/ambientMusicController';
+import {
+  getNotificationPermission,
+  isWakeLockSupported,
+  requestNotificationPermission,
+} from '../services/deviceBridge';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface SettingsModalProps {
   open: boolean;
   settings: EonSettings;
   customGlbName: string | null;
   glbError: string | null;
+  avatarMorphInfo: AvatarMorphSyncInfo | null;
   isTestingVoice: boolean;
   onClose: () => void;
   onUpdateSettings: (patch: Partial<EonSettings>) => void;
@@ -49,6 +64,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   settings,
   customGlbName,
   glbError,
+  avatarMorphInfo,
   isTestingVoice,
   onClose,
   onUpdateSettings,
@@ -103,7 +119,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         >
           <div>
             <div className="text-[10px] font-mono uppercase tracking-[0.22em] text-[#E879F9]">
-              [ SYSTEM CONFIG ]
+              Preferences
             </div>
             <h2 className="mt-0.5 font-display text-base font-semibold tracking-wide text-[#F5F3FF]">
               Voice, Avatar &amp; Spatial Engine
@@ -362,6 +378,52 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </button>
               )}
             </div>
+            {/* Real-time Audio Amplitude Spectrum -> Morph Targets Toggle */}
+            <div className="rounded-xl border border-white/10 bg-[#0B0B11] px-3.5 py-3">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-[#F5F3FF]">
+                    Sync Mouth to Voice
+                  </div>
+                  <p className="mt-0.5 text-[11px] leading-relaxed text-[#C7C3D8]">
+                    Binds the avatar&apos;s internal mouth &amp; viseme morph targets to the real-time
+                    audio amplitude spectrum from LiveVoiceClient.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={settings.syncMouthToVoice}
+                  aria-label="Sync Mouth to Voice"
+                  onClick={() =>
+                    onUpdateSettings({ syncMouthToVoice: !settings.syncMouthToVoice })
+                  }
+                  className={`relative mt-0.5 inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors focus:outline-none focus:ring-2 focus:ring-[#E879F9]/60 ${
+                    settings.syncMouthToVoice
+                      ? 'border-[#E879F9] bg-[#D946EF]'
+                      : 'border-white/20 bg-[#1B1826]'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-3.5 w-3.5 rounded-full bg-white transition-transform ${
+                      settings.syncMouthToVoice ? 'translate-x-4' : 'translate-x-0.5'
+                    }`}
+                  />
+                </button>
+              </div>
+              {avatarMorphInfo && (
+                <p className="mt-2 border-t border-white/8 pt-2 text-[11px] text-[#B8B0CE]">
+                  {avatarMorphInfo.boundMouthMorphCount > 0
+                    ? `Active rig: ${avatarMorphInfo.boundMouthMorphCount} mouth morph target${
+                        avatarMorphInfo.boundMouthMorphCount === 1 ? '' : 's'
+                      }${avatarMorphInfo.hasJawBone ? ' + jaw bone' : ''} ready for real-time voice sync.`
+                    : avatarMorphInfo.hasJawBone
+                      ? 'Active rig: articulated jaw bone bound to real-time voice spectrum.'
+                      : 'Current .glb has no mouth morph targets or jaw bone — upload a blendshape-rigged .glb (ARKit, VRM, or Ready Player Me) to animate mouth morphs.'}
+                </p>
+              )}
+            </div>
+
             {glbError && (
               <div className="rounded-lg border border-[#F43F5E]/40 bg-[#F43F5E]/10 px-3 py-2 text-xs text-[#FDA4AF]">
                 {glbError}
@@ -450,7 +512,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </label>
             </div>
 
-            <div className="pt-1">
+            <div className="pt-1 flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={() => {
@@ -462,6 +524,51 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <Play className="h-3.5 w-3.5 text-[#E879F9]" />
                 Replay Awakening Intro
               </button>
+              <PWAInstallButton />
+            </div>
+          </section>
+
+          {/* 4. Device Capabilities & Alerts */}
+          <section className="space-y-3 border-t border-[rgba(217,70,239,0.18)] pt-5">
+            <h3 className="flex items-center gap-2 text-xs font-mono uppercase tracking-[0.16em] text-[#E879F9]">
+              <Smartphone className="h-3.5 w-3.5" />
+              Device &amp; Alerts
+            </h3>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <div className="flex items-center justify-between rounded-xl border border-white/10 bg-[#0B0B11] px-3.5 py-2.5 gap-2">
+                <div className="min-w-0">
+                  <div className="text-xs font-medium text-[#E4DFF2]">Browser Notifications</div>
+                  <div className="text-[11px] text-[#9B95B3]">
+                    {getNotificationPermission() === 'granted'
+                      ? 'Active for routines & reminders'
+                      : getNotificationPermission() === 'denied'
+                        ? 'Blocked in browser settings'
+                        : 'Enable for routine & task alerts'}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void requestNotificationPermission()}
+                  className="min-h-[32px] px-2.5 rounded-lg bg-[#D946EF]/18 hover:bg-[#D946EF]/28 border border-[#F472B6]/40 text-xs font-medium text-[#FCE7F3] flex items-center gap-1 whitespace-nowrap shrink-0"
+                >
+                  <Bell className="w-3 h-3" />
+                  {getNotificationPermission() === 'granted' ? 'Ready' : 'Allow'}
+                </button>
+              </div>
+
+              <div className="flex items-center justify-between rounded-xl border border-white/10 bg-[#0B0B11] px-3.5 py-2.5 gap-2">
+                <div className="min-w-0">
+                  <div className="text-xs font-medium text-[#E4DFF2]">Voice Screen Wake Lock</div>
+                  <div className="text-[11px] text-[#9B95B3]">
+                    {isWakeLockSupported()
+                      ? 'Automatic while Live Voice is active'
+                      : 'Managed by device power settings'}
+                  </div>
+                </div>
+                <span className="text-[11px] font-mono text-[#F9A8D4] shrink-0">
+                  {isWakeLockSupported() ? 'Auto' : 'OS'}
+                </span>
+              </div>
             </div>
           </section>
 

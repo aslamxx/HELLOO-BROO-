@@ -1,24 +1,24 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import {
   ChevronDown,
   LogIn,
   LogOut,
-  Mail,
-  MessageCircle,
   Mic,
   MicOff,
-  Music,
+  MoreHorizontal,
   Settings,
   Sparkles,
-  Table2,
   UserPlus,
   Volume2,
+  X,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import {
   HologramCanvas,
   type HologramCameraActions,
 } from './components/HologramCanvas';
+import { AdaptiveBrainPanel } from './components/AdaptiveBrainPanel';
 import {
   BottomControlDock,
   type DockPopoverId,
@@ -29,13 +29,36 @@ import { ExplorePanel } from './components/ExplorePanel';
 import { GmailPage } from './components/GmailPage';
 import { MusicEnvironmentPopover } from './components/MusicEnvironmentPopover';
 import { NodeInspectorHud } from './components/NodeInspectorHud';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { PlannerPanel, type PlannerTabId } from './components/PlannerPanel';
+import { PWAInstallButton } from './components/PWAInstallButton';
 import { SettingsModal } from './components/SettingsModal';
+import { SkillsPortalModal } from './components/SkillsPortalModal';
 import { SmartRoomSidebar } from './components/SmartRoomSidebar';
+import {
+  BrainLatticeEmblem,
+  ChatPulseEmblem,
+  ExploreCompassEmblem,
+  GmailEnvelopeEmblem,
+  PlannerGridEmblem,
+  RoomMatrixEmblem,
+  SkillsPortalEmblem,
+  SoundWaveEmblem,
+  StageOrbEmblem,
+} from './components/StudioEmblems';
 import { AudioSpectrumBar } from './components/AudioSpectrumBar';
 import { AwakeningOverlay } from './components/AwakeningOverlay';
 import { HelloEonLogo } from './components/HelloEonLogo';
 import { AuthPage, type AuthPageMode } from './components/AuthPage';
+import {
+  acquireScreenWakeLock,
+  loadSmartBridgeConfig,
+  releaseScreenWakeLock,
+  saveSmartBridgeConfig,
+  sendEonNotification,
+  triggerSmartBridgeWebhook,
+  type SmartBridgeConfig,
+} from './services/deviceBridge';
 import {
   getCurrentFirebaseUser,
   logoutEmailAccount,
@@ -88,10 +111,13 @@ import {
   updateSheetTaskStatus,
 } from './services/googleWorkspace';
 import type {
+  AdaptiveAnalysisResult,
+  AdaptivePreference,
   AmbientTrackId,
   AudioSpectrumFrame,
   AuthRedirectTarget,
   AvatarBehaviorState,
+  AvatarMorphSyncInfo,
   CalendarEventItem,
   CameraLodTier,
   ChatMessage,
@@ -126,7 +152,7 @@ function createWelcomeMessage(): ChatMessage {
   return {
     id: 'welcome-1',
     role: 'assistant',
-    text: 'Hello! I am EON, your everyday AI assistant. Ask me any problem and I will give you a clear, step-by-step solution — or tell me any daily task and I will note it down in your Google Sheet, Tasks, or Calendar.',
+    text: 'Hello, I am EON. Ask me anything, dictate a task for Sheets or Calendar, or tune your Smart Room.',
     mode: 'companion',
     timestamp: new Date().toISOString(),
   };
@@ -145,14 +171,14 @@ const INITIAL_PRESET: HologramPreset = {
   audioGain: 1.35,
   speed: 1.0,
   cameraPreset: 'hero',
-  bulbColorHex: '#22D3EE',
+  bulbColorHex: '#D946EF',
   createdAt: new Date().toISOString(),
 };
 
 const INITIAL_SMART_ROOM: SmartRoomState = {
   ac: { on: true, tempC: 22, mode: 'cool' },
   projector: { on: false, source: 'HDMI 1', ambientSync: true },
-  bulbs: { on: true, brightness: 76, colorHex: '#22D3EE', sceneName: 'Electric Cyan' },
+  bulbs: { on: true, brightness: 76, colorHex: '#D946EF', sceneName: 'Orchid Focus' },
   plugs: { geyserOn: false, deskRigOn: true, autoOffMins: 45 },
 };
 
@@ -256,6 +282,7 @@ function loadInitialSettings(): EonSettings {
     motionBlurEnabled: true,
     backdropScene: 'cosmos_nebula',
     fftSensitivity: 1.0,
+    syncMouthToVoice: true,
     idleOrbit: false,
     cameraLocked: false,
     skipIntroOnLaunch: false,
@@ -305,8 +332,13 @@ export default function App() {
   const [plannerTab, setPlannerTab] = useState<PlannerTabId>('sheets');
   const [radarOpen, setRadarOpen] = useState(false);
   const [roomOpen, setRoomOpen] = useState(false);
+  const [brainOpen, setBrainOpen] = useState(false);
+  const [skillsOpen, setSkillsOpen] = useState(false);
+  const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settings, setSettings] = useState<EonSettings>(loadInitialSettings);
+  const [avatarMorphInfo, setAvatarMorphInfo] = useState<AvatarMorphSyncInfo | null>(null);
+  const [bridgeConfig, setBridgeConfig] = useState<SmartBridgeConfig>(loadSmartBridgeConfig);
 
   // Awakening Intro, Ambient Soundscape, Visual Modes & Cosmic Events State
   const [introActive, setIntroActive] = useState<boolean>(
@@ -337,6 +369,8 @@ export default function App() {
   const [incomingPeerBeacon, setIncomingPeerBeacon] = useState<PeerBeaconUpdate | null>(null);
 
   // Adaptive Memory & Routines
+  const [preferences, setPreferences] = useState<AdaptivePreference[]>([]);
+  const [habits, setHabits] = useState<HabitEvent[]>([]);
   const [routines, setRoutines] = useState<LearnedRoutine[]>([]);
 
   // Live Voice & TTS State (gemini-3.8-live + gemini-3.8-flash-lite-tts)
@@ -592,18 +626,115 @@ export default function App() {
     });
   }, []);
 
+  const bridgeConfigRef = useRef(bridgeConfig);
+  useEffect(() => {
+    bridgeConfigRef.current = bridgeConfig;
+    saveSmartBridgeConfig(bridgeConfig);
+  }, [bridgeConfig]);
+
   const refreshMemory = useCallback(async () => {
     try {
       const resp = await fetch('/api/memory');
       if (!resp.ok) return;
       const data = (await resp.json()) as {
-        routines: LearnedRoutine[];
+        preferences?: AdaptivePreference[];
+        habits?: HabitEvent[];
+        routines?: LearnedRoutine[];
       };
+      setPreferences(data.preferences || []);
+      setHabits(data.habits || []);
       setRoutines(data.routines || []);
     } catch {
       // ignore background error
     }
   }, []);
+
+  const handleAddPreference = useCallback(
+    async (key: string, value: string, category: AdaptivePreference['category']) => {
+      const resp = await fetch('/api/memory/preference', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ key, value, category }),
+      });
+      if (resp.ok) {
+        await refreshMemory();
+        showToast(`Learned trait: ${key}`);
+      }
+    },
+    [refreshMemory, showToast]
+  );
+
+  const handleDeletePreference = useCallback(
+    async (id: string) => {
+      const resp = await fetch(`/api/memory/preference/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+      });
+      if (resp.ok) {
+        await refreshMemory();
+      }
+    },
+    [refreshMemory]
+  );
+
+  const handleSaveSuggestedRoutine = useCallback(
+    async (routine: AdaptiveAnalysisResult['suggestedRoutines'][number]) => {
+      const resp = await fetch('/api/routines', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: routine.name,
+          triggerPhrase: routine.triggerPhrase,
+          description: routine.description,
+          focusNote: routine.focusNote,
+          isAiSuggested: true,
+          devicePatch: {
+            ...(routine.acOn !== undefined || routine.acTempC !== undefined
+              ? {
+                  ac: {
+                    on: routine.acOn ?? true,
+                    tempC: routine.acTempC ?? 22,
+                    mode: 'eco',
+                  },
+                }
+              : {}),
+            ...(routine.projectorOn !== undefined
+              ? {
+                  projector: {
+                    on: routine.projectorOn,
+                    source: 'HDMI 1',
+                    ambientSync: true,
+                  },
+                }
+              : {}),
+            bulbs: {
+              on: true,
+              brightness: 78,
+              colorHex: routine.bulbColorHex || '#D946EF',
+              sceneName: routine.name,
+            },
+          },
+        }),
+      });
+      if (resp.ok) {
+        await refreshMemory();
+        showToast(`Saved routine: ${routine.name}`);
+      }
+    },
+    [refreshMemory, showToast]
+  );
+
+  const handleDeleteRoutine = useCallback(
+    async (id: string) => {
+      const resp = await fetch(`/api/routines/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+      });
+      if (resp.ok) {
+        await refreshMemory();
+        showToast('Routine removed');
+      }
+    },
+    [refreshMemory, showToast]
+  );
 
   const refreshPresets = useCallback(async () => {
     try {
@@ -1031,13 +1162,24 @@ export default function App() {
     }
   };
 
-  // Update Smart Room + broadcast over collaborative WebSocket
+  // Update Smart Room + broadcast over collaborative WebSocket + optional Smart Bridge dispatch
   const handleUpdateSmartRoom = useCallback(
     (next: SmartRoomState, logAction?: string, logDetail?: string) => {
       setSmartRoom(next);
       roomSocketRef.current?.emitSmartRoom(next);
       if (logAction) {
         void logHabitEvent(logAction, 'room', logDetail || '');
+      }
+      const cfg = bridgeConfigRef.current;
+      if (cfg.autoSyncToggles && cfg.webhookUrl.trim()) {
+        void triggerSmartBridgeWebhook(cfg, {
+          event: 'smart_room_update',
+          action: logAction || 'Room updated',
+          detail: logDetail || '',
+          smartRoom: next,
+        }).catch(() => {
+          // Non-blocking background bridge dispatch
+        });
       }
     },
     [logHabitEvent]
@@ -1084,7 +1226,7 @@ export default function App() {
         x: 0,
         y: 2.38,
         z: 0,
-        colorHex: merged.bulbs.colorHex || '#22D3EE',
+        colorHex: merged.bulbs.colorHex || '#D946EF',
         intensity: 1.2,
         senderHandle: 'EON',
         createdAt: Date.now(),
@@ -1093,6 +1235,22 @@ export default function App() {
       void fetch(`/api/routines/${encodeURIComponent(routine.id)}/run`, {
         method: 'POST',
       }).then(() => refreshMemory());
+
+      const cfg = bridgeConfigRef.current;
+      if (cfg.routineNotifications) {
+        sendEonNotification(
+          `HELLO EON · ${routine.name}`,
+          routine.description || 'Smart Room routine activated.'
+        );
+      }
+      if (cfg.webhookUrl.trim()) {
+        void triggerSmartBridgeWebhook(cfg, {
+          event: 'routine_triggered',
+          routineName: routine.name,
+          smartRoom: merged,
+        }).catch(() => {});
+      }
+
       showToast(`Routine active: ${routine.name}`);
     },
     [refreshMemory, showToast]
@@ -2338,55 +2496,31 @@ export default function App() {
 
   const handleOpenOrbFeature = (target: NonNullable<SpatialNode['actionTarget']>) => {
     setSelectedNode(null);
-    setGmailOpen(false);
-    setSoundOpen(false);
+    setActivePopover('none');
     if (target === 'pulse_format') {
-      setPlannerOpen(false);
-      setRadarOpen(false);
-      setRoomOpen(false);
-      setActivePopover('none');
       handleSelectVisualMode('ai_intelligence', true);
       setChatMode('pulse_format');
-      setChatOpen(true);
+      handleSelectTopNav('chat');
     } else if (target === 'chat') {
-      setPlannerOpen(false);
-      setRadarOpen(false);
-      setRoomOpen(false);
-      setActivePopover('none');
-      setChatOpen(true);
+      handleSelectTopNav('chat');
     } else if (target === 'sheets' || target === 'tasks' || target === 'calendar') {
-      setChatOpen(false);
-      setRadarOpen(false);
-      setRoomOpen(false);
-      setActivePopover('none');
       handleSelectVisualMode('financial', true);
       setPlannerTab(target);
-      setPlannerOpen(true);
+      handleSelectTopNav('sheets');
     } else if (target === 'voice') {
-      setActivePopover('none');
       handleSelectVisualMode('cosmic', true);
       void handleToggleVoice();
-    } else if (target === 'radar') {
-      setChatOpen(false);
-      setPlannerOpen(false);
-      setRoomOpen(false);
-      setActivePopover('none');
+    } else if (target === 'radar' || target === 'explore') {
       handleSelectVisualMode('scientific', true);
-      setRadarOpen(true);
+      handleSelectTopNav('explore');
     } else if (target === 'room') {
-      setChatOpen(false);
-      setPlannerOpen(false);
-      setRadarOpen(false);
-      setActivePopover('none');
       handleSelectVisualMode('architectural', true);
-      setRoomOpen(true);
+      handleSelectTopNav('room');
+    } else if (target === 'brain') {
+      handleSelectVisualMode('ai_intelligence', true);
+      handleSelectTopNav('brain');
     } else if (target === 'sound') {
-      setChatOpen(false);
-      setPlannerOpen(false);
-      setRadarOpen(false);
-      setRoomOpen(false);
-      setActivePopover('none');
-      setSoundOpen(true);
+      handleSelectTopNav('sound');
     }
   };
 
@@ -2394,36 +2528,89 @@ export default function App() {
   const isEonSpeaking =
     voiceStatus === 'speaking' || speakingMessageId !== null || testingVoice;
 
-  type TopNavKey = 'assistant' | 'gmail' | 'sheets' | 'chat' | 'sound';
+  // Screen Wake Lock: automatically keep screen awake while Live Voice session is active
+  useEffect(() => {
+    if (!isVoiceLive) {
+      void releaseScreenWakeLock();
+      return;
+    }
+    void acquireScreenWakeLock();
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void acquireScreenWakeLock();
+      } else {
+        void releaseScreenWakeLock();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      void releaseScreenWakeLock();
+    };
+  }, [isVoiceLive]);
+
+  type TopNavKey = AuthRedirectTarget;
   const activeTopNav: TopNavKey = gmailOpen
     ? 'gmail'
     : plannerOpen
       ? 'sheets'
       : chatOpen
         ? 'chat'
-        : soundOpen
-          ? 'sound'
-          : 'assistant';
+        : roomOpen
+          ? 'room'
+          : radarOpen
+            ? 'explore'
+            : brainOpen
+              ? 'brain'
+              : soundOpen
+                ? 'sound'
+                : 'assistant';
+
+  const isStudioOverlayOpen = !authRouteMode && activeTopNav !== 'assistant';
 
   const topNavItems: Array<{ id: TopNavKey; label: string; icon: React.ReactNode }> = [
-    { id: 'assistant', label: 'Assistant', icon: <Sparkles className="w-4 h-4" /> },
-    { id: 'gmail', label: 'Gmail', icon: <Mail className="w-4 h-4" /> },
-    { id: 'sheets', label: 'Sheets & Tasks', icon: <Table2 className="w-4 h-4" /> },
-    { id: 'chat', label: 'AI Chat', icon: <MessageCircle className="w-4 h-4" /> },
-    { id: 'sound', label: 'Sound', icon: <Music className="w-4 h-4" /> },
+    { id: 'assistant', label: 'Stage', icon: <StageOrbEmblem className="w-4 h-4" /> },
+    { id: 'chat', label: 'Chat', icon: <ChatPulseEmblem className="w-4 h-4" /> },
+    { id: 'gmail', label: 'Gmail', icon: <GmailEnvelopeEmblem className="w-4 h-4" /> },
+    { id: 'sheets', label: 'Planner', icon: <PlannerGridEmblem className="w-4 h-4" /> },
+    { id: 'room', label: 'Room', icon: <RoomMatrixEmblem className="w-4 h-4" /> },
+    { id: 'explore', label: 'Explore', icon: <ExploreCompassEmblem className="w-4 h-4" /> },
+    { id: 'brain', label: 'Brain', icon: <BrainLatticeEmblem className="w-4 h-4" /> },
+    { id: 'sound', label: 'Sound', icon: <SoundWaveEmblem className="w-4 h-4" /> },
+  ];
+
+  const mobilePrimaryNav: Array<{ id: TopNavKey; label: string; icon: React.ReactNode }> = [
+    { id: 'assistant', label: 'Stage', icon: <StageOrbEmblem className="w-[18px] h-[18px]" /> },
+    { id: 'chat', label: 'Chat', icon: <ChatPulseEmblem className="w-[18px] h-[18px]" /> },
+    { id: 'room', label: 'Room', icon: <RoomMatrixEmblem className="w-[18px] h-[18px]" /> },
+    { id: 'sheets', label: 'Planner', icon: <PlannerGridEmblem className="w-[18px] h-[18px]" /> },
+  ];
+
+  const mobileSecondaryNav: Array<{
+    id: TopNavKey;
+    label: string;
+    subtitle: string;
+    icon: React.ReactNode;
+  }> = [
+    { id: 'gmail', label: 'Gmail', subtitle: 'Inbox & replies', icon: <GmailEnvelopeEmblem className="w-4 h-4" /> },
+    { id: 'explore', label: 'Explore', subtitle: 'Web & places', icon: <ExploreCompassEmblem className="w-4 h-4" /> },
+    { id: 'brain', label: 'Brain', subtitle: 'Memory & plans', icon: <BrainLatticeEmblem className="w-4 h-4" /> },
+    { id: 'sound', label: 'Sound', subtitle: 'Ambient tracks', icon: <SoundWaveEmblem className="w-4 h-4" /> },
   ];
 
   const handleSelectTopNav = useCallback((key: TopNavKey) => {
     setAuthRouteMode(null);
     setAccountMenuOpen(false);
-    setRadarOpen(false);
-    setRoomOpen(false);
+    setMobileMoreOpen(false);
     setSelectedNode(null);
     setActivePopover('none');
     setGmailOpen(key === 'gmail');
     setPlannerOpen(key === 'sheets');
     if (key === 'sheets') setPlannerTab('sheets');
     setChatOpen(key === 'chat');
+    setRoomOpen(key === 'room');
+    setRadarOpen(key === 'explore');
+    setBrainOpen(key === 'brain');
     setSoundOpen(key === 'sound');
     pushAppRoute(key);
   }, []);
@@ -2432,6 +2619,7 @@ export default function App() {
     (mode: AuthPageMode, redirectOverride?: AuthRedirectTarget) => {
       const target = redirectOverride ?? activeTopNav;
       setAccountMenuOpen(false);
+      setMobileMoreOpen(false);
       setIntroActive(false);
       setAuthRedirectTarget(target);
       setAuthRouteMode(mode);
@@ -2450,7 +2638,7 @@ export default function App() {
       });
       showToast(
         isNewAccount
-          ? `Account created — Welcome to HELLO EON, ${user.displayName}`
+          ? `Welcome to HELLO EON, ${user.displayName}`
           : `Welcome back, ${user.displayName}`
       );
     },
@@ -2466,10 +2654,18 @@ export default function App() {
         .join('') || 'E'
     : '';
 
+  const isMoreSectionActive =
+    !authRouteMode &&
+    (activeTopNav === 'gmail' ||
+      activeTopNav === 'explore' ||
+      activeTopNav === 'brain' ||
+      activeTopNav === 'sound');
+
   return (
+    <MotionConfig reducedMotion="user">
     <div className="h-[100dvh] w-full flex flex-col bg-[#060609] text-[#F5F3FF] overflow-hidden">
-      {/* Top Bar: Matching Pinkish-Orchid UAI Header + Luminous HELLO EON Logo */}
-      <header className="relative min-h-[3.5rem] sm:min-h-[4rem] shrink-0 px-3.5 sm:px-7 pt-[env(safe-area-inset-top)] uai-header-surface flex items-center justify-between gap-2.5 sm:gap-6 z-40">
+      {/* Top Bar: Obsidian Glass Header + Unified 8-Studio Spring Navigation */}
+      <header className="relative h-[52px] md:h-[60px] shrink-0 px-3 sm:px-5 lg:px-7 pt-[env(safe-area-inset-top)] uai-header-surface flex items-center justify-between gap-2 lg:gap-4 z-40">
         {/* Luminous Pink-Orchid Bottom Hairline Accent */}
         <div
           aria-hidden="true"
@@ -2489,10 +2685,10 @@ export default function App() {
           <HelloEonLogo variant="header" />
         </button>
 
-        {/* Zone 2: Clean Typography Navigation Tabs with Glowing Pink-Orchid Indicator */}
+        {/* Zone 2: Unified 8-Studio Navigation with Spring-Gliding Specular Underline */}
         <nav
-          aria-label="Main features"
-          className="relative z-10 hidden md:flex items-center gap-7 text-sm font-medium h-full"
+          aria-label="Main studios"
+          className="relative z-10 hidden md:flex items-center gap-1 lg:gap-3 xl:gap-5 text-[13px] font-medium h-full overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         >
           {topNavItems.map((item) => {
             const active = !authRouteMode && activeTopNav === item.id;
@@ -2501,17 +2697,17 @@ export default function App() {
                 key={item.id}
                 type="button"
                 onClick={() => handleSelectTopNav(item.id)}
-                className={`relative h-full px-1 inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 ${
+                className={`relative h-full px-2 lg:px-2.5 inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
                   active
                     ? 'text-[#FFF5FC]'
-                    : 'text-[#DECBE9] hover:text-[#F9A8D4]'
+                    : 'text-[#D4C2E3] hover:text-[#F9A8D4]'
                 }`}
               >
                 <span
                   className={
                     active
                       ? 'text-[#F472B6] drop-shadow-[0_0_8px_rgba(244,114,182,0.75)]'
-                      : 'text-[#C9A4DB] transition-colors'
+                      : 'text-[#C29ED6] transition-colors'
                   }
                 >
                   {item.icon}
@@ -2519,11 +2715,15 @@ export default function App() {
                 <span>{item.label}</span>
                 {active && (
                   <>
-                    <span
+                    <motion.span
+                      layoutId="eon-nav-underline"
+                      transition={{ type: 'spring', stiffness: 460, damping: 36 }}
                       aria-hidden="true"
-                      className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-gradient-to-r from-[#F472B6] via-[#E879F9] to-[#A855F7] shadow-[0_0_12px_rgba(244,114,182,0.85)]"
+                      className="pointer-events-none absolute inset-x-1 bottom-0 h-[2px] rounded-full bg-gradient-to-r from-[#F472B6] via-[#E879F9] to-[#A855F7] shadow-[0_0_12px_rgba(244,114,182,0.85)]"
                     />
-                    <span
+                    <motion.span
+                      layoutId="eon-nav-glow"
+                      transition={{ type: 'spring', stiffness: 460, damping: 36 }}
                       aria-hidden="true"
                       className="pointer-events-none absolute inset-x-0 bottom-0 h-7 bg-gradient-to-t from-[#EC4899]/20 to-transparent"
                     />
@@ -2534,8 +2734,9 @@ export default function App() {
           })}
         </nav>
 
-        {/* Zone 3: Account Authentication (Log In / Sign Up or Profile Menu) + Settings */}
+        {/* Zone 3: Install App + Account + Settings */}
         <div className="relative z-10 flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <PWAInstallButton compact />
           {accountUser ? (
             <div className="relative">
               <button
@@ -2687,58 +2888,48 @@ export default function App() {
         </div>
       </header>
 
-      {/* Mobile Compact Icon + Text Tab Strip (Matching Pink-Orchid Tint) */}
-      <div className="relative md:hidden flex items-center justify-start sm:justify-around gap-1 px-2 py-1.5 bg-[rgba(24,10,34,0.94)] border-b border-[rgba(244,114,182,0.28)] text-xs z-20 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-        {topNavItems.map((item) => {
-          const active = !authRouteMode && activeTopNav === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => handleSelectTopNav(item.id)}
-              className={`min-h-[34px] px-2.5 py-1 font-medium inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors touch-manipulation ${
-                active ? 'text-[#F9A8D4]' : 'text-[#D6C2E4] hover:text-[#FFF5FC]'
-              }`}
-            >
-              {item.icon}
-              <span>{item.label}</span>
-            </button>
-          );
-        })}
-      </div>
+      {/* Offline Status Strip (auto-hidden when online) */}
+      <OfflineIndicator />
 
       {/* Full-Width 100% Unobstructed 3D Hologram Universe Stage */}
       <div className="flex-1 min-h-0 flex relative overflow-hidden bg-[#060609]">
         <main className="flex-1 min-w-0 relative h-full">
-          <HologramCanvas
-            preset={activePreset}
-            smartRoom={smartRoom}
-            audioSpectrumRef={audioSpectrumRef}
-            avatarStateRef={avatarStateRef}
-            incomingRipple={incomingRipple}
-            incomingPeerBeacon={incomingPeerBeacon}
-            participants={participants}
-            visualMode={visualMode}
-            settings={settings}
-            customGlbUrl={customGlbUrl}
-            selectedNodeId={selectedNode?.id ?? null}
-            introActive={introActive}
-            skipIntroNonce={skipIntroNonce}
-            replayIntroNonce={replayIntroNonce}
-            cameraActionRef={cameraActionRef}
-            onSelectNode={setSelectedNode}
-            onLodChange={setLodTier}
-            onIdleOrbitInterrupted={() => updateSettings({ idleOrbit: false })}
-            onGlbError={(msg) => {
-              setGlbError(msg);
-              showToast(msg);
-            }}
-            onSpawnRipple={handleSpawnRipple}
-            onLocalCursorMove={handleLocalCursorMove}
-            onIntroProgress={handleIntroProgress}
-            onIntroGreetingCue={handleIntroGreetingCue}
-            onIntroComplete={handleIntroComplete}
-          />
+          <div
+            className={`absolute inset-0 transition-[transform,opacity] duration-300 ease-out will-change-transform ${
+              isStudioOverlayOpen ? 'scale-[0.985] opacity-40 pointer-events-none' : 'scale-100 opacity-100'
+            }`}
+          >
+            <HologramCanvas
+              preset={activePreset}
+              smartRoom={smartRoom}
+              audioSpectrumRef={audioSpectrumRef}
+              avatarStateRef={avatarStateRef}
+              incomingRipple={incomingRipple}
+              incomingPeerBeacon={incomingPeerBeacon}
+              participants={participants}
+              visualMode={visualMode}
+              settings={settings}
+              customGlbUrl={customGlbUrl}
+              selectedNodeId={selectedNode?.id ?? null}
+              introActive={introActive}
+              skipIntroNonce={skipIntroNonce}
+              replayIntroNonce={replayIntroNonce}
+              cameraActionRef={cameraActionRef}
+              onSelectNode={setSelectedNode}
+              onLodChange={setLodTier}
+              onIdleOrbitInterrupted={() => updateSettings({ idleOrbit: false })}
+              onGlbError={(msg) => {
+                setGlbError(msg);
+                showToast(msg);
+              }}
+              onAvatarMorphInfo={setAvatarMorphInfo}
+              onSpawnRipple={handleSpawnRipple}
+              onLocalCursorMove={handleLocalCursorMove}
+              onIntroProgress={handleIntroProgress}
+              onIntroGreetingCue={handleIntroGreetingCue}
+              onIntroComplete={handleIntroComplete}
+            />
+          </div>
 
           {/* Subtle Architectural Grid & Animated Pinkish-Violet Chromatic Atmosphere (non-interactive, center unobstructed) */}
           <div
@@ -2818,84 +3009,153 @@ export default function App() {
             />
           )}
 
-          {/* Full-Page Gmail Command Center */}
-          {gmailOpen && !authRouteMode && (
-            <GmailPage
-              user={googleUser}
-              googleConnected={googleConnected}
-              authLoading={authLoading}
-              syncing={gmailSyncing}
-              error={workspaceError}
-              messages={gmailMessages}
-              onSignIn={async () => {
-                try {
-                  await handleGoogleSignIn();
-                } catch {
-                  // surfaced via workspaceError
-                }
-              }}
-              onSignOut={handleGoogleSignOut}
-              onRefresh={refreshGmailMessages}
-              onStageMutation={handleStageMutation}
-              onAskEonAboutEmail={(prompt) => {
-                handleSelectTopNav('chat');
-                setChatMode('companion');
-                void sendChatRequest(prompt, 'companion');
-              }}
-              onBackToStage={() => handleSelectTopNav('assistant')}
-            />
-          )}
+          {/* GPU-Composited Studio Transitions */}
+          <AnimatePresence mode="wait">
+            {/* Full-Page Gmail Command Center */}
+            {gmailOpen && !authRouteMode && (
+              <motion.div
+                key="studio-gmail"
+                initial={{ opacity: 0, y: 12 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: 8 }}
+                transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+                className="absolute inset-0 z-30"
+              >
+                <GmailPage
+                  user={googleUser}
+                  googleConnected={googleConnected}
+                  authLoading={authLoading}
+                  syncing={gmailSyncing}
+                  error={workspaceError}
+                  messages={gmailMessages}
+                  onSignIn={async () => {
+                    try {
+                      await handleGoogleSignIn();
+                    } catch {
+                      // surfaced via workspaceError
+                    }
+                  }}
+                  onSignOut={handleGoogleSignOut}
+                  onRefresh={refreshGmailMessages}
+                  onStageMutation={handleStageMutation}
+                  onAskEonAboutEmail={(prompt) => {
+                    handleSelectTopNav('chat');
+                    setChatMode('companion');
+                    void sendChatRequest(prompt, 'companion');
+                  }}
+                  onBackToStage={() => handleSelectTopNav('assistant')}
+                />
+              </motion.div>
+            )}
 
-          {/* Full-Page Google Sheets, Daily Tasks & Calendar Studio */}
-          {plannerOpen && !authRouteMode && (
-            <PlannerPanel
-              user={googleUser}
-              googleConnected={googleConnected}
-              authLoading={authLoading}
-              syncing={workspaceSyncing}
-              error={workspaceError}
-              initialTab={plannerTab}
-              spreadsheetId={spreadsheetId}
-              spreadsheetUrl={spreadsheetUrl}
-              spreadsheetTitle={spreadsheetTitle}
-              sheetRows={sheetRows}
-              events={events}
-              tasks={tasks}
-              onSignIn={async () => {
-                try {
-                  await handleGoogleSignIn();
-                } catch {
-                  // surfaced via workspaceError
-                }
-              }}
-              onSignOut={handleGoogleSignOut}
-              onRefresh={() => syncGoogleWorkspaceData()}
-              onConnectExistingSheet={handleConnectExistingSheet}
-              onStageMutation={handleStageMutation}
-              onClose={() => handleSelectTopNav('assistant')}
-            />
-          )}
+            {/* Full-Page Google Sheets, Daily Tasks & Calendar Studio */}
+            {plannerOpen && !authRouteMode && (
+              <motion.div
+                key="studio-planner"
+                initial={{ opacity: 0, y: 12 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: 8 }}
+                transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+                className="absolute inset-0 z-30"
+              >
+                <PlannerPanel
+                  user={googleUser}
+                  googleConnected={googleConnected}
+                  authLoading={authLoading}
+                  syncing={workspaceSyncing}
+                  error={workspaceError}
+                  initialTab={plannerTab}
+                  spreadsheetId={spreadsheetId}
+                  spreadsheetUrl={spreadsheetUrl}
+                  spreadsheetTitle={spreadsheetTitle}
+                  sheetRows={sheetRows}
+                  events={events}
+                  tasks={tasks}
+                  onSignIn={async () => {
+                    try {
+                      await handleGoogleSignIn();
+                    } catch {
+                      // surfaced via workspaceError
+                    }
+                  }}
+                  onSignOut={handleGoogleSignOut}
+                  onRefresh={() => syncGoogleWorkspaceData()}
+                  onConnectExistingSheet={handleConnectExistingSheet}
+                  onStageMutation={handleStageMutation}
+                  onClose={() => handleSelectTopNav('assistant')}
+                />
+              </motion.div>
+            )}
 
-          {/* Live Radar (Real-Time Web Search & Places Grounding) Panel */}
-          {radarOpen && !authRouteMode && (
-            <ExplorePanel
-              googleConnected={googleConnected}
-              onStageMutation={handleStageMutation}
-              onClose={() => setRadarOpen(false)}
-            />
-          )}
+            {/* Full-Page Live Explore Studio */}
+            {radarOpen && !authRouteMode && (
+              <motion.div
+                key="studio-explore"
+                initial={{ opacity: 0, y: 12 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: 8 }}
+                transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+                className="absolute inset-0 z-30"
+              >
+                <ExplorePanel
+                  googleConnected={googleConnected}
+                  onStageMutation={handleStageMutation}
+                  onClose={() => handleSelectTopNav('assistant')}
+                />
+              </motion.div>
+            )}
 
-          {/* Ambient Core (Smart Room Hardware & Spatial Lighting Sync) Drawer */}
-          {roomOpen && !authRouteMode && (
-            <SmartRoomSidebar
-              smartRoom={smartRoom}
-              routines={routines}
-              onUpdateSmartRoom={handleUpdateSmartRoom}
-              onRunRoutine={handleRunRoutine}
-              mobileOpen
-              onCloseMobile={() => setRoomOpen(false)}
-            />
-          )}
+            {/* Full-Page Smart Room & Device Bridge Studio */}
+            {roomOpen && !authRouteMode && (
+              <motion.div
+                key="studio-room"
+                initial={{ opacity: 0, y: 12 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: 8 }}
+                transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+                className="absolute inset-0 z-30"
+              >
+                <SmartRoomSidebar
+                  smartRoom={smartRoom}
+                  routines={routines}
+                  bridgeConfig={bridgeConfig}
+                  onUpdateBridgeConfig={setBridgeConfig}
+                  onUpdateSmartRoom={handleUpdateSmartRoom}
+                  onRunRoutine={handleRunRoutine}
+                  onOpenSkills={() => setSkillsOpen(true)}
+                  onBackToStage={() => handleSelectTopNav('assistant')}
+                  onNotify={showToast}
+                />
+              </motion.div>
+            )}
+
+            {/* Full-Page Adaptive Brain Studio */}
+            {brainOpen && !authRouteMode && (
+              <motion.div
+                key="studio-brain"
+                initial={{ opacity: 0, y: 12 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: 8 }}
+                transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+                className="absolute inset-0 z-30"
+              >
+                <AdaptiveBrainPanel
+                  preferences={preferences}
+                  habits={habits}
+                  routines={routines}
+                  smartRoom={smartRoom}
+                  events={events}
+                  tasks={tasks}
+                  onAddPreference={handleAddPreference}
+                  onDeletePreference={handleDeletePreference}
+                  onSaveSuggestedRoutine={handleSaveSuggestedRoutine}
+                  onRunRoutine={handleRunRoutine}
+                  onDeleteRoutine={handleDeleteRoutine}
+                  onClose={() => handleSelectTopNav('assistant')}
+                />
+              </motion.div>
+            )}
+          </AnimatePresence>
 
           {/* Full-Page AI Chat & Pulse Format Studio */}
           <ChatDrawer
@@ -3103,6 +3363,7 @@ export default function App() {
         settings={settings}
         customGlbName={customGlbName}
         glbError={glbError}
+        avatarMorphInfo={avatarMorphInfo}
         isTestingVoice={testingVoice}
         onClose={() => setSettingsOpen(false)}
         onUpdateSettings={updateSettings}
@@ -3116,6 +3377,129 @@ export default function App() {
         onUploadGlb={handleUploadGlb}
         onResetGlb={handleResetGlb}
       />
+
+      {/* Embedded Web Skills Portal */}
+      <SkillsPortalModal open={skillsOpen} onClose={() => setSkillsOpen(false)} />
+
+      {/* Mobile Fixed Thumb-Zone Bottom Tab Dock (Stage, Chat, Room, Planner, More) */}
+      {!authRouteMode && (
+        <nav
+          aria-label="Mobile navigation"
+          className="md:hidden fixed bottom-0 inset-x-0 z-40 obsidian-mobile-dock"
+        >
+          <div className="grid grid-cols-5 h-[56px] px-1">
+            {mobilePrimaryNav.map((item) => {
+              const active = activeTopNav === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => handleSelectTopNav(item.id)}
+                  className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors touch-manipulation whitespace-nowrap ${
+                    active ? 'text-[#F9A8D4]' : 'text-[#A99EC0]'
+                  }`}
+                >
+                  <span className={active ? 'text-[#F472B6]' : 'text-[#9B95B3]'}>
+                    {item.icon}
+                  </span>
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+
+            <button
+              type="button"
+              onClick={() => setMobileMoreOpen((v) => !v)}
+              aria-expanded={mobileMoreOpen}
+              className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors touch-manipulation whitespace-nowrap ${
+                mobileMoreOpen || isMoreSectionActive ? 'text-[#F9A8D4]' : 'text-[#A99EC0]'
+              }`}
+            >
+              <MoreHorizontal className="w-[18px] h-[18px]" />
+              <span>More</span>
+            </button>
+          </div>
+        </nav>
+      )}
+
+      {/* Mobile "More" Bottom Sheet (Gmail, Explore, Brain, Sound, Web Skills) */}
+      <AnimatePresence>
+        {mobileMoreOpen && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.16 }}
+            className="md:hidden fixed inset-0 z-50 bg-black/72 flex items-end"
+            onClick={() => setMobileMoreOpen(false)}
+          >
+            <motion.div
+              initial={{ y: '100%' }}
+              animate={{ y: 0 }}
+              exit={{ y: '100%' }}
+              transition={{ type: 'spring', stiffness: 420, damping: 38 }}
+              className="w-full rounded-t-3xl obsidian-card p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] space-y-4"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between">
+                <h2 className="font-display text-sm font-semibold text-[#FFF5FC]">
+                  More Studios
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => setMobileMoreOpen(false)}
+                  aria-label="Close studios menu"
+                  className="w-9 h-9 rounded-xl bg-white/5 text-[#C7C3D8] flex items-center justify-center"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                {mobileSecondaryNav.map((item) => {
+                  const active = activeTopNav === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => handleSelectTopNav(item.id)}
+                      className={`min-h-[60px] p-3 rounded-2xl border text-left flex items-center gap-3 transition-colors touch-manipulation ${
+                        active
+                          ? 'bg-[#D946EF]/18 border-[#F472B6]/55 text-[#FFF5FC]'
+                          : 'bg-white/4 border-white/10 text-[#E5E0F5]'
+                      }`}
+                    >
+                      <span className="w-9 h-9 rounded-xl bg-[#D946EF]/15 border border-[#F472B6]/35 text-[#F472B6] flex items-center justify-center shrink-0">
+                        {item.icon}
+                      </span>
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold truncate">{item.label}</p>
+                        <p className="text-[11px] text-[#9B95B3] truncate">{item.subtitle}</p>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMoreOpen(false);
+                  setSkillsOpen(true);
+                }}
+                className="w-full min-h-[48px] px-4 rounded-2xl bg-[rgba(54,18,64,0.68)] border border-[rgba(244,114,182,0.4)] text-xs font-semibold text-[#FFF5FC] flex items-center justify-between touch-manipulation"
+              >
+                <span className="flex items-center gap-2.5">
+                  <SkillsPortalEmblem className="w-4 h-4 text-[#F472B6]" />
+                  <span>Web Skills Portal</span>
+                </span>
+                <span className="text-[11px] text-[#F9A8D4]">Launch</span>
+              </button>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
+    </MotionConfig>
   );
 }

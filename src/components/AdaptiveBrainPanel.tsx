@@ -1,11 +1,12 @@
 import React, { useState } from 'react';
 import {
-  Brain,
+  Activity,
+  ArrowLeft,
   Clock,
+  Loader2,
   Plus,
   Sparkles,
   Trash2,
-  X,
 } from 'lucide-react';
 import type {
   AdaptiveAnalysisResult,
@@ -13,47 +14,55 @@ import type {
   CalendarEventItem,
   HabitEvent,
   LearnedRoutine,
+  SmartRoomState,
   TaskItem,
 } from '../types/eon';
+import { BrainLatticeEmblem } from './StudioEmblems';
 
 interface AdaptiveBrainPanelProps {
   preferences: AdaptivePreference[];
   habits: HabitEvent[];
   routines: LearnedRoutine[];
-  tasks: TaskItem[];
+  smartRoom: SmartRoomState;
   events: CalendarEventItem[];
-  onAddPreference: (
-    key: string,
-    value: string,
-    category: AdaptivePreference['category']
-  ) => Promise<void>;
+  tasks: TaskItem[];
+  onAddPreference: (key: string, value: string, category: AdaptivePreference['category']) => Promise<void>;
   onDeletePreference: (id: string) => Promise<void>;
-  onSaveRoutine: (routine: Omit<LearnedRoutine, 'id' | 'runCount'>) => Promise<void>;
+  onSaveSuggestedRoutine: (
+    routine: AdaptiveAnalysisResult['suggestedRoutines'][number]
+  ) => Promise<void>;
+  onRunRoutine: (routine: LearnedRoutine) => void;
+  onDeleteRoutine: (id: string) => Promise<void>;
   onClose: () => void;
 }
 
 export const AdaptiveBrainPanel: React.FC<AdaptiveBrainPanelProps> = ({
   preferences,
   habits,
-  tasks,
+  routines,
+  smartRoom,
   events,
+  tasks,
   onAddPreference,
   onDeletePreference,
-  onSaveRoutine,
+  onSaveSuggestedRoutine,
+  onRunRoutine,
+  onDeleteRoutine,
   onClose,
 }) => {
-  const [goalPrompt, setGoalPrompt] = useState('');
+  const [goal, setGoal] = useState(
+    'Plan a focused day with smart lighting, climate, and calm transitions.'
+  );
   const [analyzing, setAnalyzing] = useState(false);
   const [analysis, setAnalysis] = useState<AdaptiveAnalysisResult | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [savedRoutineNames, setSavedRoutineNames] = useState<Set<string>>(new Set());
 
   const [prefKey, setPrefKey] = useState('');
-  const [prefVal, setPrefVal] = useState('');
-  const [prefCat, setPrefCat] = useState<AdaptivePreference['category']>('room');
+  const [prefValue, setPrefValue] = useState('');
+  const [prefCategory, setPrefCategory] = useState<AdaptivePreference['category']>('vibe');
+  const [savingPref, setSavingPref] = useState(false);
 
-  const handleRunHighThinking = async (e?: React.FormEvent) => {
-    e?.preventDefault();
+  const handleAnalyze = async () => {
     setAnalyzing(true);
     setError(null);
     try {
@@ -61,318 +70,364 @@ export const AdaptiveBrainPanel: React.FC<AdaptiveBrainPanelProps> = ({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          prompt: goalPrompt.trim() || undefined,
-          tasks,
-          events,
+          goal: goal.trim(),
+          events: events.slice(0, 10),
+          tasks: tasks.slice(0, 12),
+          smartRoom,
         }),
       });
-      const data = (await resp.json()) as { analysis?: AdaptiveAnalysisResult; error?: string };
+      const data = (await resp.json()) as {
+        analysis?: AdaptiveAnalysisResult;
+        error?: string;
+      };
       if (!resp.ok || !data.analysis) {
-        throw new Error(data.error || 'High Thinking analysis failed.');
+        throw new Error(data.error || 'Could not generate adaptive plan.');
       }
       setAnalysis(data.analysis);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to analyze habits.');
+      setError(err instanceof Error ? err.message : 'Deep thinking failed.');
     } finally {
       setAnalyzing(false);
     }
   };
 
-  const handleAdoptSuggestedRoutine = async (
-    s: AdaptiveAnalysisResult['suggestedRoutines'][number]
-  ) => {
-    await onSaveRoutine({
-      name: s.name,
-      triggerPhrase: s.triggerPhrase,
-      description: s.description,
-      devicePatch: {
-        ...(typeof s.acTempC === 'number' || typeof s.acOn === 'boolean'
-          ? {
-              ac: {
-                on: s.acOn ?? true,
-                tempC: s.acTempC ?? 22,
-                mode: 'cool',
-              },
-            }
-          : {}),
-        ...(typeof s.projectorOn === 'boolean'
-          ? {
-              projector: {
-                on: s.projectorOn,
-                source: 'Cast',
-                ambientSync: true,
-              },
-            }
-          : {}),
-        bulbs: {
-          on: true,
-          brightness: 72,
-          colorHex: s.bulbColorHex || '#22D3EE',
-          sceneName: s.name,
-        },
-      },
-      focusNote: s.focusNote,
-      isAiSuggested: true,
-    });
-    setSavedRoutineNames((prev) => new Set(prev).add(s.name));
-  };
-
-  const handlePrefSubmit = async (e: React.FormEvent) => {
+  const handleAddPref = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!prefKey.trim() || !prefVal.trim()) return;
-    await onAddPreference(prefKey.trim(), prefVal.trim(), prefCat);
-    setPrefKey('');
-    setPrefVal('');
+    if (!prefKey.trim() || !prefValue.trim()) return;
+    setSavingPref(true);
+    try {
+      await onAddPreference(prefKey.trim(), prefValue.trim(), prefCategory);
+      setPrefKey('');
+      setPrefValue('');
+    } finally {
+      setSavingPref(false);
+    }
   };
 
   return (
-    <div className="absolute inset-y-4 left-4 z-30 w-[calc(100%-2rem)] max-w-[580px] rounded-xl bg-[#0C0E18] border border-[#22D3EE]/30 shadow-2xl flex flex-col overflow-hidden">
-      {/* Header */}
-      <div className="px-5 py-4 border-b border-white/10 flex items-center justify-between gap-3">
-        <div>
-          <h2 className="font-display text-lg font-semibold text-[#F2F5FA] flex items-center gap-2">
-            <Brain className="w-5 h-5 text-[#22D3EE]" />
-            EON Adaptive Cortex
-          </h2>
-          <p className="text-xs text-[#8E9BB2]">
-            Persistent habit memory · High Thinking schedule & routine synthesizer
-          </p>
+    <section
+      aria-label="Adaptive Brain Studio"
+      className="absolute inset-0 z-30 obsidian-studio flex flex-col overflow-hidden"
+    >
+      {/* Top Studio Header */}
+      <div className="shrink-0 px-4 sm:px-6 lg:px-8 py-4 border-b border-[rgba(217,70,239,0.2)] bg-[rgba(12,10,20,0.88)]">
+        <div className="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={onClose}
+              className="min-h-[40px] px-3 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-medium text-[#E5E0F5] flex items-center gap-1.5 whitespace-nowrap shrink-0 touch-manipulation transition-colors"
+            >
+              <ArrowLeft className="w-3.5 h-3.5 text-[#F472B6]" />
+              <span>Stage</span>
+            </button>
+
+            <div className="w-9 h-9 rounded-xl bg-[#D946EF]/15 border border-[#F472B6]/35 flex items-center justify-center text-[#F472B6] shrink-0">
+              <BrainLatticeEmblem className="w-4 h-4" />
+            </div>
+
+            <div className="min-w-0">
+              <h1 className="font-display text-base sm:text-lg font-semibold text-[#FFF5FC] truncate">
+                Adaptive Brain
+              </h1>
+              <p className="text-xs text-[#B5AFC9] font-mono-tabular truncate">
+                {preferences.length} traits · {routines.length} routines · {habits.length} signals
+              </p>
+            </div>
+          </div>
         </div>
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Close Adaptive Brain"
-          className="p-1.5 rounded-md text-[#8E9BB2] hover:text-[#F2F5FA] hover:bg-[#141827]"
-        >
-          <X className="w-4 h-4" />
-        </button>
       </div>
 
-      <div className="flex-1 overflow-y-auto custom-scroll p-5 space-y-5">
-        {/* Deep Thinking Routine & Day Optimizer */}
-        <form
-          onSubmit={handleRunHighThinking}
-          className="p-4 rounded-lg bg-[#141827] border border-white/10 space-y-3"
-        >
-          <div className="flex items-center justify-between">
-            <div className="text-sm font-semibold text-[#F2F5FA]">
-              Deep Thinking Schedule & Routine Optimizer
-            </div>
-            <span className="text-[11px] text-[#22D3EE] font-mono-tabular">Thinking: High</span>
-          </div>
-          <textarea
-            rows={2}
-            value={goalPrompt}
-            onChange={(e) => setGoalPrompt(e.target.value)}
-            placeholder="Optional focus (e.g. 'Optimize my evening around deep research and a calm wind-down, and propose two voice routines')..."
-            className="w-full p-2.5 rounded-md bg-[#0C0E18] border border-white/12 text-xs text-[#F2F5FA] placeholder:text-[#8E9BB2]/70 focus:outline-none focus:border-[#22D3EE]"
-          />
-          <button
-            type="submit"
-            disabled={analyzing}
-            className="w-full h-9 rounded-lg bg-[#22D3EE] hover:bg-[#67E8F9] disabled:opacity-60 text-[#05060B] text-xs font-semibold flex items-center justify-center gap-2 transition-colors"
-          >
-            <Sparkles className="w-4 h-4" />
-            {analyzing
-              ? 'Synthesizing Your Habits & Schedule...'
-              : 'Analyze Habits & Generate Routines'}
-          </button>
-          {error && <p className="text-xs text-[#E040A0]">{error}</p>}
-        </form>
+      {/* Scrollable Body */}
+      <div className="flex-1 min-h-0 overflow-y-auto custom-scroll px-4 sm:px-6 lg:px-8 py-6 pb-24 md:pb-8">
+        <div className="max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-5">
+          {/* Left 7 Cols: Deep Day Optimizer & Active Routines */}
+          <div className="lg:col-span-7 space-y-5">
+            <div className="rounded-2xl obsidian-card p-5 space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Sparkles className="w-4 h-4 text-[#F472B6]" />
+                  <h2 className="font-display text-sm font-semibold text-[#FFF5FC]">
+                    Deep Day Optimizer
+                  </h2>
+                </div>
+                <span className="text-xs text-[#9B95B3] font-mono-tabular">
+                  {events.length} events · {tasks.length} tasks
+                </span>
+              </div>
 
-        {/* High Thinking Results */}
-        {analysis && (
-          <div className="space-y-4">
-            <div className="p-4 rounded-lg bg-[#101424] border border-[#22D3EE]/35 space-y-2">
-              <div className="text-xs font-semibold text-[#22D3EE]">EON Synthesis Brief</div>
-              <p className="text-sm text-[#F2F5FA] leading-relaxed">{analysis.summary}</p>
-            </div>
+              <textarea
+                rows={2}
+                value={goal}
+                onChange={(e) => setGoal(e.target.value)}
+                placeholder="Describe your goal for today..."
+                className="w-full rounded-xl bg-[#0A0912] border border-white/12 focus:border-[#F472B6]/60 px-3.5 py-2.5 text-sm text-[#FFF5FC] placeholder-[#7F7896] outline-none resize-none"
+              />
 
-            {analysis.dayPlan?.length > 0 && (
-              <div className="space-y-2">
-                <h3 className="text-xs font-semibold text-[#F2F5FA]">Adaptive Day Plan</h3>
-                <div className="space-y-2">
-                  {analysis.dayPlan.map((block, idx) => (
-                    <div
-                      key={idx}
-                      className="p-3 rounded-lg bg-[#141827] border border-white/10 space-y-1"
-                    >
-                      <div className="text-xs font-mono-tabular text-[#22D3EE]">
-                        {block.timeWindow}
+              <div className="flex items-center justify-between gap-3">
+                <p className="text-xs text-[#9B95B3]">
+                  Synthesizes your habits, calendar, tasks, and room state
+                </p>
+                <button
+                  type="button"
+                  onClick={() => void handleAnalyze()}
+                  disabled={analyzing || !goal.trim()}
+                  className="min-h-[42px] px-4 rounded-xl uai-btn-primary text-xs font-semibold flex items-center gap-2 whitespace-nowrap shrink-0 disabled:opacity-45 touch-manipulation"
+                >
+                  {analyzing ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Sparkles className="w-4 h-4" />
+                  )}
+                  <span>{analyzing ? 'Thinking...' : 'Generate Plan'}</span>
+                </button>
+              </div>
+
+              {error && <p className="text-xs text-[#FDA4AF]">{error}</p>}
+
+              {analysis && (
+                <div className="pt-3 border-t border-white/10 space-y-4">
+                  <p className="text-sm text-[#EDE9FE] leading-relaxed">{analysis.summary}</p>
+
+                  {analysis.dayPlan.length > 0 && (
+                    <div className="space-y-2">
+                      <h3 className="text-xs font-semibold uppercase tracking-wider text-[#F9A8D4]">
+                        Recommended Flow
+                      </h3>
+                      <div className="space-y-2">
+                        {analysis.dayPlan.map((block, idx) => (
+                          <div
+                            key={`${block.timeWindow}-${idx}`}
+                            className="rounded-xl bg-white/4 border border-white/8 px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-1.5"
+                          >
+                            <div>
+                              <p className="text-xs font-semibold text-[#FFF5FC]">{block.focus}</p>
+                              <p className="text-[11px] text-[#B5AFC9]">{block.roomSuggestion}</p>
+                            </div>
+                            <span className="text-[11px] font-mono-tabular text-[#F9A8D4] shrink-0">
+                              {block.timeWindow}
+                            </span>
+                          </div>
+                        ))}
                       </div>
-                      <div className="text-sm font-medium text-[#F2F5FA]">{block.focus}</div>
-                      <div className="text-xs text-[#8E9BB2]">{block.roomSuggestion}</div>
+                    </div>
+                  )}
+
+                  {analysis.suggestedRoutines.length > 0 && (
+                    <div className="space-y-2">
+                      <h3 className="text-xs font-semibold uppercase tracking-wider text-[#F9A8D4]">
+                        Suggested Routines
+                      </h3>
+                      <div className="space-y-2">
+                        {analysis.suggestedRoutines.map((sr, idx) => (
+                          <div
+                            key={`${sr.name}-${idx}`}
+                            className="rounded-xl bg-[#D946EF]/10 border border-[#F472B6]/30 p-3.5 flex items-center justify-between gap-3"
+                          >
+                            <div className="min-w-0">
+                              <p className="text-xs font-semibold text-[#FFF5FC] truncate">
+                                {sr.name}
+                              </p>
+                              <p className="text-[11px] text-[#D6CBE6] truncate">
+                                “{sr.triggerPhrase}” · {sr.description}
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => void onSaveSuggestedRoutine(sr)}
+                              className="min-h-[36px] px-3 rounded-lg uai-btn-primary text-xs font-semibold whitespace-nowrap shrink-0 touch-manipulation"
+                            >
+                              Save Routine
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Saved Routines List */}
+            <div className="rounded-2xl obsidian-card p-5 space-y-3.5">
+              <div className="flex items-center justify-between">
+                <h2 className="font-display text-sm font-semibold text-[#FFF5FC]">
+                  Saved Routines
+                </h2>
+                <span className="text-xs text-[#9B95B3] font-mono-tabular">
+                  {routines.length} total
+                </span>
+              </div>
+
+              {routines.length === 0 ? (
+                <p className="text-xs text-[#9B95B3]">
+                  Run the optimizer above to create personalized routines.
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {routines.map((routine) => (
+                    <div
+                      key={routine.id}
+                      className="rounded-xl bg-white/4 border border-white/8 px-3.5 py-3 flex items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-[#FFF5FC] truncate">
+                          {routine.name}
+                        </p>
+                        <p className="text-[11px] text-[#B5AFC9] truncate">
+                          “{routine.triggerPhrase}” · {routine.runCount} runs
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => onRunRoutine(routine)}
+                          className="min-h-[34px] px-3 rounded-lg bg-[#D946EF]/18 hover:bg-[#D946EF]/28 border border-[#F472B6]/40 text-xs font-medium text-[#FCE7F3] whitespace-nowrap touch-manipulation"
+                        >
+                          Run
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void onDeleteRoutine(routine.id)}
+                          aria-label={`Delete ${routine.name}`}
+                          className="w-8 h-8 rounded-lg hover:bg-[#F43F5E]/15 text-[#9B95B3] hover:text-[#FDA4AF] flex items-center justify-center transition-colors"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </div>
                   ))}
                 </div>
-              </div>
-            )}
+              )}
+            </div>
+          </div>
 
-            {analysis.suggestedRoutines?.length > 0 && (
-              <div className="space-y-2">
-                <h3 className="text-xs font-semibold text-[#F2F5FA]">Proposed Voice Routines</h3>
-                <div className="space-y-2.5">
-                  {analysis.suggestedRoutines.map((r, idx) => {
-                    const adopted = savedRoutineNames.has(r.name);
-                    return (
-                      <div
-                        key={idx}
-                        className="p-3.5 rounded-lg bg-[#141827] border border-white/12 space-y-2"
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <div>
-                            <div className="text-sm font-semibold text-[#F2F5FA]">{r.name}</div>
-                            <div className="text-xs text-[#E040A0] font-mono-tabular">
-                              "{r.triggerPhrase}"
-                            </div>
-                          </div>
-                          <button
-                            type="button"
-                            disabled={adopted}
-                            onClick={() => handleAdoptSuggestedRoutine(r)}
-                            className={`px-3 py-1.5 rounded-md text-xs font-semibold whitespace-nowrap shrink-0 ${
-                              adopted
-                                ? 'bg-[#172038] text-[#22D3EE]'
-                                : 'bg-[#8B5CF6] hover:bg-[#7C3AED] text-white'
-                            }`}
-                          >
-                            {adopted ? 'Added to Deck' : 'Save Routine'}
-                          </button>
-                        </div>
-                        <p className="text-xs text-[#8E9BB2]">{r.description}</p>
-                      </div>
-                    );
-                  })}
+          {/* Right 5 Cols: Learned Memory & Observed Signals */}
+          <div className="lg:col-span-5 space-y-5">
+            {/* Learned Memory Preferences */}
+            <div className="rounded-2xl obsidian-card p-5 space-y-4">
+              <h2 className="font-display text-sm font-semibold text-[#FFF5FC]">
+                Learned Memory
+              </h2>
+
+              <form onSubmit={(e) => void handleAddPref(e)} className="space-y-2.5">
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    type="text"
+                    value={prefKey}
+                    onChange={(e) => setPrefKey(e.target.value)}
+                    placeholder="Trait (e.g. Evening AC)"
+                    className="min-h-[38px] px-3 rounded-xl bg-[#0A0912] border border-white/12 focus:border-[#F472B6]/60 text-xs text-[#FFF5FC] placeholder-[#7F7896] outline-none"
+                  />
+                  <select
+                    value={prefCategory}
+                    onChange={(e) =>
+                      setPrefCategory(e.target.value as AdaptivePreference['category'])
+                    }
+                    aria-label="Preference category"
+                    className="min-h-[38px] px-2.5 rounded-xl bg-[#0A0912] border border-white/12 text-xs text-[#E5E0F5] outline-none"
+                  >
+                    <option value="vibe">Vibe</option>
+                    <option value="room">Room</option>
+                    <option value="schedule">Schedule</option>
+                    <option value="voice">Voice</option>
+                  </select>
                 </div>
-              </div>
-            )}
 
-            {analysis.learnedInsights?.length > 0 && (
-              <div className="space-y-2">
-                <h3 className="text-xs font-semibold text-[#F2F5FA]">New Patterns Detected</h3>
-                <div className="space-y-1.5">
-                  {analysis.learnedInsights.map((ins, idx) => (
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={prefValue}
+                    onChange={(e) => setPrefValue(e.target.value)}
+                    placeholder="Preference detail (e.g. 22°C eco after 9pm)"
+                    className="flex-1 min-h-[38px] px-3 rounded-xl bg-[#0A0912] border border-white/12 focus:border-[#F472B6]/60 text-xs text-[#FFF5FC] placeholder-[#7F7896] outline-none"
+                  />
+                  <button
+                    type="submit"
+                    disabled={savingPref || !prefKey.trim() || !prefValue.trim()}
+                    className="min-h-[38px] px-3 rounded-xl uai-btn-primary text-xs font-semibold flex items-center gap-1 whitespace-nowrap shrink-0 disabled:opacity-45 touch-manipulation"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Save</span>
+                  </button>
+                </div>
+              </form>
+
+              <div className="space-y-2 max-h-64 overflow-y-auto custom-scroll pr-1">
+                {preferences.length === 0 ? (
+                  <p className="text-xs text-[#9B95B3]">
+                    No stored traits yet. Add a preference or tell EON in Chat.
+                  </p>
+                ) : (
+                  preferences.map((pref) => (
                     <div
-                      key={idx}
-                      className="p-2.5 rounded-lg bg-[#141827] border border-white/10 flex items-center justify-between gap-2"
+                      key={pref.id}
+                      className="rounded-xl bg-white/4 border border-white/8 px-3 py-2.5 flex items-center justify-between gap-2"
                     >
-                      <div className="text-xs">
-                        <span className="font-semibold text-[#F2F5FA]">{ins.key}:</span>{' '}
-                        <span className="text-[#8E9BB2]">{ins.value}</span>
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-[#FFF5FC] truncate">
+                          {pref.key}
+                          <span className="text-[#9B95B3] font-normal"> · {pref.category}</span>
+                        </p>
+                        <p className="text-[11px] text-[#C7C3D8] truncate">{pref.value}</p>
                       </div>
                       <button
                         type="button"
-                        onClick={() => onAddPreference(ins.key, ins.value, ins.category || 'vibe')}
-                        className="text-xs text-[#22D3EE] hover:underline whitespace-nowrap shrink-0"
+                        onClick={() => void onDeletePreference(pref.id)}
+                        aria-label={`Remove ${pref.key}`}
+                        className="w-7 h-7 rounded-lg hover:bg-[#F43F5E]/15 text-[#9B95B3] hover:text-[#FDA4AF] flex items-center justify-center shrink-0"
                       >
-                        Remember
+                        <Trash2 className="w-3.5 h-3.5" />
                       </button>
                     </div>
-                  ))}
-                </div>
+                  ))
+                )}
               </div>
-            )}
-          </div>
-        )}
+            </div>
 
-        {/* Learned Preferences Memory */}
-        <section className="space-y-2.5 pt-2 border-t border-white/10">
-          <div className="flex items-center justify-between">
-            <h3 className="text-xs font-semibold text-[#F2F5FA]">Learned Memory</h3>
-            <span className="text-xs text-[#8E9BB2] font-mono-tabular">
-              {preferences.length} traits
-            </span>
-          </div>
-
-          <form onSubmit={handlePrefSubmit} className="flex items-center gap-2">
-            <input
-              type="text"
-              value={prefKey}
-              onChange={(e) => setPrefKey(e.target.value)}
-              placeholder="Trait (e.g. Study Temp)"
-              className="w-36 h-8 px-2.5 rounded-md bg-[#141827] border border-white/12 text-xs text-[#F2F5FA]"
-            />
-            <input
-              type="text"
-              value={prefVal}
-              onChange={(e) => setPrefVal(e.target.value)}
-              placeholder="Preference value..."
-              className="flex-1 min-w-0 h-8 px-2.5 rounded-md bg-[#141827] border border-white/12 text-xs text-[#F2F5FA]"
-            />
-            <select
-              value={prefCat}
-              onChange={(e) => setPrefCat(e.target.value as AdaptivePreference['category'])}
-              className="h-8 px-2 rounded-md bg-[#141827] border border-white/12 text-xs text-[#F2F5FA]"
-            >
-              <option value="room">Room</option>
-              <option value="schedule">Schedule</option>
-              <option value="vibe">Vibe</option>
-              <option value="voice">Voice</option>
-            </select>
-            <button
-              type="submit"
-              disabled={!prefKey.trim() || !prefVal.trim()}
-              className="h-8 px-2.5 rounded-md bg-[#8B5CF6] disabled:opacity-50 text-white text-xs font-medium"
-            >
-              <Plus className="w-3.5 h-3.5" />
-            </button>
-          </form>
-
-          <div className="space-y-1.5">
-            {preferences.map((pref) => (
-              <div
-                key={pref.id}
-                className="p-2.5 rounded-lg bg-[#141827] border border-white/10 flex items-center justify-between gap-2"
-              >
-                <div className="min-w-0">
-                  <div className="text-xs font-medium text-[#F2F5FA]">
-                    {pref.key} <span className="text-[#8E9BB2]">· {pref.category}</span>
-                  </div>
-                  <div className="text-xs text-[#8E9BB2] truncate">{pref.value}</div>
+            {/* Observed Activity Log */}
+            <div className="rounded-2xl obsidian-card p-5 space-y-3">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <Activity className="w-4 h-4 text-[#E879F9]" />
+                  <h2 className="font-display text-sm font-semibold text-[#FFF5FC]">
+                    Recent Activity
+                  </h2>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => onDeletePreference(pref.id)}
-                  aria-label={`Forget ${pref.key}`}
-                  className="p-1 text-[#8E9BB2] hover:text-[#E040A0]"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            ))}
-          </div>
-        </section>
-
-        {/* Recent Observed Habits */}
-        <section className="space-y-2 pt-2 border-t border-white/10">
-          <div className="flex items-center justify-between text-xs">
-            <span className="font-semibold text-[#F2F5FA] flex items-center gap-1.5">
-              <Clock className="w-3.5 h-3.5 text-[#8B5CF6]" />
-              Observed Activity Log
-            </span>
-            <span className="text-[#8E9BB2] font-mono-tabular">{habits.length} events</span>
-          </div>
-          <div className="space-y-1.5">
-            {habits.slice(0, 8).map((h) => (
-              <div
-                key={h.id}
-                className="px-3 py-2 rounded-md bg-[#101424] text-xs flex items-center justify-between gap-2"
-              >
-                <div className="truncate text-[#F2F5FA]">
-                  {h.action}
-                  {h.detail ? <span className="text-[#8E9BB2]"> · {h.detail}</span> : null}
-                </div>
-                <span className="text-[11px] text-[#8E9BB2] font-mono-tabular shrink-0">
-                  {new Date(h.timestamp).toLocaleTimeString(undefined, {
-                    hour: 'numeric',
-                    minute: '2-digit',
-                  })}
+                <span className="text-xs text-[#9B95B3] font-mono-tabular">
+                  {habits.length} logged
                 </span>
               </div>
-            ))}
+
+              <div className="space-y-2 max-h-64 overflow-y-auto custom-scroll pr-1">
+                {habits.length === 0 ? (
+                  <p className="text-xs text-[#9B95B3]">
+                    Room toggles, voice routines, and tasks appear here as EON learns.
+                  </p>
+                ) : (
+                  habits.slice(0, 12).map((habit) => (
+                    <div
+                      key={habit.id}
+                      className="rounded-xl bg-white/3 border border-white/6 px-3 py-2 flex items-start justify-between gap-2"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-xs text-[#EDE9FE] truncate">{habit.action}</p>
+                        {habit.detail && (
+                          <p className="text-[11px] text-[#9B95B3] truncate">{habit.detail}</p>
+                        )}
+                      </div>
+                      <span className="text-[11px] text-[#9B95B3] font-mono-tabular flex items-center gap-1 shrink-0">
+                        <Clock className="w-3 h-3" />
+                        {String(habit.hourOfDay).padStart(2, '0')}:00
+                      </span>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
           </div>
-        </section>
+        </div>
       </div>
-    </div>
+    </section>
   );
 };

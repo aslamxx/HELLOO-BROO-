@@ -1,22 +1,45 @@
 import React, { useState } from 'react';
 import {
+  ArrowLeft,
   CalendarPlus,
   ExternalLink,
   Globe,
+  Loader2,
   MapPin,
   Search,
-  X,
 } from 'lucide-react';
 import type {
   GroundingMapPlace,
   GroundingWebSource,
   PendingWorkspaceMutation,
 } from '../types/eon';
+import { ExploreCompassEmblem } from './StudioEmblems';
 
 interface ExplorePanelProps {
   googleConnected: boolean;
   onStageMutation: (mutation: Omit<PendingWorkspaceMutation, 'id'>) => void;
   onClose: () => void;
+}
+
+const SEARCH_PROMPTS = [
+  'Latest breakthroughs in spatial AI hardware',
+  'Smart home Matter protocol updates this month',
+  'Best productivity habits for deep work',
+];
+
+const MAPS_PROMPTS = [
+  'Quiet specialty coffee shops open now nearby',
+  'Late-night dining spots with great atmosphere',
+  'Co-working spaces with fast Wi-Fi nearby',
+];
+
+function isSafeExternalHref(uri: string): boolean {
+  try {
+    const parsed = new URL(uri);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
 }
 
 export const ExplorePanel: React.FC<ExplorePanelProps> = ({
@@ -28,64 +51,73 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [answerText, setAnswerText] = useState('');
+  const [answer, setAnswer] = useState('');
   const [webSources, setWebSources] = useState<GroundingWebSource[]>([]);
   const [mapPlaces, setMapPlaces] = useState<GroundingMapPlace[]>([]);
-  const [coordsNote, setCoordsNote] = useState<string | null>(null);
+  const [coords, setCoords] = useState<{ latitude: number; longitude: number } | null>(null);
+  const [locating, setLocating] = useState(false);
 
-  const runExplore = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const q = query.trim();
-    if (!q || loading) return;
+  const requestLocation = (): Promise<{ latitude: number; longitude: number } | null> => {
+    return new Promise((resolve) => {
+      if (!navigator.geolocation) {
+        resolve(null);
+        return;
+      }
+      setLocating(true);
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          const next = {
+            latitude: pos.coords.latitude,
+            longitude: pos.coords.longitude,
+          };
+          setCoords(next);
+          setLocating(false);
+          resolve(next);
+        },
+        () => {
+          setLocating(false);
+          resolve(null);
+        },
+        { enableHighAccuracy: false, timeout: 5000 }
+      );
+    });
+  };
+
+  const runExplore = async (customQuery?: string, overrideMode?: 'search' | 'maps') => {
+    const targetQuery = (customQuery ?? query).trim();
+    const targetMode = overrideMode ?? mode;
+    if (!targetQuery || loading) return;
+
+    setQuery(targetQuery);
+    setMode(targetMode);
     setLoading(true);
     setError(null);
-    setAnswerText('');
-    setWebSources([]);
-    setMapPlaces([]);
 
     try {
-      if (mode === 'search') {
+      if (targetMode === 'search') {
         const resp = await fetch('/api/search', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ query: q }),
+          body: JSON.stringify({ query: targetQuery }),
         });
         const data = (await resp.json()) as {
           text?: string;
           sources?: GroundingWebSource[];
           error?: string;
         };
-        if (!resp.ok) throw new Error(data.error || 'Search failed.');
-        setAnswerText(data.text || '');
+        if (!resp.ok) throw new Error(data.error || 'Web search failed.');
+        setAnswer(data.text || '');
         setWebSources(data.sources || []);
+        setMapPlaces([]);
       } else {
-        let coords: { latitude: number; longitude: number } | undefined;
-        if ('geolocation' in navigator) {
-          coords = await new Promise((resolve) => {
-            navigator.geolocation.getCurrentPosition(
-              (pos) =>
-                resolve({
-                  latitude: pos.coords.latitude,
-                  longitude: pos.coords.longitude,
-                }),
-              () => resolve(undefined),
-              { timeout: 3500 }
-            );
-          });
-        }
-        setCoordsNote(
-          coords
-            ? `Grounded near ${coords.latitude.toFixed(3)}, ${coords.longitude.toFixed(3)}`
-            : 'Using query location (browser GPS unavailable)'
-        );
-
+        const loc = coords || (await requestLocation());
         const resp = await fetch('/api/maps', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            query: q,
-            latitude: coords?.latitude,
-            longitude: coords?.longitude,
+            query: targetQuery,
+            latitude: loc?.latitude,
+            longitude: loc?.longitude,
           }),
         });
         const data = (await resp.json()) as {
@@ -93,209 +125,292 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
           places?: GroundingMapPlace[];
           error?: string;
         };
-        if (!resp.ok) throw new Error(data.error || 'Maps lookup failed.');
-        setAnswerText(data.text || '');
+        if (!resp.ok) throw new Error(data.error || 'Places search failed.');
+        setAnswer(data.text || '');
         setMapPlaces(data.places || []);
+        setWebSources([]);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Explore lookup failed.');
+      setError(err instanceof Error ? err.message : 'Unable to complete search.');
     } finally {
       setLoading(false);
     }
   };
 
-  const handleScheduleVisit = (place: GroundingMapPlace) => {
-    const start = new Date(Date.now() + 3600_000 * 2);
-    start.setMinutes(0, 0, 0);
-    const end = new Date(start.getTime() + 60 * 60_000);
+  const handleSavePlaceToCalendar = (place: GroundingMapPlace) => {
+    const start = new Date(Date.now() + 2 * 60 * 60 * 1000);
+    const end = new Date(start.getTime() + 60 * 60 * 1000);
     onStageMutation({
       type: 'create_event',
-      title: googleConnected
-        ? 'Schedule Visit in Google Calendar?'
-        : 'Add Visit to Local Schedule?',
-      targetName: `Visit: ${place.title}`,
-      description: `Schedule a 1-hour visit to ${place.title} starting ${start.toLocaleString()}.`,
+      title: `Visit ${place.title}`,
+      description: 'Schedule this place on your Calendar.',
+      targetName: place.title,
       requiresGoogleAuth: googleConnected,
       payload: {
-        summary: `Visit: ${place.title}`,
+        summary: `Visit ${place.title}`,
         location: place.title,
-        description: `Google Maps link: ${place.uri}`,
+        description: place.uri ? `Google Maps: ${place.uri}` : 'Found in HELLO EON Explore',
         startIso: start.toISOString(),
         endIso: end.toISOString(),
       },
     });
   };
 
+  const prompts = mode === 'search' ? SEARCH_PROMPTS : MAPS_PROMPTS;
+
   return (
-    <div className="absolute inset-y-4 left-4 z-30 w-[calc(100%-2rem)] max-w-[540px] rounded-xl bg-[#0C0E18] border border-[#22D3EE]/30 shadow-2xl flex flex-col overflow-hidden">
-      {/* Header */}
-      <div className="px-5 py-4 border-b border-white/10 flex items-center justify-between gap-3">
-        <div>
-          <h2 className="font-display text-lg font-semibold text-[#F2F5FA]">
-            Live Explore · Search & Maps
-          </h2>
-          <p className="text-xs text-[#8E9BB2]">
-            Factual · Live Grounded · Google Search answers & Google Maps place discovery
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Close Explore"
-          className="p-1.5 rounded-md text-[#8E9BB2] hover:text-[#F2F5FA] hover:bg-[#141827]"
-        >
-          <X className="w-4 h-4" />
-        </button>
-      </div>
+    <section
+      aria-label="Explore Web and Places Studio"
+      className="absolute inset-0 z-30 obsidian-studio flex flex-col overflow-hidden"
+    >
+      {/* Top Studio Header */}
+      <div className="shrink-0 px-4 sm:px-6 lg:px-8 py-4 border-b border-[rgba(217,70,239,0.2)] bg-[rgba(12,10,20,0.88)]">
+        <div className="max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={onClose}
+              className="min-h-[40px] px-3 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-medium text-[#E5E0F5] flex items-center gap-1.5 whitespace-nowrap shrink-0 touch-manipulation transition-colors"
+            >
+              <ArrowLeft className="w-3.5 h-3.5 text-[#F472B6]" />
+              <span>Stage</span>
+            </button>
 
-      {/* Mode Switch + Query Form */}
-      <div className="p-5 border-b border-white/10 space-y-3">
-        <div className="flex items-center gap-1 bg-[#141827] p-1 rounded-lg border border-white/10">
-          <button
-            type="button"
-            onClick={() => setMode('search')}
-            className={`flex-1 py-1.5 text-xs font-semibold rounded-md flex items-center justify-center gap-1.5 transition-colors ${
-              mode === 'search'
-                ? 'bg-[#22D3EE]/20 text-[#22D3EE]'
-                : 'text-[#8E9BB2] hover:text-[#F2F5FA]'
-            }`}
-          >
-            <Globe className="w-3.5 h-3.5" />
-            Google Search
-          </button>
-          <button
-            type="button"
-            onClick={() => setMode('maps')}
-            className={`flex-1 py-1.5 text-xs font-semibold rounded-md flex items-center justify-center gap-1.5 transition-colors ${
-              mode === 'maps'
-                ? 'bg-[#E040A0] text-white'
-                : 'text-[#8E9BB2] hover:text-[#F2F5FA]'
-            }`}
-          >
-            <MapPin className="w-3.5 h-3.5" />
-            Google Maps
-          </button>
-        </div>
+            <div className="w-9 h-9 rounded-xl bg-[#D946EF]/15 border border-[#F472B6]/35 flex items-center justify-center text-[#F472B6] shrink-0">
+              <ExploreCompassEmblem className="w-4 h-4" />
+            </div>
 
-        <form onSubmit={runExplore} className="flex items-center gap-2">
-          <div className="relative flex-1 min-w-0">
-            <Search className="w-3.5 h-3.5 text-[#8E9BB2] absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder={
-                mode === 'search'
-                  ? 'Ask anything live (e.g. "Latest James Webb deep-field discoveries")'
-                  : 'Find places (e.g. "Quiet late-night coffee shops with Wi-Fi near me")'
-              }
-              className="w-full h-9 pl-8 pr-3 rounded-lg bg-[#141827] border border-white/12 text-xs text-[#F2F5FA] focus:outline-none focus:border-[#22D3EE]"
-            />
-          </div>
-          <button
-            type="submit"
-            disabled={loading || !query.trim()}
-            className="h-9 px-4 rounded-lg bg-[#22D3EE] hover:bg-[#67E8F9] disabled:opacity-50 text-[#05060B] text-xs font-semibold whitespace-nowrap shrink-0"
-          >
-            {loading ? 'Searching...' : 'Go'}
-          </button>
-        </form>
-        {mode === 'maps' && coordsNote && (
-          <p className="text-[11px] text-[#8E9BB2] font-mono-tabular">{coordsNote}</p>
-        )}
-      </div>
-
-      {/* Results Area */}
-      <div className="flex-1 overflow-y-auto custom-scroll p-5 space-y-4">
-        {error && (
-          <div className="p-3 rounded-lg bg-[#E040A0]/15 border border-[#E040A0]/35 text-xs text-[#F9A8D4]">
-            {error}
-          </div>
-        )}
-
-        {!answerText && !loading && !error && (
-          <div className="text-center py-10 text-xs text-[#8E9BB2] space-y-1.5">
-            <p className="text-[#F2F5FA] font-medium">
-              {mode === 'search' ? 'Grounded Web Search Ready' : 'Google Maps Discovery Ready'}
-            </p>
-            <p>
-              {mode === 'search'
-                ? 'Pull verified up-to-date factual answers with source citations.'
-                : 'Find spots near you and schedule visits directly to Google Calendar.'}
-            </p>
-          </div>
-        )}
-
-        {answerText && (
-          <div className="p-4 rounded-lg bg-[#141827] border border-white/10 text-sm text-[#F2F5FA] leading-relaxed whitespace-pre-wrap">
-            {answerText}
-          </div>
-        )}
-
-        {/* Web Grounding Links */}
-        {webSources.length > 0 && (
-          <div className="space-y-2">
-            <h3 className="text-xs font-semibold text-[#8E9BB2]">Verified Web Sources</h3>
-            <div className="space-y-1.5">
-              {webSources.map((src) => (
-                <a
-                  key={src.uri}
-                  href={src.uri}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="p-2.5 rounded-lg bg-[#141827] hover:bg-[#1E243B] border border-white/10 flex items-center justify-between gap-2 text-xs text-[#F2F5FA]"
-                >
-                  <span className="truncate">{src.title}</span>
-                  <ExternalLink className="w-3.5 h-3.5 text-[#22D3EE] shrink-0" />
-                </a>
-              ))}
+            <div className="min-w-0">
+              <h1 className="font-display text-base sm:text-lg font-semibold text-[#FFF5FC] truncate">
+                Live Explore
+              </h1>
+              <p className="text-xs text-[#B5AFC9] truncate">
+                Real-time web citations & nearby places
+              </p>
             </div>
           </div>
-        )}
 
-        {/* Maps Grounding Places & Review Snippets */}
-        {mapPlaces.length > 0 && (
-          <div className="space-y-2.5">
-            <h3 className="text-xs font-semibold text-[#8E9BB2]">Google Maps Places</h3>
-            {mapPlaces.map((place) => (
-              <div
-                key={place.uri}
-                className="p-3.5 rounded-lg bg-[#141827] border border-white/12 space-y-2"
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <a
-                    href={place.uri}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-sm font-semibold text-[#F2F5FA] hover:text-[#22D3EE] flex items-center gap-1.5"
-                  >
-                    <MapPin className="w-3.5 h-3.5 text-[#E040A0] shrink-0" />
-                    <span>{place.title}</span>
-                    <ExternalLink className="w-3 h-3 text-[#8E9BB2]" />
-                  </a>
-                  <button
-                    type="button"
-                    onClick={() => handleScheduleVisit(place)}
-                    className="px-2.5 py-1 rounded-md bg-[#8B5CF6] hover:bg-[#7C3AED] text-white text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap shrink-0"
-                  >
-                    <CalendarPlus className="w-3 h-3" />
-                    Schedule Visit
-                  </button>
-                </div>
-                {place.snippets.length > 0 && (
-                  <div className="space-y-1">
-                    {place.snippets.map((snip, i) => (
-                      <p key={i} className="text-xs text-[#8E9BB2] italic">
-                        "{snip}"
-                      </p>
-                    ))}
-                  </div>
-                )}
-              </div>
-            ))}
+          <div className="flex items-center gap-1.5 p-1 rounded-xl bg-[#0D0B16] border border-white/10 shrink-0">
+            <button
+              type="button"
+              onClick={() => setMode('search')}
+              className={`min-h-[34px] px-3 rounded-lg text-xs font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0 touch-manipulation transition-all ${
+                mode === 'search'
+                  ? 'uai-btn-primary'
+                  : 'text-[#C7C3D8] hover:text-white'
+              }`}
+            >
+              <Globe className="w-3.5 h-3.5" />
+              <span>Web Search</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setMode('maps')}
+              className={`min-h-[34px] px-3 rounded-lg text-xs font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0 touch-manipulation transition-all ${
+                mode === 'maps'
+                  ? 'uai-btn-primary'
+                  : 'text-[#C7C3D8] hover:text-white'
+              }`}
+            >
+              <MapPin className="w-3.5 h-3.5" />
+              <span>Places</span>
+            </button>
           </div>
-        )}
+        </div>
       </div>
-    </div>
+
+      {/* Main Content */}
+      <div className="flex-1 min-h-0 overflow-y-auto custom-scroll px-4 sm:px-6 lg:px-8 py-6 pb-24 md:pb-8">
+        <div className="max-w-5xl mx-auto space-y-6">
+          {/* Search Bar Card */}
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void runExplore();
+            }}
+            className="rounded-2xl obsidian-card p-4 sm:p-5 space-y-3.5"
+          >
+            <div className="flex flex-col sm:flex-row gap-2.5">
+              <div className="relative flex-1">
+                <Search className="w-4 h-4 text-[#B5AFC9] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder={
+                    mode === 'search'
+                      ? 'Search live news, docs, or real-time facts...'
+                      : 'Find restaurants, studios, or places nearby...'
+                  }
+                  className="w-full min-h-[44px] pl-10 pr-4 rounded-xl bg-[#0A0912] border border-white/12 focus:border-[#F472B6]/60 text-sm text-[#FFF5FC] placeholder-[#7F7896] outline-none"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={loading || !query.trim()}
+                className="min-h-[44px] px-5 rounded-xl uai-btn-primary text-xs font-semibold flex items-center justify-center gap-2 whitespace-nowrap shrink-0 disabled:opacity-45 touch-manipulation"
+              >
+                {loading ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Search className="w-4 h-4" />
+                )}
+                <span>{mode === 'search' ? 'Search Web' : 'Find Places'}</span>
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {prompts.map((sample) => (
+                <button
+                  key={sample}
+                  type="button"
+                  onClick={() => void runExplore(sample, mode)}
+                  className="min-h-[32px] px-3 py-1 rounded-lg bg-white/4 hover:bg-[#D946EF]/15 border border-white/8 hover:border-[#F472B6]/40 text-xs text-[#D6CBE6] hover:text-white transition-colors touch-manipulation"
+                >
+                  {sample}
+                </button>
+              ))}
+              {mode === 'maps' && (
+                <button
+                  type="button"
+                  onClick={() => void requestLocation()}
+                  disabled={locating}
+                  className="min-h-[32px] px-3 py-1 rounded-lg bg-[#A855F7]/15 border border-[#A855F7]/35 text-xs text-[#E879F9] flex items-center gap-1.5 whitespace-nowrap shrink-0 touch-manipulation"
+                >
+                  <MapPin className="w-3 h-3" />
+                  <span>
+                    {locating
+                      ? 'Locating...'
+                      : coords
+                        ? 'Location Ready'
+                        : 'Use Current Location'}
+                  </span>
+                </button>
+              )}
+            </div>
+          </form>
+
+          {error && (
+            <div className="rounded-xl bg-[#3B1020]/70 border border-[#F43F5E]/40 px-4 py-3 text-xs text-[#FDA4AF]">
+              {error}
+            </div>
+          )}
+
+          {/* Grounded Answer */}
+          {answer && (
+            <div className="rounded-2xl obsidian-card p-5 sm:p-6 space-y-4">
+              <div className="flex items-center justify-between">
+                <h2 className="font-display text-sm font-semibold text-[#F9A8D4]">
+                  {mode === 'search' ? 'Live Web Brief' : 'Places Brief'}
+                </h2>
+                <span className="text-xs text-[#9B95B3] font-mono-tabular">
+                  {webSources.length > 0
+                    ? `${webSources.length} sources`
+                    : mapPlaces.length > 0
+                      ? `${mapPlaces.length} places`
+                      : 'Grounded'}
+                </span>
+              </div>
+              <div className="text-sm text-[#EDE9FE] leading-relaxed whitespace-pre-wrap">
+                {answer}
+              </div>
+            </div>
+          )}
+
+          {/* Web Citations Grid */}
+          {webSources.length > 0 && (
+            <div className="space-y-3">
+              <h3 className="font-display text-xs font-semibold uppercase tracking-wider text-[#B5AFC9]">
+                Verified Sources
+              </h3>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                {webSources
+                  .filter((src) => isSafeExternalHref(src.uri))
+                  .map((src, idx) => (
+                    <a
+                      key={`${src.uri}-${idx}`}
+                      href={src.uri}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="rounded-xl obsidian-card-subtle hover:border-[#F472B6]/45 p-3.5 flex items-start justify-between gap-2.5 transition-colors group"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-[#FFF5FC] group-hover:text-[#F9A8D4] line-clamp-2">
+                          {src.title || src.uri}
+                        </p>
+                        <p className="text-[11px] text-[#9B95B3] truncate mt-1">
+                          {new URL(src.uri).hostname}
+                        </p>
+                      </div>
+                      <ExternalLink className="w-3.5 h-3.5 text-[#F472B6] shrink-0 mt-0.5" />
+                    </a>
+                  ))}
+              </div>
+            </div>
+          )}
+
+          {/* Map Places Grid */}
+          {mapPlaces.length > 0 && (
+            <div className="space-y-3">
+              <h3 className="font-display text-xs font-semibold uppercase tracking-wider text-[#B5AFC9]">
+                Matched Places
+              </h3>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                {mapPlaces.map((place, idx) => (
+                  <div
+                    key={`${place.title}-${idx}`}
+                    className="rounded-xl obsidian-card-subtle p-4 flex flex-col justify-between gap-3"
+                  >
+                    <div className="space-y-1.5">
+                      <h4 className="font-display text-sm font-semibold text-[#FFF5FC]">
+                        {place.title}
+                      </h4>
+                      {place.snippets.length > 0 && (
+                        <p className="text-xs text-[#C7C3D8] line-clamp-2">
+                          {place.snippets[0]}
+                        </p>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => handleSavePlaceToCalendar(place)}
+                        className="min-h-[36px] px-3 rounded-lg bg-[#D946EF]/18 hover:bg-[#D946EF]/28 border border-[#F472B6]/40 text-xs font-medium text-[#FCE7F3] flex items-center gap-1.5 whitespace-nowrap touch-manipulation transition-colors"
+                      >
+                        <CalendarPlus className="w-3.5 h-3.5" />
+                        <span>Schedule Visit</span>
+                      </button>
+                      {place.uri && isSafeExternalHref(place.uri) && (
+                        <a
+                          href={place.uri}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="min-h-[36px] px-3 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-medium text-[#E5E0F5] flex items-center gap-1.5 whitespace-nowrap transition-colors"
+                        >
+                          <span>Maps</span>
+                          <ExternalLink className="w-3 h-3 text-[#F472B6]" />
+                        </a>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {!answer && !loading && !error && (
+            <div className="rounded-2xl obsidian-card-subtle p-8 text-center space-y-2">
+              <p className="font-display text-sm font-semibold text-[#FFF5FC]">
+                Grounded live intelligence
+              </p>
+              <p className="text-xs text-[#9B95B3] max-w-md mx-auto">
+                Ask for real-time web research with verified links or locate nearby places and schedule visits directly to your Calendar.
+              </p>
+            </div>
+          )}
+        </div>
+      </div>
+    </section>
   );
 };

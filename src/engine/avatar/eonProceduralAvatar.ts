@@ -1,5 +1,9 @@
 import * as THREE from 'three';
-import type { AudioSpectrumFrame, CameraLodTier } from '../../types/eon';
+import type {
+  AudioSpectrumFrame,
+  AvatarMorphSyncInfo,
+  CameraLodTier,
+} from '../../types/eon';
 import type { AvatarExpressionOutput } from './avatarVoiceDriver';
 import type { AvatarIntroReveal } from '../intro/awakeningIntroController';
 
@@ -7,6 +11,7 @@ export interface EonAvatarHandle {
   group: THREE.Group;
   hitProxy: THREE.Object3D;
   isCustomGlb: boolean;
+  morphSyncInfo?: AvatarMorphSyncInfo;
   addManualRotation: (deltaYaw: number, deltaPitch?: number) => void;
   resetPose: () => void;
   getNeuralAnchors?: (out: THREE.Vector3[]) => number;
@@ -20,7 +25,8 @@ export interface EonAvatarHandle {
     accentHex: string,
     reducedMotion: boolean,
     introReveal?: AvatarIntroReveal,
-    cameraPos?: THREE.Vector3
+    cameraPos?: THREE.Vector3,
+    syncMouthToVoice?: boolean
   ) => void;
   dispose: () => void;
 }
@@ -1839,7 +1845,9 @@ export function createEonProceduralAvatar(_isSoftwareGl: boolean): EonAvatarHand
     _lodTier: CameraLodTier,
     accentHex: string,
     reducedMotion: boolean,
-    introReveal?: AvatarIntroReveal
+    introReveal?: AvatarIntroReveal,
+    _cameraPos?: THREE.Vector3,
+    syncMouthToVoice = true
   ) => {
     const motion = reducedMotion ? 0.18 : 1.0;
     const safeDt = Math.min(0.05, Math.max(0.001, dt));
@@ -1849,14 +1857,9 @@ export function createEonProceduralAvatar(_isSoftwareGl: boolean): EonAvatarHand
     const targetSpeak = expr.jawOpen > 0.04 || agentEnergy > 0.05 ? 1 : 0;
     smoothedSpeak += (targetSpeak - smoothedSpeak) * Math.min(1, safeDt * 7.5);
 
-    const syllableRipple =
-      targetSpeak > 0.5
-        ? Math.max(0, Math.sin(elapsed * 14.2) * 0.24 + Math.sin(elapsed * 20.6) * 0.14 + 0.22)
-        : 0;
-    const targetJaw = Math.min(
-      1,
-      Math.max(expr.jawOpen * 1.32, agentEnergy * 1.18 + syllableRipple * agentEnergy)
-    );
+    const targetJaw = syncMouthToVoice
+      ? Math.min(1, Math.max(expr.jawOpen * 1.32, agentEnergy * 1.15))
+      : 0;
     smoothedJaw += (targetJaw - smoothedJaw) * Math.min(1, safeDt * 18);
 
     // Real 3D manual rotation (ZERO image dissolving!)
@@ -2004,6 +2007,12 @@ export function createEonProceduralAvatar(_isSoftwareGl: boolean): EonAvatarHand
     group: root,
     hitProxy,
     isCustomGlb: false,
+    morphSyncInfo: {
+      source: 'procedural',
+      boundMouthMorphCount: 0,
+      totalMorphCount: 0,
+      hasJawBone: true,
+    },
     addManualRotation,
     resetPose,
     getNeuralAnchors,

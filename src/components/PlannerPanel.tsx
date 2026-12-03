@@ -527,7 +527,7 @@ export const PlannerPanel: React.FC<PlannerPanelProps> = ({
                 <div className="p-3.5 rounded-lg bg-[#1F1233] border border-[rgba(217,70,239,0.34)] flex flex-wrap items-center justify-between gap-2">
                   <div className="min-w-0">
                     <div className="font-mono text-[10px] font-medium uppercase tracking-[0.16em] text-[#E879F9]">
-                      [ ACTIVE SHEET ]
+                      Active Sheet
                     </div>
                     <div className="text-sm font-semibold text-[#F5F3FF] truncate mt-0.5">
                       {spreadsheetTitle || 'HELLO EON — Daily Tasks'}
@@ -584,7 +584,7 @@ export const PlannerPanel: React.FC<PlannerPanelProps> = ({
               )
             ) : (
               <div className="p-3 rounded-lg bg-[#0B0B11] border border-[rgba(217,70,239,0.24)] text-xs text-[#C7C3D8]">
-                <span className="font-mono text-[11px] text-[#E879F9] mr-1">[ PREVIEW ]</span>
+                <span className="font-mono text-[11px] text-[#E879F9] mr-1.5">Local Mode ·</span>
                 Log tasks locally now, or sign in with Google above to sync live to Sheets.
               </div>
             )}
@@ -595,7 +595,7 @@ export const PlannerPanel: React.FC<PlannerPanelProps> = ({
               className="p-3.5 rounded-lg bg-[#0B0B11] border border-[rgba(217,70,239,0.18)] space-y-2.5"
             >
               <div className="font-mono text-[10px] tracking-[0.18em] uppercase text-[#E879F9]">
-                [ NEW ROW ]
+                New Row
               </div>
               <input
                 type="text"
@@ -821,7 +821,7 @@ export const PlannerPanel: React.FC<PlannerPanelProps> = ({
               className="p-3.5 rounded-lg bg-[#0B0B11] border border-[rgba(217,70,239,0.18)] space-y-2.5"
             >
               <div className="font-mono text-[10px] tracking-[0.18em] uppercase text-[#E879F9]">
-                [ NEW TASK ]
+                New Task
               </div>
               <input
                 type="text"
@@ -1011,7 +1011,7 @@ export const PlannerPanel: React.FC<PlannerPanelProps> = ({
               className="p-3.5 rounded-lg bg-[#0B0B11] border border-[rgba(217,70,239,0.18)] space-y-2.5"
             >
               <div className="font-mono text-[10px] tracking-[0.18em] uppercase text-[#E879F9]">
-                [ SCHEDULE EVENT ]
+                Schedule Event
               </div>
               <input
                 type="text"
@@ -1071,7 +1071,7 @@ export const PlannerPanel: React.FC<PlannerPanelProps> = ({
                       className="p-3 rounded-lg bg-[#0B0B11] border border-[#E879F9]/45 space-y-2"
                     >
                       <div className="flex items-center justify-between font-mono text-[10px] font-medium uppercase tracking-wider text-[#E879F9]">
-                        <span>[ EDIT EVENT ]</span>
+                        <span>Edit Event</span>
                         <button
                           type="button"
                           onClick={() => setEditingEventId(null)}

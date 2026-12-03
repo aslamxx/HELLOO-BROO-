@@ -5,6 +5,7 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import type {
   AudioSpectrumFrame,
   AvatarBehaviorState,
+  AvatarMorphSyncInfo,
   CameraLodTier,
   CameraPreset,
   EonSettings,
@@ -79,6 +80,7 @@ interface HologramCanvasProps {
   onLodChange?: (tier: CameraLodTier) => void;
   onIdleOrbitInterrupted?: () => void;
   onGlbError?: (message: string) => void;
+  onAvatarMorphInfo?: (info: AvatarMorphSyncInfo) => void;
   onSpawnRipple: (coords: { x: number; y: number; z: number; colorHex: string }) => void;
   onLocalCursorMove?: (coords: { x: number; y: number; z: number }) => void;
   onIntroProgress?: (progress: number, phaseLabel: string) => void;
@@ -141,6 +143,7 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
   onLodChange,
   onIdleOrbitInterrupted,
   onGlbError,
+  onAvatarMorphInfo,
   onSpawnRipple,
   onLocalCursorMove,
   onIntroProgress,
@@ -163,6 +166,7 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
   const onLodChangeRef = useRef(onLodChange);
   const onIdleOrbitInterruptedRef = useRef(onIdleOrbitInterrupted);
   const onGlbErrorRef = useRef(onGlbError);
+  const onAvatarMorphInfoRef = useRef(onAvatarMorphInfo);
   const onIntroProgressRef = useRef(onIntroProgress);
   const onIntroGreetingCueRef = useRef(onIntroGreetingCue);
   const onIntroCompleteRef = useRef(onIntroComplete);
@@ -177,6 +181,7 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
   onLodChangeRef.current = onLodChange;
   onIdleOrbitInterruptedRef.current = onIdleOrbitInterrupted;
   onGlbErrorRef.current = onGlbError;
+  onAvatarMorphInfoRef.current = onAvatarMorphInfo;
   onIntroProgressRef.current = onIntroProgress;
   onIntroGreetingCueRef.current = onIntroGreetingCue;
   onIntroCompleteRef.current = onIntroComplete;
@@ -427,6 +432,14 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
       avatarHandleRef.current = nextHandle;
       scene.add(nextHandle.group);
       calibrateCamerasFromAvatar(nextHandle);
+      onAvatarMorphInfoRef.current?.(
+        nextHandle.morphSyncInfo ?? {
+          source: nextHandle.isCustomGlb ? 'glb' : 'procedural',
+          boundMouthMorphCount: 0,
+          totalMorphCount: 0,
+          hasJawBone: !nextHandle.isCustomGlb,
+        }
+      );
     };
 
     const loadActiveAvatar = async (urlOverride: string | null) => {
@@ -1074,7 +1087,8 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
         avatarState,
         spectrum,
         curSettings.fftSensitivity,
-        curSettings.reducedMotion
+        curSettings.reducedMotion,
+        curSettings.syncMouthToVoice
       );
       const activeAccentHex = curRoom.bulbs.on ? curRoom.bulbs.colorHex : '#22D3EE';
       const activeAvatar = avatarHandleRef.current;
@@ -1087,7 +1101,8 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
         activeAccentHex,
         curSettings.reducedMotion,
         introState.reveal,
-        camera.position
+        camera.position,
+        curSettings.syncMouthToVoice
       );
 
       // Rhythmic 4-second sine-wave breathing scale animation simulating living presence

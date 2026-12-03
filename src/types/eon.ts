@@ -76,7 +76,9 @@ export interface SpatialNode {
     | 'voice'
     | 'sound'
     | 'radar'
-    | 'room';
+    | 'explore'
+    | 'room'
+    | 'brain';
   statusNote?: string;
 }
 
@@ -89,6 +91,13 @@ export interface ProjectedNodeAnchor {
 
 export type BackdropSceneId = 'cosmos_nebula' | 'aurora_obsidian' | 'volumetric_void';
 
+export interface AvatarMorphSyncInfo {
+  source: 'glb' | 'procedural';
+  boundMouthMorphCount: number;
+  totalMorphCount: number;
+  hasJawBone: boolean;
+}
+
 export interface EonSettings {
   voiceName: EonVoiceName;
   voiceVolume: number;
@@ -98,6 +107,7 @@ export interface EonSettings {
   motionBlurEnabled: boolean;
   backdropScene: BackdropSceneId;
   fftSensitivity: number;
+  syncMouthToVoice: boolean;
   idleOrbit: boolean;
   cameraLocked: boolean;
   skipIntroOnLaunch: boolean;
@@ -371,7 +381,15 @@ export interface AdaptiveAnalysisResult {
 
 export type AccountAuthProvider = 'google' | 'email';
 
-export type AuthRedirectTarget = 'assistant' | 'gmail' | 'sheets' | 'chat' | 'sound';
+export type AuthRedirectTarget =
+  | 'assistant'
+  | 'chat'
+  | 'gmail'
+  | 'sheets'
+  | 'room'
+  | 'explore'
+  | 'brain'
+  | 'sound';
 
 export interface EonAccountUser {
   id: string;
