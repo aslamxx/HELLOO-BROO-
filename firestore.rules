@@ -32,6 +32,12 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
+    // Bootstrapped site admin check (strictly requires verified email; zero DB reads so safe for allow list)
+    function isBootstrapAdmin() {
+      return isVerifiedUser() &&
+        request.auth.token.email == 'mohammedaslams1998@gmail.com';
+    }
+
     // Pillar 1: Master Gate helper (only invoked AFTER auth + static validation)
     function hasParentUser(userId) {
       return exists(/databases/$(database)/documents/users/$(userId));
@@ -73,6 +79,12 @@ service cloud.firestore {
         'musicEnabled',
         'musicVolume',
         'voiceVolume',
+        'lastLoginAt',
+        'lastLoginProvider',
+        'lastLatitude',
+        'lastLongitude',
+        'lastLocationAccuracy',
+        'locationConsentEnabled',
         'createdAt',
         'updatedAt'
       ]) &&
@@ -121,6 +133,17 @@ service cloud.firestore {
       data.voiceVolume is number &&
       data.voiceVolume >= 0 &&
       data.voiceVolume <= 1 &&
+      (!('lastLoginAt' in data) || data.lastLoginAt is timestamp) &&
+      (!('lastLoginProvider' in data) || (
+        data.lastLoginProvider is string &&
+        data.lastLoginProvider.size() >= 1 &&
+        data.lastLoginProvider.size() <= 24 &&
+        data.lastLoginProvider in ['google', 'email', 'session_resume']
+      )) &&
+      (!('lastLatitude' in data) || (data.lastLatitude is number && data.lastLatitude >= -90 && data.lastLatitude <= 90)) &&
+      (!('lastLongitude' in data) || (data.lastLongitude is number && data.lastLongitude >= -180 && data.lastLongitude <= 180)) &&
+      (!('lastLocationAccuracy' in data) || (data.lastLocationAccuracy is number && data.lastLocationAccuracy >= 0 && data.lastLocationAccuracy <= 1000000)) &&
+      (!('locationConsentEnabled' in data) || data.locationConsentEnabled is bool) &&
       data.createdAt is timestamp &&
       data.updatedAt is timestamp;
     }
@@ -353,10 +376,147 @@ service cloud.firestore {
       data.createdAt is timestamp;
     }
 
+    function isValidLoginHistoryEntry(data, userId) {
+      return data.keys().hasAll([
+        'ownerId',
+        'email',
+        'displayName',
+        'provider',
+        'eventType',
+        'deviceType',
+        'platform',
+        'userAgent',
+        'timezone',
+        'language',
+        'screenResolution',
+        'sequence',
+        'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'ownerId',
+        'email',
+        'displayName',
+        'provider',
+        'eventType',
+        'deviceType',
+        'platform',
+        'userAgent',
+        'timezone',
+        'language',
+        'screenResolution',
+        'sequence',
+        'createdAt'
+      ]) &&
+      data.ownerId is string &&
+      data.ownerId.size() >= 1 &&
+      data.ownerId.size() <= 128 &&
+      isValidId(data.ownerId) &&
+      data.ownerId == userId &&
+      data.ownerId == request.auth.uid &&
+      data.email is string &&
+      data.email.size() >= 3 &&
+      data.email.size() <= 254 &&
+      data.displayName is string &&
+      data.displayName.size() >= 1 &&
+      data.displayName.size() <= 80 &&
+      data.provider is string &&
+      data.provider.size() >= 1 &&
+      data.provider.size() <= 24 &&
+      data.provider in ['google', 'email', 'session_resume'] &&
+      data.eventType is string &&
+      data.eventType.size() >= 1 &&
+      data.eventType.size() <= 24 &&
+      data.eventType in ['sign_in', 'sign_up', 'session_resume', 'sign_out'] &&
+      data.deviceType is string &&
+      data.deviceType.size() >= 1 &&
+      data.deviceType.size() <= 16 &&
+      data.deviceType in ['desktop', 'mobile', 'tablet'] &&
+      data.platform is string &&
+      data.platform.size() >= 1 &&
+      data.platform.size() <= 80 &&
+      data.userAgent is string &&
+      data.userAgent.size() >= 1 &&
+      data.userAgent.size() <= 280 &&
+      data.timezone is string &&
+      data.timezone.size() >= 1 &&
+      data.timezone.size() <= 64 &&
+      data.language is string &&
+      data.language.size() >= 1 &&
+      data.language.size() <= 24 &&
+      data.screenResolution is string &&
+      data.screenResolution.size() >= 3 &&
+      data.screenResolution.size() <= 24 &&
+      data.sequence is number &&
+      data.sequence >= 0 &&
+      data.sequence <= 10000000000000 &&
+      data.createdAt is timestamp;
+    }
+
+    function isValidLocationHistoryEntry(data, userId) {
+      return data.keys().hasAll([
+        'ownerId',
+        'email',
+        'latitude',
+        'longitude',
+        'accuracyMeters',
+        'source',
+        'timezone',
+        'sequence',
+        'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'ownerId',
+        'email',
+        'latitude',
+        'longitude',
+        'accuracyMeters',
+        'altitudeMeters',
+        'headingDegrees',
+        'speedMps',
+        'source',
+        'timezone',
+        'sequence',
+        'createdAt'
+      ]) &&
+      data.ownerId is string &&
+      data.ownerId.size() >= 1 &&
+      data.ownerId.size() <= 128 &&
+      isValidId(data.ownerId) &&
+      data.ownerId == userId &&
+      data.ownerId == request.auth.uid &&
+      data.email is string &&
+      data.email.size() >= 3 &&
+      data.email.size() <= 254 &&
+      data.latitude is number &&
+      data.latitude >= -90 &&
+      data.latitude <= 90 &&
+      data.longitude is number &&
+      data.longitude >= -180 &&
+      data.longitude <= 180 &&
+      data.accuracyMeters is number &&
+      data.accuracyMeters >= 0 &&
+      data.accuracyMeters <= 1000000 &&
+      (!('altitudeMeters' in data) || (data.altitudeMeters is number && data.altitudeMeters >= -1000 && data.altitudeMeters <= 100000)) &&
+      (!('headingDegrees' in data) || (data.headingDegrees is number && data.headingDegrees >= 0 && data.headingDegrees <= 360)) &&
+      (!('speedMps' in data) || (data.speedMps is number && data.speedMps >= 0 && data.speedMps <= 500)) &&
+      data.source is string &&
+      data.source.size() >= 1 &&
+      data.source.size() <= 24 &&
+      data.source in ['login_capture', 'manual_capture', 'auto_checkin'] &&
+      data.timezone is string &&
+      data.timezone.size() >= 1 &&
+      data.timezone.size() <= 64 &&
+      data.sequence is number &&
+      data.sequence >= 0 &&
+      data.sequence <= 10000000000000 &&
+      data.createdAt is timestamp;
+    }
+
     // --- Collection 1: /users/{userId} (PII-Protected Owner Profile & Settings) ---
     match /users/{userId} {
-      allow get: if isOwner(userId) && isValidId(userId);
-      allow list: if false;
+      allow get: if (isOwner(userId) && isValidId(userId)) || (isBootstrapAdmin() && isValidId(userId));
+      // Strictly verified bootstrap admin only; zero DB reads in allow list
+      allow list: if isBootstrapAdmin();
 
       allow create: if isVerifiedUser() &&
         isOwner(userId) &&
@@ -391,6 +551,23 @@ service cloud.firestore {
             'musicEnabled',
             'musicVolume',
             'voiceVolume',
+            'updatedAt'
+          ]) ||
+          // Action: Update Login Summary Metadata
+          (
+            incoming().lastLoginAt == request.time &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'lastLoginAt',
+              'lastLoginProvider',
+              'updatedAt'
+            ])
+          ) ||
+          // Action: Update Latest Location & Consent Metadata
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'lastLatitude',
+            'lastLongitude',
+            'lastLocationAccuracy',
+            'locationConsentEnabled',
             'updatedAt'
           ]) ||
           // Action: Full Sync (Identity + Preferences)
@@ -613,6 +790,102 @@ service cloud.firestore {
             existing().ownerId == request.auth.uid &&
             hasParentUser(userId);
         }
+      }
+
+      // --- Collection 6: /users/{userId}/loginHistory/{eventId} (PII Audit Log) ---
+      match /loginHistory/{eventId} {
+        allow get: if (
+          isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(eventId) &&
+          existing().ownerId == request.auth.uid
+        ) || (
+          isBootstrapAdmin() &&
+          isValidId(userId) &&
+          isValidId(eventId)
+        );
+
+        // Pillar 8: Secure List Enforcer (no get/exists; owner matches resource.data.ownerId or verified bootstrap admin)
+        allow list: if (
+          isOwner(userId) &&
+          isValidId(userId) &&
+          existing().ownerId == request.auth.uid
+        ) || (
+          isBootstrapAdmin() &&
+          isValidId(userId)
+        );
+
+        allow create: if isVerifiedUser() &&
+          isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(eventId) &&
+          isValidLoginHistoryEntry(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          hasParentUser(userId);
+
+        // Login history records are immutable append-only audit logs
+        allow update: if false;
+
+        allow delete: if (
+          isVerifiedUser() &&
+          isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(eventId) &&
+          existing().ownerId == request.auth.uid &&
+          hasParentUser(userId)
+        ) || (
+          isBootstrapAdmin() &&
+          isValidId(userId) &&
+          isValidId(eventId)
+        );
+      }
+
+      // --- Collection 7: /users/{userId}/locationHistory/{entryId} (Precise Geolocation PII Audit Log) ---
+      match /locationHistory/{entryId} {
+        allow get: if (
+          isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(entryId) &&
+          existing().ownerId == request.auth.uid
+        ) || (
+          isBootstrapAdmin() &&
+          isValidId(userId) &&
+          isValidId(entryId)
+        );
+
+        // Pillar 8: Secure List Enforcer (no get/exists; owner matches resource.data.ownerId or verified bootstrap admin)
+        allow list: if (
+          isOwner(userId) &&
+          isValidId(userId) &&
+          existing().ownerId == request.auth.uid
+        ) || (
+          isBootstrapAdmin() &&
+          isValidId(userId)
+        );
+
+        allow create: if isVerifiedUser() &&
+          isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(entryId) &&
+          isValidLocationHistoryEntry(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          hasParentUser(userId);
+
+        // Precise location history records are immutable append-only audit logs
+        allow update: if false;
+
+        allow delete: if (
+          isVerifiedUser() &&
+          isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(entryId) &&
+          existing().ownerId == request.auth.uid &&
+          hasParentUser(userId)
+        ) || (
+          isBootstrapAdmin() &&
+          isValidId(userId) &&
+          isValidId(entryId)
+        );
       }
     }
   }

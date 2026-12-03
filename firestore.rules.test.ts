@@ -10,7 +10,7 @@ export interface SecurityTestCase {
   name: string;
   operation: 'get' | 'list' | 'create' | 'update' | 'delete';
   path: string;
-  auth: { uid: string; email_verified: boolean } | null;
+  auth: { uid: string; email?: string; email_verified: boolean } | null;
   existingDoc?: Record<string, unknown>;
   payload?: Record<string, unknown>;
   expected: 'PERMISSION_DENIED';
@@ -252,6 +252,86 @@ export const DIRTY_DOZEN_TESTS: SecurityTestCase[] = [
     expected: 'PERMISSION_DENIED',
     enforcedByPillar: 'Pillar 2 (hasOnly) + Pillar 5 (Total Array Guarding <= 10 & string type)',
   },
+  {
+    id: 17,
+    name: 'Unverified Admin Email Spoofing on User Directory',
+    operation: 'list',
+    path: '/users',
+    auth: { uid: 'spoofUid', email: 'mohammedaslams1998@gmail.com', email_verified: false },
+    expected: 'PERMISSION_DENIED',
+    enforcedByPillar: 'Email Spoofing Guard (isBootstrapAdmin requires isVerifiedUser())',
+  },
+  {
+    id: 18,
+    name: 'Cross-User Precise Location PII Read',
+    operation: 'list',
+    path: '/users/victimUid/locationHistory',
+    auth: { uid: 'attackerUid', email: 'attacker@example.com', email_verified: true },
+    expected: 'PERMISSION_DENIED',
+    enforcedByPillar: 'Pillar 6 (PII Isolation) + Pillar 8 (ownerId or verified bootstrap admin)',
+  },
+  {
+    id: 19,
+    name: 'Out-of-Range Coordinate Poisoning on Location History',
+    operation: 'create',
+    path: '/users/userA/locationHistory/loc-1',
+    auth: { uid: 'userA', email: 'a@example.com', email_verified: true },
+    payload: {
+      ownerId: 'userA',
+      email: 'a@example.com',
+      latitude: 245.5,
+      longitude: -999,
+      accuracyMeters: -10,
+      source: 'manual_capture',
+      timezone: 'UTC',
+      sequence: 1700000000002,
+    },
+    expected: 'PERMISSION_DENIED',
+    enforcedByPillar: 'Pillar 2 (isValidLocationHistoryEntry WGS84 numeric range guards)',
+  },
+  {
+    id: 20,
+    name: 'Immutable Login History Tampering',
+    operation: 'update',
+    path: '/users/userA/loginHistory/log-1',
+    auth: { uid: 'userA', email: 'a@example.com', email_verified: true },
+    payload: { provider: 'google', userAgent: 'forged' },
+    expected: 'PERMISSION_DENIED',
+    enforcedByPillar: 'Immutable Append-Only Audit Log (allow update: if false)',
+  },
+  {
+    id: 21,
+    name: 'Immutable Location History Tampering',
+    operation: 'update',
+    path: '/users/userA/locationHistory/loc-1',
+    auth: { uid: 'userA', email: 'a@example.com', email_verified: true },
+    payload: { latitude: 0, longitude: 0 },
+    expected: 'PERMISSION_DENIED',
+    enforcedByPillar: 'Immutable Append-Only Audit Log (allow update: if false)',
+  },
+  {
+    id: 22,
+    name: 'Orphaned Login History Write Without Parent User Profile',
+    operation: 'create',
+    path: '/users/ghostUser/loginHistory/log-1',
+    auth: { uid: 'ghostUser', email: 'ghost@example.com', email_verified: true },
+    payload: {
+      ownerId: 'ghostUser',
+      email: 'ghost@example.com',
+      displayName: 'Ghost',
+      provider: 'google',
+      eventType: 'sign_in',
+      deviceType: 'desktop',
+      platform: 'macOS',
+      userAgent: 'Mozilla/5.0',
+      timezone: 'UTC',
+      language: 'en-US',
+      screenResolution: '1440x900',
+      sequence: 1700000000003,
+    },
+    expected: 'PERMISSION_DENIED',
+    enforcedByPillar: 'Pillar 1 (Master Gate hasParentUser(userId))',
+  },
 ];
 
 export function verifyRulesContract(rulesSource: string): { passed: boolean; failures: string[] } {
@@ -264,8 +344,9 @@ export function verifyRulesContract(rulesSource: string): { passed: boolean; fai
       pattern: /match \/databases\/\{database\}\/documents\s*\{\s*(?:\/\/[^\n]*\n\s*)*match \/\{document=\*\*\}\s*\{\s*allow read, write: if false;\s*\}/,
     },
     { label: 'Verified user gate', pattern: /request\.auth\.token\.email_verified\s*==\s*true/ },
+    { label: 'Verified bootstrap admin gate', pattern: /function isBootstrapAdmin\(\)\s*\{\s*return isVerifiedUser\(\)\s*&&\s*request\.auth\.token\.email\s*==\s*'mohammedaslams1998@gmail\.com';\s*\}/ },
     { label: 'isValidId guard', pattern: /function isValidId\(id\)/ },
-    { label: 'No user listing', pattern: /match \/users\/\{userId\}[\s\S]*?allow list:\s*if false;/ },
+    { label: 'Admin-only user listing', pattern: /match \/users\/\{userId\}[\s\S]*?allow list:\s*if isBootstrapAdmin\(\);/ },
     { label: 'Master Gate exists(/users)', pattern: /exists\(\/databases\/\$\(database\)\/documents\/users\/\$\(userId\)\)/ },
     { label: 'Atomic parent chatThread check', pattern: /existsAfter\(\/databases\/\$\(database\)\/documents\/users\/\$\(userId\)\/chatThreads\/\$\(threadId\)\)/ },
     { label: 'UserProfile validator', pattern: /function isValidUserProfile\(/ },
@@ -273,7 +354,11 @@ export function verifyRulesContract(rulesSource: string): { passed: boolean; fai
     { label: 'UserDailyNote validator', pattern: /function isValidUserDailyNote\(/ },
     { label: 'UserChatThread validator', pattern: /function isValidUserChatThread\(/ },
     { label: 'UserChatMessage validator', pattern: /function isValidUserChatMessage\(/ },
+    { label: 'UserLoginHistoryEntry validator', pattern: /function isValidLoginHistoryEntry\(/ },
+    { label: 'UserLocationHistoryEntry validator', pattern: /function isValidLocationHistoryEntry\(/ },
     { label: 'Append-only chat messages', pattern: /match \/messages\/\{messageId\}[\s\S]*?allow update:\s*if false;/ },
+    { label: 'Append-only login history', pattern: /match \/loginHistory\/\{eventId\}[\s\S]*?allow update:\s*if false;/ },
+    { label: 'Append-only location history', pattern: /match \/locationHistory\/\{entryId\}[\s\S]*?allow update:\s*if false;/ },
     { label: 'Terminal state lock on notes', pattern: /existing\(\)\.status\s*!=\s*'completed'/ },
     { label: 'Initial open state on note create', pattern: /incoming\(\)\.status\s*==\s*'open'/ },
     { label: 'Server timestamp enforcement', pattern: /incoming\(\)\.createdAt\s*==\s*request\.time/ },

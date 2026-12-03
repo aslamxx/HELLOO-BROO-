@@ -402,4 +402,57 @@ export interface EonAccountUser {
   createdAt: string;
 }
 
+export type LoginHistoryProvider = 'google' | 'email' | 'session_resume';
+export type LoginHistoryEventType = 'sign_in' | 'sign_up' | 'session_resume' | 'sign_out';
+export type LocationCaptureSource = 'login_capture' | 'manual_capture' | 'auto_checkin';
+
+export interface LoginHistoryEntry {
+  id: string;
+  ownerId: string;
+  email: string;
+  displayName: string;
+  provider: LoginHistoryProvider;
+  eventType: LoginHistoryEventType;
+  deviceType: 'desktop' | 'mobile' | 'tablet';
+  platform: string;
+  userAgent: string;
+  timezone: string;
+  language: string;
+  screenResolution: string;
+  sequence: number;
+  createdAt: string;
+}
+
+export interface LocationHistoryEntry {
+  id: string;
+  ownerId: string;
+  email: string;
+  latitude: number;
+  longitude: number;
+  accuracyMeters: number;
+  altitudeMeters?: number;
+  headingDegrees?: number;
+  speedMps?: number;
+  source: LocationCaptureSource;
+  timezone: string;
+  sequence: number;
+  createdAt: string;
+}
+
+export interface AdminUserDirectoryItem {
+  uid: string;
+  displayName: string;
+  email: string;
+  photoURL?: string;
+  lastLoginAt?: string;
+  lastLoginProvider?: LoginHistoryProvider;
+  lastLatitude?: number;
+  lastLongitude?: number;
+  lastLocationAccuracy?: number;
+  locationConsentEnabled?: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+
 

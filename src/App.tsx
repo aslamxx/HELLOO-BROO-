@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import {
   ChevronDown,
+  Database,
   LogIn,
   LogOut,
   Mic,
@@ -34,6 +35,7 @@ import { PlannerPanel, type PlannerTabId } from './components/PlannerPanel';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { SettingsModal } from './components/SettingsModal';
 import { SkillsPortalModal } from './components/SkillsPortalModal';
+import { DataHistoryModal } from './components/DataHistoryModal';
 import { SmartRoomSidebar } from './components/SmartRoomSidebar';
 import {
   BrainLatticeEmblem,
@@ -71,13 +73,19 @@ import {
   subscribeToAuthSession,
 } from './services/accountAuth';
 import {
+  captureHighAccuracyPosition,
   createChatThreadId,
   deleteChatThreadFromCloud,
   persistChatMessageToCloud,
+  recordLocationHistoryToCloud,
+  recordLoginHistoryToCloud,
   renameChatThreadInCloud,
+  saveLocationConsentToCloud,
   saveUserPreferencesToCloud,
   subscribeChatThreadMessages,
   subscribeUserChatThreads,
+  subscribeUserLocationHistory,
+  subscribeUserLoginHistory,
   subscribeUserPresets,
   subscribeUserProfile,
   upsertUserProfile,
@@ -133,6 +141,10 @@ import type {
   HologramFormation,
   HologramPreset,
   LearnedRoutine,
+  LocationHistoryEntry,
+  LoginHistoryEntry,
+  LoginHistoryEventType,
+  LoginHistoryProvider,
   Participant,
   ParticleRipple,
   PendingWorkspaceMutation,
@@ -147,6 +159,19 @@ import type {
 const SETTINGS_STORAGE_KEY = 'hello-eon-settings-v1';
 const SHEET_ID_STORAGE_KEY = 'hello_eon_sheet_id_v1';
 const ACTIVE_CHAT_THREAD_STORAGE_PREFIX = 'hello-eon-active-chat-thread-v1-';
+const LOCATION_AUTOCAPTURE_STORAGE_KEY = 'hello_eon_loc_autocapture_v1';
+const LOGIN_LOGGED_SESSION_PREFIX = 'hello_eon_login_logged_v1_';
+const LOCATION_CAPTURED_SESSION_PREFIX = 'hello_eon_loc_captured_v1_';
+
+function loadInitialLocationAutoCapture(): boolean {
+  try {
+    const raw = window.localStorage.getItem(LOCATION_AUTOCAPTURE_STORAGE_KEY);
+    if (raw === 'false') return false;
+    return true;
+  } catch {
+    return true;
+  }
+}
 
 function createWelcomeMessage(): ChatMessage {
   return {
@@ -334,6 +359,19 @@ export default function App() {
   const [roomOpen, setRoomOpen] = useState(false);
   const [brainOpen, setBrainOpen] = useState(false);
   const [skillsOpen, setSkillsOpen] = useState(false);
+  const [dataHistoryOpen, setDataHistoryOpen] = useState(false);
+  const [loginHistory, setLoginHistory] = useState<LoginHistoryEntry[]>([]);
+  const [locationHistory, setLocationHistory] = useState<LocationHistoryEntry[]>([]);
+  const [locationAutoCapture, setLocationAutoCapture] = useState<boolean>(
+    loadInitialLocationAutoCapture
+  );
+  const locationAutoCaptureRef = useRef<boolean>(locationAutoCapture);
+  const [capturingLocation, setCapturingLocation] = useState(false);
+  const [locationError, setLocationError] = useState<string | null>(null);
+  const pendingAuthEventRef = useRef<{
+    provider: LoginHistoryProvider;
+    eventType: LoginHistoryEventType;
+  } | null>(null);
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settings, setSettings] = useState<EonSettings>(loadInitialSettings);
@@ -907,6 +945,9 @@ export default function App() {
       activeChatThreadIdRef.current = null;
       setChatThreadsLoading(false);
       setChatMessagesLoading(false);
+      setLoginHistory([]);
+      setLocationHistory([]);
+      setLocationError(null);
       profileReadyPromiseRef.current = null;
       hasAutoSelectedInitialThreadRef.current = false;
       return;
@@ -926,6 +967,71 @@ export default function App() {
           window.setTimeout(() => {
             applyingCloudPatchRef.current = false;
           }, 0);
+        }
+
+        // Persist login details history once per tab session (or immediately on explicit sign-in/sign-up)
+        const loginKey = `${LOGIN_LOGGED_SESSION_PREFIX}${firebaseUser.uid}`;
+        const pendingEvent = pendingAuthEventRef.current;
+        let alreadyLoggedThisTab = false;
+        try {
+          alreadyLoggedThisTab = window.sessionStorage.getItem(loginKey) === '1';
+        } catch {
+          alreadyLoggedThisTab = false;
+        }
+
+        if (pendingEvent) {
+          pendingAuthEventRef.current = null;
+          try {
+            window.sessionStorage.setItem(loginKey, '1');
+          } catch {
+            // ignore sessionStorage errors
+          }
+          void recordLoginHistoryToCloud(firebaseUser, pendingEvent);
+        } else if (!alreadyLoggedThisTab) {
+          const inferredProvider: LoginHistoryProvider = firebaseUser.providerData?.some(
+            (p) => p?.providerId === 'google.com'
+          )
+            ? 'google'
+            : firebaseUser.providerData?.some((p) => p?.providerId === 'password')
+              ? 'email'
+              : 'session_resume';
+          try {
+            window.sessionStorage.setItem(loginKey, '1');
+          } catch {
+            // ignore sessionStorage errors
+          }
+          void recordLoginHistoryToCloud(firebaseUser, {
+            provider: inferredProvider,
+            eventType: 'session_resume',
+          });
+        }
+
+        // Persist location consent flag and auto-capture precise geolocation once per tab session
+        const locKey = `${LOCATION_CAPTURED_SESSION_PREFIX}${firebaseUser.uid}`;
+        let alreadyCapturedLocationThisTab = false;
+        try {
+          alreadyCapturedLocationThisTab = window.sessionStorage.getItem(locKey) === '1';
+        } catch {
+          alreadyCapturedLocationThisTab = false;
+        }
+
+        if (locationAutoCaptureRef.current && !alreadyCapturedLocationThisTab) {
+          try {
+            window.sessionStorage.setItem(locKey, '1');
+          } catch {
+            // ignore sessionStorage errors
+          }
+          void captureHighAccuracyPosition()
+            .then((coords) => {
+              if (cancelled) return;
+              return recordLocationHistoryToCloud(firebaseUser, {
+                ...coords,
+                source: 'login_capture',
+              });
+            })
+            .catch(() => {
+              // Permission may not be granted yet; user can capture manually in Data History modal
+            });
         }
       })
       .catch(() => {
@@ -996,11 +1102,21 @@ export default function App() {
       }
     );
 
+    const unsubLoginHistory = subscribeUserLoginHistory(firebaseUser.uid, (entries) => {
+      if (!cancelled) setLoginHistory(entries);
+    });
+
+    const unsubLocationHistory = subscribeUserLocationHistory(firebaseUser.uid, (entries) => {
+      if (!cancelled) setLocationHistory(entries);
+    });
+
     return () => {
       cancelled = true;
       unsubProfile();
       unsubPresets();
       unsubChatThreads();
+      unsubLoginHistory();
+      unsubLocationHistory();
     };
   }, [firebaseUser]);
 
@@ -1062,6 +1178,13 @@ export default function App() {
     try {
       const res = await signInWithGoogleWorkspace();
       const mapped = mapFirebaseUserToAccount(res.user);
+      pendingAuthEventRef.current = { provider: 'google', eventType: 'sign_in' };
+      try {
+        window.sessionStorage.removeItem(`${LOGIN_LOGGED_SESSION_PREFIX}${res.user.uid}`);
+        window.sessionStorage.removeItem(`${LOCATION_CAPTURED_SESSION_PREFIX}${res.user.uid}`);
+      } catch {
+        // ignore storage errors
+      }
       setFirebaseUser(res.user);
       setGoogleUser(res.user);
       setGoogleConnected(true);
@@ -1078,6 +1201,55 @@ export default function App() {
       setAuthLoading(false);
     }
   };
+
+  const handleToggleLocationAutoCapture = useCallback(
+    (enabled: boolean) => {
+      setLocationAutoCapture(enabled);
+      locationAutoCaptureRef.current = enabled;
+      try {
+        window.localStorage.setItem(LOCATION_AUTOCAPTURE_STORAGE_KEY, String(enabled));
+      } catch {
+        // ignore storage errors
+      }
+      if (firebaseUser && firebaseUser.emailVerified) {
+        void saveLocationConsentToCloud(firebaseUser, enabled);
+      }
+      showToast(
+        enabled
+          ? 'Automatic precise location capture enabled'
+          : 'Automatic precise location capture paused'
+      );
+    },
+    [firebaseUser, showToast]
+  );
+
+  const handleCaptureLocationNow = useCallback(async () => {
+    if (!firebaseUser || !firebaseUser.emailVerified) {
+      setLocationError('Sign in with a verified account to save precise location history.');
+      return;
+    }
+    setCapturingLocation(true);
+    setLocationError(null);
+    try {
+      if (profileReadyPromiseRef.current) {
+        await profileReadyPromiseRef.current;
+      }
+      const coords = await captureHighAccuracyPosition();
+      await recordLocationHistoryToCloud(firebaseUser, {
+        ...coords,
+        source: 'manual_capture',
+      });
+      showToast('Precise location saved to history');
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Unable to capture precise location. Check browser location permissions.';
+      setLocationError(msg);
+    } finally {
+      setCapturingLocation(false);
+    }
+  }, [firebaseUser, showToast]);
 
   const handleResendVerification = async () => {
     setVerificationBusy(true);
@@ -2630,7 +2802,22 @@ export default function App() {
 
   const handleEmailAuthenticated = useCallback(
     (user: EonAccountUser, isNewAccount: boolean) => {
-      setFirebaseUser(getCurrentFirebaseUser());
+      const currentFbUser = getCurrentFirebaseUser();
+      pendingAuthEventRef.current = {
+        provider: 'email',
+        eventType: isNewAccount ? 'sign_up' : 'sign_in',
+      };
+      if (currentFbUser) {
+        try {
+          window.sessionStorage.removeItem(`${LOGIN_LOGGED_SESSION_PREFIX}${currentFbUser.uid}`);
+          window.sessionStorage.removeItem(
+            `${LOCATION_CAPTURED_SESSION_PREFIX}${currentFbUser.uid}`
+          );
+        } catch {
+          // ignore storage errors
+        }
+      }
+      setFirebaseUser(currentFbUser);
       setAccountUser(user);
       updateSettings({
         userHandle: user.displayName,
@@ -2829,6 +3016,25 @@ export default function App() {
                         <Sparkles className="w-3.5 h-3.5 text-[#F472B6]" />
                       </button>
                     )}
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAccountMenuOpen(false);
+                        setDataHistoryOpen(true);
+                      }}
+                      className="w-full min-h-[38px] px-3 py-1.5 rounded-lg hover:bg-white/6 text-xs font-medium text-[#DECBE9] hover:text-white flex items-center justify-between gap-2 transition-colors touch-manipulation"
+                    >
+                      <span className="flex items-center gap-2">
+                        <Database className="w-3.5 h-3.5 text-[#F472B6]" />
+                        <span>Data &amp; Location History</span>
+                      </span>
+                      {(loginHistory.length > 0 || locationHistory.length > 0) && (
+                        <span className="text-[10px] font-mono text-[#F9A8D4]">
+                          {loginHistory.length + locationHistory.length}
+                        </span>
+                      )}
+                    </button>
 
                     <button
                       type="button"
@@ -3376,10 +3582,31 @@ export default function App() {
         onReplayIntro={handleReplayIntro}
         onUploadGlb={handleUploadGlb}
         onResetGlb={handleResetGlb}
+        onOpenDataHistory={() => setDataHistoryOpen(true)}
       />
 
       {/* Embedded Web Skills Portal */}
       <SkillsPortalModal open={skillsOpen} onClose={() => setSkillsOpen(false)} />
+
+      {/* User Login & Precise Location Data Collection History Modal */}
+      <DataHistoryModal
+        open={dataHistoryOpen}
+        firebaseUser={firebaseUser}
+        cloudSyncActive={cloudSyncActive}
+        loginHistory={loginHistory}
+        locationHistory={locationHistory}
+        locationAutoCapture={locationAutoCapture}
+        capturingLocation={capturingLocation}
+        locationError={locationError}
+        onToggleLocationAutoCapture={handleToggleLocationAutoCapture}
+        onCaptureLocationNow={handleCaptureLocationNow}
+        onRequestSignIn={() => {
+          setDataHistoryOpen(false);
+          handleNavigateToAuth('login');
+        }}
+        onNotify={showToast}
+        onClose={() => setDataHistoryOpen(false)}
+      />
 
       {/* Mobile Fixed Thumb-Zone Bottom Tab Dock (Stage, Chat, Room, Planner, More) */}
       {!authRouteMode && (
@@ -3494,6 +3721,25 @@ export default function App() {
                   <span>Web Skills Portal</span>
                 </span>
                 <span className="text-[11px] text-[#F9A8D4]">Launch</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMoreOpen(false);
+                  setDataHistoryOpen(true);
+                }}
+                className="w-full min-h-[48px] px-4 rounded-2xl bg-white/5 border border-white/12 text-xs font-semibold text-[#FFF5FC] flex items-center justify-between touch-manipulation"
+              >
+                <span className="flex items-center gap-2.5">
+                  <Database className="w-4 h-4 text-[#F472B6]" />
+                  <span>Data &amp; Location History</span>
+                </span>
+                <span className="text-[11px] text-[#F9A8D4]">
+                  {loginHistory.length + locationHistory.length > 0
+                    ? `${loginHistory.length + locationHistory.length} saved`
+                    : 'View'}
+                </span>
               </button>
             </motion.div>
           </motion.div>

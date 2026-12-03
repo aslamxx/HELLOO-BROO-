@@ -78,6 +78,33 @@
           "type": "number",
           "description": "EON voice playback volume between 0 and 1."
         },
+        "lastLoginAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Optional server timestamp of the user's most recent login."
+        },
+        "lastLoginProvider": {
+          "type": "string",
+          "description": "Most recent sign-in provider.",
+          "enum": ["google", "email", "session_resume"],
+          "maxLength": 24
+        },
+        "lastLatitude": {
+          "type": "number",
+          "description": "Optional latest captured latitude (-90 to 90)."
+        },
+        "lastLongitude": {
+          "type": "number",
+          "description": "Optional latest captured longitude (-180 to 180)."
+        },
+        "lastLocationAccuracy": {
+          "type": "number",
+          "description": "Optional horizontal accuracy in meters (0 to 1000000)."
+        },
+        "locationConsentEnabled": {
+          "type": "boolean",
+          "description": "Whether the user enabled automatic precise location logging on login."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -374,12 +401,188 @@
         "sequence",
         "createdAt"
       ]
+    },
+    "UserLoginHistoryEntry": {
+      "title": "UserLoginHistoryEntry",
+      "description": "Immutable append-only login detail record for user session audit history (strictly owner and verified admin).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Immutable Firebase Auth UID of the signed-in user.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Account email address recorded at login (PII).",
+          "minLength": 3,
+          "maxLength": 254
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Display name active at login.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "provider": {
+          "type": "string",
+          "description": "Authentication provider used.",
+          "enum": ["google", "email", "session_resume"],
+          "maxLength": 24
+        },
+        "eventType": {
+          "type": "string",
+          "description": "Type of authentication lifecycle event.",
+          "enum": ["sign_in", "sign_up", "session_resume", "sign_out"],
+          "maxLength": 24
+        },
+        "deviceType": {
+          "type": "string",
+          "description": "Coarse device form factor.",
+          "enum": ["desktop", "mobile", "tablet"],
+          "maxLength": 16
+        },
+        "platform": {
+          "type": "string",
+          "description": "Client OS/platform descriptor.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "userAgent": {
+          "type": "string",
+          "description": "Bounded browser user agent string.",
+          "minLength": 1,
+          "maxLength": 280
+        },
+        "timezone": {
+          "type": "string",
+          "description": "Client IANA timezone identifier.",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "language": {
+          "type": "string",
+          "description": "Client browser language tag.",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "screenResolution": {
+          "type": "string",
+          "description": "Viewport/screen resolution string (e.g. 1440x900).",
+          "minLength": 3,
+          "maxLength": 24
+        },
+        "sequence": {
+          "type": "number",
+          "description": "Monotonic numeric timestamp for deterministic client ordering."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server timestamp when the login event was recorded."
+        }
+      },
+      "required": [
+        "ownerId",
+        "email",
+        "displayName",
+        "provider",
+        "eventType",
+        "deviceType",
+        "platform",
+        "userAgent",
+        "timezone",
+        "language",
+        "screenResolution",
+        "sequence",
+        "createdAt"
+      ]
+    },
+    "UserLocationHistoryEntry": {
+      "title": "UserLocationHistoryEntry",
+      "description": "Immutable append-only precise geolocation history entry (strictly owner and verified admin).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Immutable Firebase Auth UID of the user.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Account email address associated with this capture (PII).",
+          "minLength": 3,
+          "maxLength": 254
+        },
+        "latitude": {
+          "type": "number",
+          "description": "WGS84 latitude in decimal degrees (-90 to 90)."
+        },
+        "longitude": {
+          "type": "number",
+          "description": "WGS84 longitude in decimal degrees (-180 to 180)."
+        },
+        "accuracyMeters": {
+          "type": "number",
+          "description": "Reported horizontal accuracy radius in meters (0 to 1000000)."
+        },
+        "altitudeMeters": {
+          "type": "number",
+          "description": "Optional altitude in meters (-1000 to 100000)."
+        },
+        "headingDegrees": {
+          "type": "number",
+          "description": "Optional compass heading in degrees (0 to 360)."
+        },
+        "speedMps": {
+          "type": "number",
+          "description": "Optional travel speed in meters per second (0 to 500)."
+        },
+        "source": {
+          "type": "string",
+          "description": "Trigger source for this location capture.",
+          "enum": ["login_capture", "manual_capture", "auto_checkin"],
+          "maxLength": 24
+        },
+        "timezone": {
+          "type": "string",
+          "description": "Client IANA timezone identifier.",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "sequence": {
+          "type": "number",
+          "description": "Monotonic numeric timestamp for deterministic client ordering."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server timestamp when the location capture was recorded."
+        }
+      },
+      "required": [
+        "ownerId",
+        "email",
+        "latitude",
+        "longitude",
+        "accuracyMeters",
+        "source",
+        "timezone",
+        "sequence",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },
-      "description": "Private user account profile and synced HELLO EON settings; strictly owner-only."
+      "description": "Private user account profile, synced HELLO EON settings, and latest login/location summary; strictly owner and verified admin."
     },
     "/users/{userId}/presets/{presetId}": {
       "schema": { "$ref": "#/entities/UserHologramPreset" },
@@ -396,6 +599,14 @@
     "/users/{userId}/chatThreads/{threadId}/messages/{messageId}": {
       "schema": { "$ref": "#/entities/UserChatMessage" },
       "description": "Append-only AI chat messages within a user's thread, atomically gated by parent user and thread ownership."
+    },
+    "/users/{userId}/loginHistory/{eventId}": {
+      "schema": { "$ref": "#/entities/UserLoginHistoryEntry" },
+      "description": "Append-only login detail history per user; readable only by owner or verified bootstrap admin."
+    },
+    "/users/{userId}/locationHistory/{entryId}": {
+      "schema": { "$ref": "#/entities/UserLocationHistoryEntry" },
+      "description": "Append-only precise geolocation history per user; readable only by owner or verified bootstrap admin."
     }
   }
 }

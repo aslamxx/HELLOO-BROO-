@@ -17,6 +17,7 @@ import {
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from './firebase';
 import type {
+  AdminUserDirectoryItem,
   AmbientTrackId,
   BackdropSceneId,
   CameraPreset,
@@ -29,6 +30,11 @@ import type {
   GraphicsTier,
   HologramFormation,
   HologramPreset,
+  LocationCaptureSource,
+  LocationHistoryEntry,
+  LoginHistoryEntry,
+  LoginHistoryEventType,
+  LoginHistoryProvider,
 } from '../types/eon';
 
 const VALID_VOICES: readonly EonVoiceName[] = ['Kore', 'Zephyr', 'Puck', 'Charon', 'Fenrir'];
@@ -830,3 +836,490 @@ export async function deleteChatThreadFromCloud(user: User, threadId: string): P
     handleFirestoreError(error, OperationType.DELETE, threadPath);
   }
 }
+
+// --- User Login Details & Precise Location History Collection (/users/{uid}/loginHistory & /locationHistory) ---
+
+export const ADMIN_BOOTSTRAP_EMAIL = 'mohammedaslams1998@gmail.com';
+
+const VALID_LOGIN_PROVIDERS: readonly LoginHistoryProvider[] = ['google', 'email', 'session_resume'];
+const VALID_LOGIN_EVENTS: readonly LoginHistoryEventType[] = [
+  'sign_in',
+  'sign_up',
+  'session_resume',
+  'sign_out',
+];
+const VALID_LOCATION_SOURCES: readonly LocationCaptureSource[] = [
+  'login_capture',
+  'manual_capture',
+  'auto_checkin',
+];
+
+export function isBootstrapAdminUser(user: User | null): boolean {
+  return Boolean(
+    user &&
+      user.emailVerified &&
+      user.email &&
+      user.email.toLowerCase() === ADMIN_BOOTSTRAP_EMAIL
+  );
+}
+
+function detectClientEnvironment(): {
+  deviceType: 'desktop' | 'mobile' | 'tablet';
+  platform: string;
+  userAgent: string;
+  timezone: string;
+  language: string;
+  screenResolution: string;
+} {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') {
+    return {
+      deviceType: 'desktop',
+      platform: 'Unknown',
+      userAgent: 'Unknown',
+      timezone: 'UTC',
+      language: 'en',
+      screenResolution: '0x0',
+    };
+  }
+
+  const ua = (navigator.userAgent || 'Browser').trim().slice(0, 280);
+  const lowerUa = ua.toLowerCase();
+  const deviceType: 'desktop' | 'mobile' | 'tablet' =
+    /ipad|tablet|playbook|silk/.test(lowerUa) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+      ? 'tablet'
+      : /mobi|android|iphone|ipod/.test(lowerUa)
+        ? 'mobile'
+        : 'desktop';
+
+  const navWithUAData = navigator as Navigator & {
+    userAgentData?: { platform?: string };
+  };
+  const rawPlatform =
+    navWithUAData.userAgentData?.platform || navigator.platform || 'Web Browser';
+  const platform = String(rawPlatform).trim().slice(0, 80) || 'Web Browser';
+
+  let timezone = 'UTC';
+  try {
+    timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  } catch {
+    timezone = 'UTC';
+  }
+
+  const language = (navigator.language || 'en-US').trim().slice(0, 24) || 'en-US';
+  const width = Math.max(0, Math.round(window.screen?.width || window.innerWidth || 0));
+  const height = Math.max(0, Math.round(window.screen?.height || window.innerHeight || 0));
+  const screenResolution = `${width}x${height}`.slice(0, 24);
+
+  return {
+    deviceType,
+    platform,
+    userAgent: ua || 'Browser',
+    timezone: timezone.trim().slice(0, 64) || 'UTC',
+    language,
+    screenResolution: screenResolution.length >= 3 ? screenResolution : '0x0',
+  };
+}
+
+export interface CapturedGeoCoordinates {
+  latitude: number;
+  longitude: number;
+  accuracyMeters: number;
+  altitudeMeters?: number;
+  headingDegrees?: number;
+  speedMps?: number;
+}
+
+/**
+ * Requests high-accuracy GPS/Wi-Fi coordinates from the browser Geolocation API.
+ */
+export function captureHighAccuracyPosition(): Promise<CapturedGeoCoordinates> {
+  return new Promise((resolve, reject) => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      reject(new Error('Geolocation is not supported in this browser.'));
+      return;
+    }
+
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const coords = pos.coords;
+        const result: CapturedGeoCoordinates = {
+          latitude: clamp(Number(coords.latitude.toFixed(7)), -90, 90),
+          longitude: clamp(Number(coords.longitude.toFixed(7)), -180, 180),
+          accuracyMeters: clamp(Math.round(coords.accuracy || 0), 0, 1000000),
+        };
+        if (typeof coords.altitude === 'number' && Number.isFinite(coords.altitude)) {
+          result.altitudeMeters = clamp(Number(coords.altitude.toFixed(1)), -1000, 100000);
+        }
+        if (
+          typeof coords.heading === 'number' &&
+          Number.isFinite(coords.heading) &&
+          coords.heading >= 0 &&
+          coords.heading <= 360
+        ) {
+          result.headingDegrees = clamp(Number(coords.heading.toFixed(1)), 0, 360);
+        }
+        if (typeof coords.speed === 'number' && Number.isFinite(coords.speed) && coords.speed >= 0) {
+          result.speedMps = clamp(Number(coords.speed.toFixed(2)), 0, 500);
+        }
+        resolve(result);
+      },
+      (err) => {
+        if (err.code === err.PERMISSION_DENIED) {
+          reject(
+            new Error(
+              'Location access was denied. Allow location permission in your browser site settings to save precise coordinates.'
+            )
+          );
+        } else if (err.code === err.TIMEOUT) {
+          reject(new Error('Location request timed out. Move near a window or try again.'));
+        } else {
+          reject(new Error('Unable to determine precise location right now.'));
+        }
+      },
+      {
+        enableHighAccuracy: true,
+        timeout: 12000,
+        maximumAge: 0,
+      }
+    );
+  });
+}
+
+/**
+ * Persists an immutable login event under /users/{uid}/loginHistory/{eventId}
+ * and atomically updates lastLoginAt / lastLoginProvider on /users/{uid}.
+ */
+export async function recordLoginHistoryToCloud(
+  user: User,
+  input: {
+    provider: LoginHistoryProvider;
+    eventType: LoginHistoryEventType;
+  }
+): Promise<string | null> {
+  if (!isVerifiedFirebaseUser(user)) return null;
+
+  const eventId = sanitizeId(
+    `login-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+    'login'
+  );
+  const path = `users/${user.uid}/loginHistory/${eventId}`;
+  const userRef = doc(db, 'users', user.uid);
+  const eventRef = doc(db, 'users', user.uid, 'loginHistory', eventId);
+
+  const env = detectClientEnvironment();
+  const safeProvider = VALID_LOGIN_PROVIDERS.includes(input.provider)
+    ? input.provider
+    : 'session_resume';
+  const safeEvent = VALID_LOGIN_EVENTS.includes(input.eventType)
+    ? input.eventType
+    : 'session_resume';
+  const safeEmail = user.email!.trim().slice(0, 254);
+  const safeName = (user.displayName || user.email?.split('@')[0] || 'Explorer')
+    .trim()
+    .slice(0, 80);
+
+  const batch = writeBatch(db);
+  batch.set(eventRef, {
+    ownerId: user.uid,
+    email: safeEmail,
+    displayName: safeName || 'Explorer',
+    provider: safeProvider,
+    eventType: safeEvent,
+    deviceType: env.deviceType,
+    platform: env.platform,
+    userAgent: env.userAgent,
+    timezone: env.timezone,
+    language: env.language,
+    screenResolution: env.screenResolution,
+    sequence: clamp(Date.now(), 0, MAX_SEQUENCE),
+    createdAt: serverTimestamp(),
+  });
+  batch.update(userRef, {
+    lastLoginAt: serverTimestamp(),
+    lastLoginProvider: safeProvider,
+    updatedAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+    return eventId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+/**
+ * Persists an immutable precise location capture under /users/{uid}/locationHistory/{entryId}
+ * and atomically updates latest location summary on /users/{uid}.
+ */
+export async function recordLocationHistoryToCloud(
+  user: User,
+  input: CapturedGeoCoordinates & {
+    source: LocationCaptureSource;
+  }
+): Promise<string | null> {
+  if (!isVerifiedFirebaseUser(user)) return null;
+
+  const entryId = sanitizeId(
+    `loc-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+    'loc'
+  );
+  const path = `users/${user.uid}/locationHistory/${entryId}`;
+  const userRef = doc(db, 'users', user.uid);
+  const entryRef = doc(db, 'users', user.uid, 'locationHistory', entryId);
+
+  const env = detectClientEnvironment();
+  const safeLat = clamp(input.latitude, -90, 90);
+  const safeLng = clamp(input.longitude, -180, 180);
+  const safeAcc = clamp(input.accuracyMeters, 0, 1000000);
+  const safeSource = VALID_LOCATION_SOURCES.includes(input.source)
+    ? input.source
+    : 'manual_capture';
+
+  const entryPayload: Record<string, unknown> = {
+    ownerId: user.uid,
+    email: user.email!.trim().slice(0, 254),
+    latitude: safeLat,
+    longitude: safeLng,
+    accuracyMeters: safeAcc,
+    source: safeSource,
+    timezone: env.timezone,
+    sequence: clamp(Date.now(), 0, MAX_SEQUENCE),
+    createdAt: serverTimestamp(),
+  };
+  if (typeof input.altitudeMeters === 'number' && Number.isFinite(input.altitudeMeters)) {
+    entryPayload.altitudeMeters = clamp(input.altitudeMeters, -1000, 100000);
+  }
+  if (typeof input.headingDegrees === 'number' && Number.isFinite(input.headingDegrees)) {
+    entryPayload.headingDegrees = clamp(input.headingDegrees, 0, 360);
+  }
+  if (typeof input.speedMps === 'number' && Number.isFinite(input.speedMps)) {
+    entryPayload.speedMps = clamp(input.speedMps, 0, 500);
+  }
+
+  const batch = writeBatch(db);
+  batch.set(entryRef, entryPayload);
+  batch.update(userRef, {
+    lastLatitude: safeLat,
+    lastLongitude: safeLng,
+    lastLocationAccuracy: safeAcc,
+    updatedAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+    return entryId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function saveLocationConsentToCloud(user: User, enabled: boolean): Promise<void> {
+  if (!isVerifiedFirebaseUser(user)) return;
+  const path = `users/${user.uid}`;
+  try {
+    await updateDoc(doc(db, 'users', user.uid), {
+      locationConsentEnabled: Boolean(enabled),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export function subscribeUserLoginHistory(
+  targetUserId: string,
+  onEntries: (entries: LoginHistoryEntry[]) => void,
+  onError?: (err: unknown) => void
+): Unsubscribe {
+  const safeUid = sanitizeId(targetUserId, 'user');
+  const path = `users/${safeUid}/loginHistory`;
+  const q = query(
+    collection(db, 'users', safeUid, 'loginHistory'),
+    where('ownerId', '==', safeUid)
+  );
+
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const items: LoginHistoryEntry[] = snapshot.docs.map((docSnap) => {
+        const d = docSnap.data() as Record<string, unknown>;
+        return {
+          id: docSnap.id,
+          ownerId: typeof d.ownerId === 'string' ? d.ownerId : safeUid,
+          email: typeof d.email === 'string' ? d.email : '',
+          displayName: typeof d.displayName === 'string' ? d.displayName : 'Explorer',
+          provider: VALID_LOGIN_PROVIDERS.includes(d.provider as LoginHistoryProvider)
+            ? (d.provider as LoginHistoryProvider)
+            : 'session_resume',
+          eventType: VALID_LOGIN_EVENTS.includes(d.eventType as LoginHistoryEventType)
+            ? (d.eventType as LoginHistoryEventType)
+            : 'session_resume',
+          deviceType:
+            d.deviceType === 'mobile' || d.deviceType === 'tablet' ? d.deviceType : 'desktop',
+          platform: typeof d.platform === 'string' ? d.platform : 'Web',
+          userAgent: typeof d.userAgent === 'string' ? d.userAgent : '',
+          timezone: typeof d.timezone === 'string' ? d.timezone : 'UTC',
+          language: typeof d.language === 'string' ? d.language : 'en',
+          screenResolution: typeof d.screenResolution === 'string' ? d.screenResolution : '',
+          sequence:
+            typeof d.sequence === 'number' && Number.isFinite(d.sequence)
+              ? d.sequence
+              : toEpochMs(toIsoTimestamp(d.createdAt)),
+          createdAt: toIsoTimestamp(d.createdAt),
+        };
+      });
+      items.sort((a, b) => b.sequence - a.sequence);
+      onEntries(items);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        onError?.(wrapped);
+      }
+    }
+  );
+}
+
+export function subscribeUserLocationHistory(
+  targetUserId: string,
+  onEntries: (entries: LocationHistoryEntry[]) => void,
+  onError?: (err: unknown) => void
+): Unsubscribe {
+  const safeUid = sanitizeId(targetUserId, 'user');
+  const path = `users/${safeUid}/locationHistory`;
+  const q = query(
+    collection(db, 'users', safeUid, 'locationHistory'),
+    where('ownerId', '==', safeUid)
+  );
+
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const items: LocationHistoryEntry[] = snapshot.docs.map((docSnap) => {
+        const d = docSnap.data() as Record<string, unknown>;
+        return {
+          id: docSnap.id,
+          ownerId: typeof d.ownerId === 'string' ? d.ownerId : safeUid,
+          email: typeof d.email === 'string' ? d.email : '',
+          latitude: typeof d.latitude === 'number' ? d.latitude : 0,
+          longitude: typeof d.longitude === 'number' ? d.longitude : 0,
+          accuracyMeters: typeof d.accuracyMeters === 'number' ? d.accuracyMeters : 0,
+          ...(typeof d.altitudeMeters === 'number' ? { altitudeMeters: d.altitudeMeters } : {}),
+          ...(typeof d.headingDegrees === 'number' ? { headingDegrees: d.headingDegrees } : {}),
+          ...(typeof d.speedMps === 'number' ? { speedMps: d.speedMps } : {}),
+          source: VALID_LOCATION_SOURCES.includes(d.source as LocationCaptureSource)
+            ? (d.source as LocationCaptureSource)
+            : 'manual_capture',
+          timezone: typeof d.timezone === 'string' ? d.timezone : 'UTC',
+          sequence:
+            typeof d.sequence === 'number' && Number.isFinite(d.sequence)
+              ? d.sequence
+              : toEpochMs(toIsoTimestamp(d.createdAt)),
+          createdAt: toIsoTimestamp(d.createdAt),
+        };
+      });
+      items.sort((a, b) => b.sequence - a.sequence);
+      onEntries(items);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        onError?.(wrapped);
+      }
+    }
+  );
+}
+
+export async function deleteLoginHistoryEntryFromCloud(
+  user: User,
+  targetUserId: string,
+  eventId: string
+): Promise<void> {
+  if (!isVerifiedFirebaseUser(user)) return;
+  const safeUid = sanitizeId(targetUserId, 'user');
+  const safeEventId = sanitizeId(eventId, 'login');
+  const path = `users/${safeUid}/loginHistory/${safeEventId}`;
+  try {
+    await deleteDoc(doc(db, 'users', safeUid, 'loginHistory', safeEventId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function deleteLocationHistoryEntryFromCloud(
+  user: User,
+  targetUserId: string,
+  entryId: string
+): Promise<void> {
+  if (!isVerifiedFirebaseUser(user)) return;
+  const safeUid = sanitizeId(targetUserId, 'user');
+  const safeEntryId = sanitizeId(entryId, 'loc');
+  const path = `users/${safeUid}/locationHistory/${safeEntryId}`;
+  try {
+    await deleteDoc(doc(db, 'users', safeUid, 'locationHistory', safeEntryId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+/**
+ * Verified bootstrap admin only: subscribes to the complete registered /users directory
+ * so the site owner can inspect saved login & location history anytime.
+ */
+export function subscribeAdminUsersDirectory(
+  user: User,
+  onUsers: (users: AdminUserDirectoryItem[]) => void,
+  onError?: (err: unknown) => void
+): Unsubscribe {
+  if (!isBootstrapAdminUser(user)) {
+    onUsers([]);
+    return () => {};
+  }
+
+  const path = 'users';
+  return onSnapshot(
+    collection(db, 'users'),
+    (snapshot) => {
+      const items: AdminUserDirectoryItem[] = snapshot.docs.map((docSnap) => {
+        const d = docSnap.data() as Record<string, unknown>;
+        return {
+          uid: docSnap.id,
+          displayName: typeof d.displayName === 'string' ? d.displayName : 'Explorer',
+          email: typeof d.email === 'string' ? d.email : '',
+          photoURL: typeof d.photoURL === 'string' ? d.photoURL : undefined,
+          lastLoginAt: d.lastLoginAt ? toIsoTimestamp(d.lastLoginAt) : undefined,
+          lastLoginProvider: VALID_LOGIN_PROVIDERS.includes(
+            d.lastLoginProvider as LoginHistoryProvider
+          )
+            ? (d.lastLoginProvider as LoginHistoryProvider)
+            : undefined,
+          lastLatitude: typeof d.lastLatitude === 'number' ? d.lastLatitude : undefined,
+          lastLongitude: typeof d.lastLongitude === 'number' ? d.lastLongitude : undefined,
+          lastLocationAccuracy:
+            typeof d.lastLocationAccuracy === 'number' ? d.lastLocationAccuracy : undefined,
+          locationConsentEnabled:
+            typeof d.locationConsentEnabled === 'boolean' ? d.locationConsentEnabled : undefined,
+          createdAt: toIsoTimestamp(d.createdAt),
+          updatedAt: toIsoTimestamp(d.updatedAt),
+        };
+      });
+      items.sort(
+        (a, b) =>
+          toEpochMs(b.lastLoginAt || b.updatedAt) - toEpochMs(a.lastLoginAt || a.updatedAt)
+      );
+      onUsers(items);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        onError?.(wrapped);
+      }
+    }
+  );
+}
+

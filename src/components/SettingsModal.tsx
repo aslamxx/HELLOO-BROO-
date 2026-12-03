@@ -13,6 +13,7 @@ import {
   Eye,
   Bell,
   Smartphone,
+  Database,
 } from 'lucide-react';
 import type {
   AmbientTrackId,
@@ -42,6 +43,7 @@ interface SettingsModalProps {
   onReplayIntro: () => void;
   onUploadGlb: (file: File) => void;
   onResetGlb: () => void;
+  onOpenDataHistory?: () => void;
 }
 
 const VOICE_OPTIONS: Array<{ id: EonVoiceName; label: string; character: string }> = [
@@ -72,6 +74,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onReplayIntro,
   onUploadGlb,
   onResetGlb,
+  onOpenDataHistory,
 }) => {
   const [micDevices, setMicDevices] = useState<MediaDeviceInfo[]>([]);
   const [handleDraft, setHandleDraft] = useState(settings.userHandle);
@@ -570,6 +573,30 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </span>
               </div>
             </div>
+
+            {onOpenDataHistory && (
+              <div className="flex items-center justify-between rounded-xl border border-[rgba(217,70,239,0.28)] bg-[#140B1C]/80 px-3.5 py-2.5 gap-3">
+                <div className="min-w-0">
+                  <div className="text-xs font-medium text-[#FFF5FC]">
+                    Data Collection &amp; Location History
+                  </div>
+                  <div className="text-[11px] text-[#B6ADCA]">
+                    Inspect saved login details, precise GPS captures, auto-capture settings, and JSON exports
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenDataHistory();
+                  }}
+                  className="min-h-[34px] px-3 rounded-lg bg-[#D946EF]/20 hover:bg-[#D946EF]/32 border border-[#F472B6]/45 text-xs font-medium text-[#FCE7F3] flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+                >
+                  <Database className="w-3.5 h-3.5 text-[#F472B6]" />
+                  Open History
+                </button>
+              </div>
+            )}
           </section>
 
           {/* 4. Collaborative Room Identity */}

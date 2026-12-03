@@ -75,3 +75,28 @@
     ```json
     { "ownerId": "userA", "threadId": "thread-1", "role": "assistant", "text": "Hello", "mode": "companion", "sequence": 1700000000001, "actionSummaries": [1,2,3,4,5,6,7,8,9,10,11], "isSystem": true }
     ```
+17. **Unverified Admin Email Spoofing on User Directory** (`LIST /users`, `auth: { uid: "spoofUid", email: "mohammedaslams1998@gmail.com", email_verified: false }`):
+    ```json
+    { "targetCollection": "/users" }
+    ```
+18. **Cross-User Precise Location PII Read** (`LIST /users/victimUid/locationHistory`, `auth: { uid: "attackerUid", email: "attacker@example.com", email_verified: true }`):
+    ```json
+    { "targetCollection": "/users/victimUid/locationHistory" }
+    ```
+19. **Out-of-Range Coordinate Poisoning on Location History** (`CREATE /users/userA/locationHistory/loc-1`, `auth: { uid: "userA", email: "a@example.com", email_verified: true }`):
+    ```json
+    { "ownerId": "userA", "email": "a@example.com", "latitude": 245.5, "longitude": -999, "accuracyMeters": -10, "source": "manual_capture", "timezone": "UTC", "sequence": 1700000000002 }
+    ```
+20. **Immutable Login History Tampering** (`UPDATE /users/userA/loginHistory/log-1`, `auth: { uid: "userA", email: "a@example.com", email_verified: true }`):
+    ```json
+    { "provider": "google", "userAgent": "forged" }
+    ```
+21. **Immutable Location History Tampering** (`UPDATE /users/userA/locationHistory/loc-1`, `auth: { uid: "userA", email: "a@example.com", email_verified: true }`):
+    ```json
+    { "latitude": 0, "longitude": 0 }
+    ```
+22. **Orphaned Login History Write Without Parent User Profile** (`CREATE /users/ghostUser/loginHistory/log-1`, `auth: { uid: "ghostUser", email: "ghost@example.com", email_verified: true }`):
+    ```json
+    { "ownerId": "ghostUser", "email": "ghost@example.com", "displayName": "Ghost", "provider": "google", "eventType": "sign_in", "deviceType": "desktop", "platform": "macOS", "userAgent": "Mozilla/5.0", "timezone": "UTC", "language": "en-US", "screenResolution": "1440x900", "sequence": 1700000000003 }
+    ```
+
