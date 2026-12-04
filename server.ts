@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import express from 'express';
+import fs from 'fs';
 import { promises as dns } from 'dns';
 import http from 'http';
 import net from 'net';
@@ -20,19 +21,6 @@ import {
   transcribeAudioClip,
 } from './server/gemini.ts';
 import { store } from './server/store.ts';
-import {
-  checkAuthRateLimit,
-  extractBearerToken,
-  hashPassword,
-  issueSessionToken,
-  normalizeDisplayName,
-  normalizeEmail,
-  normalizePreferredVoice,
-  revokeSessionToken,
-  validateSignupPassword,
-  verifyPassword,
-  verifySessionToken,
-} from './server/auth.ts';
 import type {
   AdaptivePreference,
   CalendarEventItem,
@@ -56,159 +44,79 @@ async function startServer() {
 
   // --- Health ---
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, service: 'HELLO EON' });
+    res.json({ ok: true, service: 'EON' });
   });
 
-  // --- Account Authentication (Email + Password with Scrypt & Signed Bearer Session) ---
-  app.post('/api/auth/signup', async (req, res) => {
-    const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
-    if (!checkAuthRateLimit(clientIp)) {
-      res.status(429).json({ error: 'Too many authentication attempts. Please wait a few minutes.' });
-      return;
-    }
-    try {
-      const body = (req.body || {}) as {
-        displayName?: unknown;
-        email?: unknown;
-        password?: unknown;
-        preferredVoice?: unknown;
-      };
-      const displayName = normalizeDisplayName(body.displayName);
-      const email = normalizeEmail(body.email);
-      const password = validateSignupPassword(body.password);
-      const preferredVoice = normalizePreferredVoice(body.preferredVoice);
+  // --- Zero-404 Default 3D Avatar Model Discovery (granado_espada_meriel_3d_model_extract) ---
+  app.get('/api/models/avatar', (_req, res) => {
+    const modelsRoot = path.resolve(process.cwd(), 'public', 'models');
+    const relCandidates = [
+      'granado_espada_meriel_3d_model_extract.glb',
+      'granado_espada_meriel_3d_model_extract.gltf',
+      'granado_espada_meriel_3d_model_extract/granado_espada_meriel_3d_model_extract.glb',
+      'granado_espada_meriel_3d_model_extract/granado_espada_meriel_3d_model_extract.gltf',
+      'granado_espada_meriel_3d_model_extract/scene.glb',
+      'granado_espada_meriel_3d_model_extract/scene.gltf',
+    ];
 
-      if (!displayName) {
-        res.status(400).json({ error: 'Please enter your name (1–64 characters).' });
-        return;
-      }
-      if (!email) {
-        res.status(400).json({ error: 'Please enter a valid email address.' });
-        return;
-      }
-      if (!password) {
-        res.status(400).json({ error: 'Password must be between 8 and 128 characters.' });
-        return;
-      }
-
-      if (store.findAccountRecordByEmail(email)) {
-        res.status(409).json({
-          error: 'An account with this email already exists. Please log in instead.',
+    for (const rel of relCandidates) {
+      const fullPath = path.join(modelsRoot, rel);
+      if (fs.existsSync(fullPath) && fs.statSync(fullPath).isFile()) {
+        const encodedUrl = `/models/${rel.split('/').map(encodeURIComponent).join('/')}`;
+        res.json({
+          available: true,
+          url: encodedUrl,
+          filename: path.basename(rel),
+          modelName: 'granado_espada_meriel_3d_model_extract',
         });
         return;
       }
-
-      const { hash, salt } = await hashPassword(password);
-      const user = store.createAccount({
-        email,
-        displayName,
-        passwordHash: hash,
-        passwordSalt: salt,
-        preferredVoice,
-      });
-      const token = issueSessionToken(user.id, user.email);
-      res.status(201).json({ user, token });
-    } catch (err) {
-      res.status(500).json({
-        error: err instanceof Error ? err.message : 'Unable to create account right now.',
-      });
     }
-  });
 
-  app.post('/api/auth/login', async (req, res) => {
-    const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
-    if (!checkAuthRateLimit(clientIp)) {
-      res.status(429).json({ error: 'Too many sign-in attempts. Please wait a few minutes.' });
-      return;
-    }
+    // Also scan public/models/ (1 level deep) for any matching meriel .glb/.gltf extract
     try {
-      const body = (req.body || {}) as {
-        email?: unknown;
-        password?: unknown;
-      };
-      const email = normalizeEmail(body.email);
-      const password = typeof body.password === 'string' ? body.password : '';
-      if (!email || !password) {
-        res.status(400).json({ error: 'Email and password are required.' });
-        return;
+      if (fs.existsSync(modelsRoot)) {
+        const entries = fs.readdirSync(modelsRoot, { withFileTypes: true });
+        for (const entry of entries) {
+          if (
+            entry.isFile() &&
+            /\.(glb|gltf)$/i.test(entry.name) &&
+            /meriel|granado_espada/i.test(entry.name)
+          ) {
+            res.json({
+              available: true,
+              url: `/models/${encodeURIComponent(entry.name)}`,
+              filename: entry.name,
+              modelName: 'granado_espada_meriel_3d_model_extract',
+            });
+            return;
+          }
+          if (entry.isDirectory() && /meriel|granado_espada/i.test(entry.name)) {
+            const subDir = path.join(modelsRoot, entry.name);
+            const subFiles = fs.readdirSync(subDir, { withFileTypes: true });
+            const match = subFiles.find((f) => f.isFile() && /\.(glb|gltf)$/i.test(f.name));
+            if (match) {
+              res.json({
+                available: true,
+                url: `/models/${encodeURIComponent(entry.name)}/${encodeURIComponent(match.name)}`,
+                filename: match.name,
+                modelName: 'granado_espada_meriel_3d_model_extract',
+              });
+              return;
+            }
+          }
+        }
       }
-
-      const record = store.findAccountRecordByEmail(email);
-      if (!record) {
-        res.status(401).json({ error: 'Invalid email or password.' });
-        return;
-      }
-
-      const valid = await verifyPassword(password, record.passwordHash, record.passwordSalt);
-      if (!valid) {
-        res.status(401).json({ error: 'Invalid email or password.' });
-        return;
-      }
-
-      const user = store.findPublicAccountById(record.id);
-      if (!user) {
-        res.status(401).json({ error: 'Invalid email or password.' });
-        return;
-      }
-
-      const token = issueSessionToken(user.id, user.email);
-      res.json({ user, token });
-    } catch (err) {
-      res.status(500).json({
-        error: err instanceof Error ? err.message : 'Unable to sign in right now.',
-      });
+    } catch {
+      // Ignore directory scan errors and return unavailable cleanly
     }
-  });
 
-  app.get('/api/auth/me', (req, res) => {
-    const token = extractBearerToken(req.headers.authorization);
-    const payload = verifySessionToken(token);
-    if (!payload) {
-      res.status(401).json({ error: 'Not authenticated.' });
-      return;
-    }
-    const user = store.findPublicAccountById(payload.sub);
-    if (!user) {
-      res.status(401).json({ error: 'Account session is no longer valid.' });
-      return;
-    }
-    res.json({ user });
-  });
-
-  app.patch('/api/auth/profile', (req, res) => {
-    const token = extractBearerToken(req.headers.authorization);
-    const payload = verifySessionToken(token);
-    if (!payload) {
-      res.status(401).json({ error: 'Not authenticated.' });
-      return;
-    }
-    const body = (req.body || {}) as {
-      displayName?: unknown;
-      preferredVoice?: unknown;
-    };
-    const nextName =
-      body.displayName !== undefined ? normalizeDisplayName(body.displayName) : undefined;
-    if (body.displayName !== undefined && !nextName) {
-      res.status(400).json({ error: 'Display name must be 1–64 characters.' });
-      return;
-    }
-    const nextVoice =
-      body.preferredVoice !== undefined ? normalizePreferredVoice(body.preferredVoice) : undefined;
-    const updated = store.updateAccountProfile(payload.sub, {
-      ...(nextName ? { displayName: nextName } : {}),
-      ...(nextVoice ? { preferredVoice: nextVoice } : {}),
+    res.json({
+      available: false,
+      url: null,
+      filename: null,
+      modelName: 'granado_espada_meriel_3d_model_extract',
     });
-    if (!updated) {
-      res.status(404).json({ error: 'Account not found.' });
-      return;
-    }
-    res.json({ user: updated });
-  });
-
-  app.post('/api/auth/logout', (req, res) => {
-    const token = extractBearerToken(req.headers.authorization);
-    revokeSessionToken(token);
-    res.json({ ok: true });
   });
 
   // --- Presets API ---
@@ -609,7 +517,7 @@ async function startServer() {
                   note:
                     call.name === 'propose_task' || call.name === 'propose_calendar_event'
                       ? 'Confirmation modal staged for user approval.'
-                      : 'Executed across HELLO EON room and Neural Cosmos.',
+                      : 'Executed across EON room and Neural Cosmos.',
                 },
               },
             };
@@ -788,14 +696,97 @@ async function startServer() {
   // --- Frontend Serving (Vite Dev Middleware or Static Dist) ---
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');
-    const hmrDisabled = process.env.DISABLE_HMR === 'true';
+    // HMR is disabled in AI Studio; default to zero-WebSocket Vite client unless explicitly enabled
+    const hmrDisabled = process.env.DISABLE_HMR !== 'false';
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
         hmr: hmrDisabled ? false : { server },
+        ...(hmrDisabled ? { ws: false as const } : {}),
       },
       appType: 'spa',
     });
+
+    if (hmrDisabled) {
+      // Vite 8 still injects /@vite/client in SPA middleware mode to power CSS style updates.
+      // Serve a compatible zero-WebSocket client shim so browsers never open a doomed HMR socket.
+      const noWsViteClient = `
+const sheetsMap = new Map();
+const linkSheetsMap = new Map();
+if (typeof document !== 'undefined') {
+  document.querySelectorAll('style[data-vite-dev-id]').forEach((el) => {
+    sheetsMap.set(el.getAttribute('data-vite-dev-id'), el);
+  });
+  document.querySelectorAll('link[rel="stylesheet"][data-vite-dev-id]').forEach((el) => {
+    linkSheetsMap.set(el.getAttribute('data-vite-dev-id'), el);
+  });
+}
+let lastInsertedStyle;
+export function updateStyle(id, content) {
+  if (typeof document === 'undefined' || linkSheetsMap.has(id)) return;
+  let style = sheetsMap.get(id);
+  if (!style) {
+    style = document.createElement('style');
+    style.setAttribute('type', 'text/css');
+    style.setAttribute('data-vite-dev-id', id);
+    style.textContent = content;
+    if (!lastInsertedStyle) {
+      document.head.appendChild(style);
+      setTimeout(() => { lastInsertedStyle = undefined; }, 0);
+    } else {
+      lastInsertedStyle.insertAdjacentElement('afterend', style);
+    }
+    lastInsertedStyle = style;
+  } else if (style.textContent !== content) {
+    style.textContent = content;
+  }
+  sheetsMap.set(id, style);
+}
+export function removeStyle(id) {
+  if (typeof document === 'undefined') return;
+  if (linkSheetsMap.has(id)) {
+    document.querySelectorAll('link[rel="stylesheet"][data-vite-dev-id="' + CSS.escape(id) + '"]').forEach((el) => el.remove());
+    linkSheetsMap.delete(id);
+  }
+  const style = sheetsMap.get(id);
+  if (style) {
+    style.remove();
+    sheetsMap.delete(id);
+  }
+}
+const hotDataMap = new Map();
+export function createHotContext(ownerPath) {
+  if (!hotDataMap.has(ownerPath)) hotDataMap.set(ownerPath, {});
+  return {
+    get data() { return hotDataMap.get(ownerPath); },
+    accept() {},
+    acceptExports() {},
+    dispose() {},
+    prune() {},
+    decline() {},
+    invalidate() {},
+    on() {},
+    off() {},
+    send() {},
+  };
+}
+export function injectQuery(url, queryToInject) {
+  if (url[0] !== '.' && url[0] !== '/') return url;
+  const pathname = url.replace(/[?#].*$/, '');
+  const { search, hash } = new URL(url, 'http://vite.dev');
+  return pathname + '?' + queryToInject + (search ? '&' + search.slice(1) : '') + (hash || '');
+}
+export class ErrorOverlay extends HTMLElement {
+  close() { this.remove(); }
+}
+`;
+      app.get('/@vite/client', (_req, res) => {
+        res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-cache');
+        res.send(noWsViteClient);
+      });
+    }
+
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
@@ -1147,7 +1138,7 @@ async function startServer() {
                         result:
                           call.name === 'propose_task' || call.name === 'propose_calendar_event'
                             ? 'Confirmation modal displayed for user approval.'
-                            : 'Applied across HELLO EON room and Neural Cosmos.',
+                            : 'Applied across EON room and Neural Cosmos.',
                       },
                     };
                   })
@@ -1246,7 +1237,7 @@ async function startServer() {
   });
 
   server.listen(PORT, '0.0.0.0', () => {
-    console.log(`HELLO EON server running on http://0.0.0.0:${PORT}`);
+    console.log(`EON server running on http://0.0.0.0:${PORT}`);
   });
 }
 

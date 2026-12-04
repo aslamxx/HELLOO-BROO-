@@ -1,4 +1,5 @@
 import React from 'react';
+import { motion } from 'motion/react';
 import { ArrowLeft, Music, Pause, Play, Volume2, VolumeX } from 'lucide-react';
 import type { AmbientTrackId } from '../types/eon';
 import {
@@ -54,7 +55,7 @@ export const MusicEnvironmentPopover: React.FC<MusicEnvironmentPopoverProps> = (
   const isActivelyPlaying = musicEnabled && !musicMuted;
 
   return (
-    <section className="absolute inset-0 z-20 bg-[#060609] overflow-hidden flex flex-col uai-page-enter">
+    <section className="absolute inset-0 z-20 bg-[#060609] overflow-hidden flex flex-col">
       {/* Animated Pink-Orchid Atmospheric Backdrop */}
       <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
         <div
@@ -301,24 +302,40 @@ export const MusicEnvironmentPopover: React.FC<MusicEnvironmentPopoverProps> = (
                 <button
                   type="button"
                   onClick={() => onChangeDuckMode('duck')}
-                  className={`py-1.5 rounded-lg text-xs font-medium transition-colors ${
+                  className={`relative py-1.5 rounded-lg text-xs font-medium transition-colors ${
                     duckMode === 'duck'
-                      ? 'bg-[#EC4899]/25 text-[#F9A8D4] border border-[#F472B6]/45'
-                      : 'text-[#B8B0CE] hover:text-[#FFF5FC] border border-transparent'
+                      ? 'text-[#F9A8D4]'
+                      : 'text-[#B8B0CE] hover:text-[#FFF5FC]'
                   }`}
                 >
-                  Duck Low
+                  {duckMode === 'duck' && (
+                    <motion.span
+                      layoutId="sound-duck-highlight"
+                      transition={{ type: 'spring', stiffness: 460, damping: 34 }}
+                      aria-hidden="true"
+                      className="absolute inset-0 rounded-lg bg-[#EC4899]/25 border border-[#F472B6]/45"
+                    />
+                  )}
+                  <span className="relative z-10">Duck Low</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => onChangeDuckMode('pause')}
-                  className={`py-1.5 rounded-lg text-xs font-medium transition-colors ${
+                  className={`relative py-1.5 rounded-lg text-xs font-medium transition-colors ${
                     duckMode === 'pause'
-                      ? 'bg-[#A855F7]/30 text-[#FFF5FC] border border-[#E879F9]/45'
-                      : 'text-[#B8B0CE] hover:text-[#FFF5FC] border border-transparent'
+                      ? 'text-[#FFF5FC]'
+                      : 'text-[#B8B0CE] hover:text-[#FFF5FC]'
                   }`}
                 >
-                  Silence
+                  {duckMode === 'pause' && (
+                    <motion.span
+                      layoutId="sound-duck-highlight"
+                      transition={{ type: 'spring', stiffness: 460, damping: 34 }}
+                      aria-hidden="true"
+                      className="absolute inset-0 rounded-lg bg-[#A855F7]/30 border border-[#E879F9]/45"
+                    />
+                  )}
+                  <span className="relative z-10">Silence</span>
                 </button>
               </div>
             </div>

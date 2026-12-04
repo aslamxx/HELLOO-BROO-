@@ -251,18 +251,6 @@ export async function refreshAuthVerificationStatus(): Promise<{
   };
 }
 
-export async function updateEmailAccountProfile(patch: {
-  displayName?: string;
-  preferredVoice?: EonVoiceName;
-}): Promise<EonAccountUser | null> {
-  const user = auth.currentUser;
-  if (!user) return null;
-  if (patch.displayName && patch.displayName.trim()) {
-    await updateProfile(user, { displayName: patch.displayName.trim().slice(0, 80) });
-  }
-  return mapFirebaseUserToAccount(user, patch.preferredVoice);
-}
-
 export async function logoutEmailAccount(): Promise<void> {
   try {
     await signOut(auth);

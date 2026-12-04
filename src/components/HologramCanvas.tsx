@@ -18,10 +18,8 @@ import type {
   SpatialNode,
 } from '../types/eon';
 import { AvatarVoiceDriver } from '../engine/avatar/avatarVoiceDriver';
-import {
-  createEonProceduralAvatar,
-  type EonAvatarHandle,
-} from '../engine/avatar/eonProceduralAvatar';
+import type { CustomAvatarAsset, EonAvatarHandle } from '../engine/avatar/avatarTypes';
+import { createHoloCoreStandby } from '../engine/avatar/holoCoreStandby';
 import {
   loadCustomGlbAvatar,
   loadDefaultGlbAvatar,
@@ -60,26 +58,34 @@ export interface HologramCameraActions {
   triggerCosmicEvent: (type?: CosmicEventType) => string;
 }
 
+export interface AvatarScreenAnchor {
+  x: number;
+  y: number;
+  visible: boolean;
+}
+
 interface HologramCanvasProps {
   preset: HologramPreset;
   smartRoom: SmartRoomState;
   audioSpectrumRef: React.MutableRefObject<AudioSpectrumFrame>;
   avatarStateRef: React.MutableRefObject<AvatarBehaviorState>;
+  avatarScreenPosRef?: React.MutableRefObject<AvatarScreenAnchor>;
+  activeStudioIndex?: number;
   incomingRipple: ParticleRipple | null;
   incomingPeerBeacon: PeerBeaconUpdate | null;
   participants: Participant[];
   visualMode: EonVisualMode;
   settings: EonSettings;
-  customGlbUrl: string | null;
+  customAvatarAsset: CustomAvatarAsset | null;
   selectedNodeId: string | null;
   introActive: boolean;
   skipIntroNonce: number;
   replayIntroNonce: number;
   cameraActionRef: React.MutableRefObject<HologramCameraActions | null>;
   onSelectNode: (node: SpatialNode | null) => void;
-  onLodChange?: (tier: CameraLodTier) => void;
   onIdleOrbitInterrupted?: () => void;
   onGlbError?: (message: string) => void;
+  onDefaultAvatarDetected?: (filename: string | null) => void;
   onAvatarMorphInfo?: (info: AvatarMorphSyncInfo) => void;
   onSpawnRipple: (coords: { x: number; y: number; z: number; colorHex: string }) => void;
   onLocalCursorMove?: (coords: { x: number; y: number; z: number }) => void;
@@ -128,21 +134,23 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
   smartRoom,
   audioSpectrumRef,
   avatarStateRef,
+  avatarScreenPosRef,
+  activeStudioIndex = 0,
   incomingRipple,
   incomingPeerBeacon,
   participants,
   visualMode,
   settings,
-  customGlbUrl,
+  customAvatarAsset,
   selectedNodeId,
   introActive,
   skipIntroNonce,
   replayIntroNonce,
   cameraActionRef,
   onSelectNode,
-  onLodChange,
   onIdleOrbitInterrupted,
   onGlbError,
+  onDefaultAvatarDetected,
   onAvatarMorphInfo,
   onSpawnRipple,
   onLocalCursorMove,
@@ -158,14 +166,16 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
   const presetRef = useRef(preset);
   const smartRoomRef = useRef(smartRoom);
   const settingsRef = useRef(settings);
-  const customGlbUrlRef = useRef(customGlbUrl);
+  const customAvatarAssetRef = useRef(customAvatarAsset);
+  const activeStudioIndexRef = useRef(activeStudioIndex);
+  const avatarScreenRef = useRef(avatarScreenPosRef);
   const introActiveInitialRef = useRef(introActive);
   const onSelectNodeRef = useRef(onSelectNode);
   const onSpawnRippleRef = useRef(onSpawnRipple);
   const onLocalCursorMoveRef = useRef(onLocalCursorMove);
-  const onLodChangeRef = useRef(onLodChange);
   const onIdleOrbitInterruptedRef = useRef(onIdleOrbitInterrupted);
   const onGlbErrorRef = useRef(onGlbError);
+  const onDefaultAvatarDetectedRef = useRef(onDefaultAvatarDetected);
   const onAvatarMorphInfoRef = useRef(onAvatarMorphInfo);
   const onIntroProgressRef = useRef(onIntroProgress);
   const onIntroGreetingCueRef = useRef(onIntroGreetingCue);
@@ -174,13 +184,15 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
   presetRef.current = preset;
   smartRoomRef.current = smartRoom;
   settingsRef.current = settings;
-  customGlbUrlRef.current = customGlbUrl;
+  customAvatarAssetRef.current = customAvatarAsset;
+  activeStudioIndexRef.current = activeStudioIndex;
+  avatarScreenRef.current = avatarScreenPosRef;
   onSelectNodeRef.current = onSelectNode;
   onSpawnRippleRef.current = onSpawnRipple;
   onLocalCursorMoveRef.current = onLocalCursorMove;
-  onLodChangeRef.current = onLodChange;
   onIdleOrbitInterruptedRef.current = onIdleOrbitInterrupted;
   onGlbErrorRef.current = onGlbError;
+  onDefaultAvatarDetectedRef.current = onDefaultAvatarDetected;
   onAvatarMorphInfoRef.current = onAvatarMorphInfo;
   onIntroProgressRef.current = onIntroProgress;
   onIntroGreetingCueRef.current = onIntroGreetingCue;
@@ -294,16 +306,16 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
     introCtrlRef.current?.start(settingsRef.current.reducedMotion);
   }, [replayIntroNonce]);
 
-  // Load primary GLB avatar (custom upload override or default .glb), falling back silently to procedural EON
+  // Load EON 3D avatar (uploaded asset or granado_espada_meriel_3d_model_extract in /public/models/)
   const sceneReadyVersionRef = useRef(0);
   const avatarAbortRef = useRef<AbortController | null>(null);
-  const loadActiveAvatarRef = useRef<((urlOverride: string | null) => Promise<void>) | null>(null);
+  const loadActiveAvatarRef = useRef<((assetOverride: CustomAvatarAsset | null) => Promise<void>) | null>(null);
 
   useEffect(() => {
     const loadAvatar = loadActiveAvatarRef.current;
     if (!loadAvatar) return;
-    void loadAvatar(customGlbUrl);
-  }, [customGlbUrl]);
+    void loadAvatar(customAvatarAsset);
+  }, [customAvatarAsset]);
 
   // Primary single-WebGLRenderer lifecycle
   useEffect(() => {
@@ -385,11 +397,11 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
     shadowKeyLight.shadow.bias = -0.0005;
     shadowKeyLight.shadow.normalBias = 0.02;
 
-    const keyLight = new THREE.PointLight(0x22d3ee, 0.85, 18, 1.75);
+    const keyLight = new THREE.PointLight(0xa855f7, 0.88, 18, 1.75);
     keyLight.position.set(-3.1, 4.1, 3.4);
-    const magentaRimLight = new THREE.PointLight(0xe040a0, 0.72, 16, 1.7);
+    const magentaRimLight = new THREE.PointLight(0xd946ef, 0.92, 16, 1.65);
     magentaRimLight.position.set(3.4, 3.1, -2.4);
-    const crownFillLight = new THREE.PointLight(0x8b5cf6, 0.58, 16, 1.75);
+    const crownFillLight = new THREE.PointLight(0xa855f7, 0.72, 16, 1.7);
     crownFillLight.position.set(0, 5.6, -2.2);
     scene.add(hemiLight, shadowKeyLight, keyLight, magentaRimLight, crownFillLight);
 
@@ -492,7 +504,7 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
       );
     };
 
-    const loadActiveAvatar = async (urlOverride: string | null) => {
+    const loadActiveAvatar = async (assetOverride: CustomAvatarAsset | null) => {
       avatarAbortRef.current?.abort();
       const controller = new AbortController();
       avatarAbortRef.current = controller;
@@ -501,13 +513,14 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
       const isStale = () =>
         disposed || controller.signal.aborted || loadVersion !== sceneReadyVersionRef.current;
 
-      // 1. User-uploaded custom .glb override (if chosen in Settings)
-      if (urlOverride) {
+      // 1. User-uploaded .glb / .gltf model asset override
+      if (assetOverride) {
         try {
           const customHandle = await loadCustomGlbAvatar(
-            urlOverride,
+            assetOverride.url,
             isSoftwareGl,
-            controller.signal
+            controller.signal,
+            assetOverride.resourceMap
           );
           if (isStale()) {
             customHandle.dispose();
@@ -522,32 +535,37 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
               ? `Custom avatar could not be loaded: ${err.message}`
               : 'Custom GLB/GLTF avatar failed to load.'
           );
-          // Keep existing avatar if already mounted; otherwise fall through to default/procedural
           if (avatarHandleRef.current) return;
         }
       }
 
-      // 2. Primary default .glb character avatar (public/models/eon-avatar.glb or VITE_EON_AVATAR_GLB_URL)
+      // 2. Primary default model: granado_espada_meriel_3d_model_extract in /public/models/ (zero-404 discovery)
       try {
-        const defaultGlbHandle = await loadDefaultGlbAvatar(isSoftwareGl, controller.signal);
+        const loadedDefault = await loadDefaultGlbAvatar(isSoftwareGl, controller.signal);
         if (isStale()) {
-          defaultGlbHandle.dispose();
+          loadedDefault?.handle.dispose();
           return;
         }
-        mountAvatarHandle(defaultGlbHandle);
-        return;
+        if (loadedDefault) {
+          onDefaultAvatarDetectedRef.current?.(loadedDefault.filename);
+          mountAvatarHandle(loadedDefault.handle);
+          return;
+        }
+        onDefaultAvatarDetectedRef.current?.(null);
       } catch {
         if (isStale()) return;
-        // 3. Silent procedural avatar fallback if the GLB is absent or fails to load
-        if (!avatarHandleRef.current || avatarHandleRef.current.isCustomGlb) {
-          const proceduralFallback = createEonProceduralAvatar(isSoftwareGl);
-          mountAvatarHandle(proceduralFallback);
-        }
+        onDefaultAvatarDetectedRef.current?.(null);
+      }
+
+      // 3. Minimal holographic pedestal core standby when Meriel model file is not yet placed or uploaded
+      if (!avatarHandleRef.current || avatarHandleRef.current.isCustomGlb) {
+        const standbyCore = createHoloCoreStandby(isSoftwareGl);
+        mountAvatarHandle(standbyCore);
       }
     };
 
     loadActiveAvatarRef.current = loadActiveAvatar;
-    void loadActiveAvatar(customGlbUrlRef.current);
+    void loadActiveAvatar(customAvatarAssetRef.current);
 
     // Neural Cosmos Spatial FUI
     const cosmos = new NeuralCosmosManager(isSoftwareGl);
@@ -659,7 +677,6 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
 
     // Hybrid Camera Controller
     const cameraCtrl = new HybridCameraController(camera, renderer.domElement, isSoftwareGl, {
-      onLodChange: (tier) => onLodChangeRef.current?.(tier),
       onManualOverride: () => onIdleOrbitInterruptedRef.current?.(),
     });
     if (!introActiveInitialRef.current) {
@@ -945,11 +962,32 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
       pushRippleRef.current?.(0, 2.38, 0, colorHex);
     };
 
+    // Passive scroll/wheel-linked spatial parallax & orbital tilt for holographic Earth horizon
+    let wheelParallaxOffset = 0;
+    let wheelOrbitalTilt = 0;
+    const onStageWheel = (e: WheelEvent) => {
+      if (introCtrl.isActive()) return;
+      const dy = THREE.MathUtils.clamp(e.deltaY, -140, 140) / 140;
+      const dx = THREE.MathUtils.clamp(e.deltaX, -140, 140) / 140;
+      wheelParallaxOffset = THREE.MathUtils.clamp(wheelParallaxOffset + dy * 0.28, -1.25, 1.25);
+      wheelOrbitalTilt = THREE.MathUtils.clamp(
+        wheelOrbitalTilt + (dx * 0.065 + dy * 0.042),
+        -0.22,
+        0.22
+      );
+      cosmos.setScrollParallax(
+        wheelParallaxOffset,
+        wheelOrbitalTilt,
+        dy * 0.14 + dx * 0.12
+      );
+    };
+
     renderer.domElement.addEventListener('pointerdown', onPointerDown, { capture: true });
     renderer.domElement.addEventListener('pointermove', onPointerMove);
     renderer.domElement.addEventListener('pointerup', onPointerUp);
     renderer.domElement.addEventListener('pointercancel', onPointerCancel);
     renderer.domElement.addEventListener('dblclick', onDoubleClick);
+    renderer.domElement.addEventListener('wheel', onStageWheel, { passive: true });
 
     // ResizeObserver for crisp responsive viewport adaptation (guarded against iOS Safari URL-bar jitter)
     let lastWidth = width;
@@ -1031,10 +1069,12 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
     const camUp = new THREE.Vector3();
     const camDelta = new THREE.Vector3();
     const dirDelta = new THREE.Vector3();
+    const avatarProjVec = new THREE.Vector3();
     camera.getWorldDirection(prevCamDir);
     let smoothBlurVx = 0;
     let smoothBlurVy = 0;
     let smoothBlurZoom = 0;
+    let lastStudioIdx = activeStudioIndexRef.current;
 
     let lastTime = performance.now();
     let elapsed = 0;
@@ -1159,7 +1199,7 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
       );
 
       // Rhythmic 4-second sine-wave breathing scale animation simulating living presence
-      // (anchored at boots on the plinth y = 0.168 so VEXARIA subtly grows & shrinks without floating)
+      // (anchored flush on the obsidian plinth at y = 0.168 so the avatar breathes without floating)
       if (activeAvatar) {
         const breathMotion = curSettings.reducedMotion ? 0.2 : 1.0;
         const breathSine4s = Math.sin((elapsed * Math.PI * 2) / 4.0);
@@ -1170,7 +1210,23 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
         );
       }
 
-      // 7. Update Neural Cosmos spatial nodes, synaptic web & floor emitter
+      // 7. Scroll/wheel & studio-index spatial parallax for holographic Earth horizon + Neural Cosmos update
+      const curStudioIdx = activeStudioIndexRef.current;
+      const studioNormalized = (curStudioIdx - 3.5) / 3.5; // -1..1 across 8 studios
+      let studioSpinKick = 0;
+      if (curStudioIdx !== lastStudioIdx) {
+        studioSpinKick = (curStudioIdx - lastStudioIdx) * 0.08;
+        lastStudioIdx = curStudioIdx;
+      }
+      // Gently relax wheel offset back toward studio orbital posture when idle
+      wheelParallaxOffset = THREE.MathUtils.damp(wheelParallaxOffset, 0, 0.75, dt);
+      wheelOrbitalTilt = THREE.MathUtils.damp(wheelOrbitalTilt, 0, 0.75, dt);
+      cosmos.setScrollParallax(
+        wheelParallaxOffset + studioNormalized * 0.32,
+        wheelOrbitalTilt + studioNormalized * 0.095,
+        studioSpinKick
+      );
+
       cosmos.update(
         dt,
         elapsed,
@@ -1182,6 +1238,29 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
 
       // 8. Update Interactive Synaptic Nebula Network, Cinematic Backdrop, Cosmic Events, Visual Modes & Peer Beacons
       const audioEnergy = Math.max(spectrum.agent, spectrum.mic);
+
+      // Live audio-reactive pinkish-violet (#A855F7-#D946EF) studio rim lighting choreography
+      const voiceRimLift = Math.min(1, spectrum.agent * 1.45 + spectrum.mic * 1.2);
+      magentaRimLight.intensity = 0.92 + voiceRimLift * 0.95 + spectrum.agentMid * 0.4;
+      crownFillLight.intensity = 0.72 + voiceRimLift * 0.68 + spectrum.micTreble * 0.3;
+
+      // Project EON's 3D torso/core anchor to screen coordinates (zero GC) for magnetic Mic drop ring
+      const screenTargetRef = avatarScreenRef.current;
+      if (screenTargetRef) {
+        const rect = renderer.domElement.getBoundingClientRect();
+        avatarProjVec.set(0, 2.55, 0).project(camera);
+        const inView =
+          avatarProjVec.z >= -1 &&
+          avatarProjVec.z <= 1 &&
+          avatarProjVec.x >= -1.1 &&
+          avatarProjVec.x <= 1.1 &&
+          avatarProjVec.y >= -1.1 &&
+          avatarProjVec.y <= 1.1;
+        screenTargetRef.current.x = rect.left + (avatarProjVec.x * 0.5 + 0.5) * rect.width;
+        screenTargetRef.current.y = rect.top + (-avatarProjVec.y * 0.5 + 0.5) * rect.height;
+        screenTargetRef.current.visible = inView;
+      }
+
       const anchorCount = avatarHandleRef.current?.getNeuralAnchors?.(eonAnchors) ?? 0;
       synapticNet.update(
         dt,
@@ -1256,6 +1335,7 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
       renderer.domElement.removeEventListener('pointercancel', onPointerCancel);
       renderer.domElement.removeEventListener('dblclick', onDoubleClick);
+      renderer.domElement.removeEventListener('wheel', onStageWheel);
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost, false);
       renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored, false);
 

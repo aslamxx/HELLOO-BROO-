@@ -143,7 +143,7 @@ export class SelectiveBloomPipeline {
 
         const bloomPass = new UnrealBloomPass(
           new THREE.Vector2(w, h),
-          this.baseBloomStrength, // refined optical glow that keeps VEXARIA's face and textures razor-sharp
+          this.baseBloomStrength, // refined optical glow that keeps EON's face and textures razor-sharp
           0.46, // tighter halo so bloom never fogs over the avatar's face
           0.98 // strict HDR threshold: only emissive > 1.0 energy, orbs & particles bloom
         );

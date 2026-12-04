@@ -196,7 +196,7 @@ export const PlannerPanel: React.FC<PlannerPanelProps> = ({
       targetName: cleaned,
       description: googleConnected
         ? `Append "${cleaned}" (${sheetCategory} · ${sheetPriority} priority) to ${
-            spreadsheetTitle || 'your new HELLO EON Daily Tasks Sheet'
+            spreadsheetTitle || 'your new EON Daily Tasks Sheet'
           }${alsoAddGoogleTask ? ' and also add it to Google Tasks' : ''}.`
         : `Add "${cleaned}" (${sheetCategory} · ${sheetPriority} priority) to your local preview table. Sign in with Google above to save directly to Google Sheets.`,
       requiresGoogleAuth: googleConnected,
@@ -216,12 +216,12 @@ export const PlannerPanel: React.FC<PlannerPanelProps> = ({
     onStageMutation({
       type: 'create_sheet',
       title: 'Create New Google Sheet?',
-      targetName: 'HELLO EON — Daily Tasks',
+      targetName: 'EON — Daily Tasks',
       description:
         'Create a new spreadsheet in your Google Drive with columns: Date, Task, Category, Priority, Status, and Notes.',
       requiresGoogleAuth: true,
       payload: {
-        title: 'HELLO EON — Daily Tasks',
+        title: 'EON — Daily Tasks',
       },
     });
   };
@@ -530,7 +530,7 @@ export const PlannerPanel: React.FC<PlannerPanelProps> = ({
                       Active Sheet
                     </div>
                     <div className="text-sm font-semibold text-[#F5F3FF] truncate mt-0.5">
-                      {spreadsheetTitle || 'HELLO EON — Daily Tasks'}
+                      {spreadsheetTitle || 'EON — Daily Tasks'}
                     </div>
                   </div>
                   {spreadsheetUrl && (

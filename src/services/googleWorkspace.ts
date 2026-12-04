@@ -356,13 +356,13 @@ async function getSpreadsheetMeta(spreadsheetId: string): Promise<{
     spreadsheetUrl:
       meta.spreadsheetUrl ||
       `https://docs.google.com/spreadsheets/d/${encodeURIComponent(meta.spreadsheetId)}/edit`,
-    title: meta.properties?.title || 'HELLO EON Daily Tasks',
+    title: meta.properties?.title || 'EON Daily Tasks',
     firstSheetTitle,
   };
 }
 
 export async function createDailyTaskSpreadsheet(
-  title = 'HELLO EON — Daily Tasks Log'
+  title = 'EON — Daily Tasks Log'
 ): Promise<{
   spreadsheetId: string;
   spreadsheetUrl: string;

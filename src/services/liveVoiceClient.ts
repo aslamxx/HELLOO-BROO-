@@ -5,6 +5,7 @@ export interface LiveVoiceCallbacks {
   onStatusChange: (status: VoiceSessionStatus, detail?: string) => void;
   onInputTranscript: (text: string) => void;
   onOutputTranscript: (text: string) => void;
+  onTurnComplete?: () => void;
   onToolCall: (call: { id?: string; name: string; args: Record<string, unknown> }) => void;
   onAudioSpectrum: (frame: AudioSpectrumFrame) => void;
 }
@@ -472,14 +473,16 @@ export class LiveVoiceClient {
         if (msg.type === 'ready') {
           this.liveReady = true;
           this.hadSessionError = false;
-          this.callbacks.onStatusChange('listening', 'Say "Hello Eon" — live voice active');
+          this.callbacks.onStatusChange('listening', 'Say "EON" — live voice active');
         } else if (msg.type === 'audio' && msg.audio) {
           this.callbacks.onStatusChange('speaking');
           this.schedulePcmPlayback(msg.audio);
         } else if (msg.type === 'interrupted') {
           this.stopOutputPlayback();
+          this.callbacks.onTurnComplete?.();
           this.callbacks.onStatusChange('listening');
         } else if (msg.type === 'turn_complete') {
+          this.callbacks.onTurnComplete?.();
           this.callbacks.onStatusChange('listening');
         } else if (msg.type === 'input_transcript' && msg.text) {
           this.callbacks.onInputTranscript(msg.text);

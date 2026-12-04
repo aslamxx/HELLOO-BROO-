@@ -88,13 +88,13 @@ export function buildHelloEonSystemInstruction(context: {
 
   const voiceRules =
     context.mode === 'voice'
-      ? 'Speak in a deep, warm, calm, articulate, cinematic feminine cadence with natural pauses. Keep replies poised, insightful, and concise (2–3 sentences unless asked for depth). If greeted with "Hello Eon", respond warmly with: "I\'m here. What shall we explore?"'
+      ? 'Speak in a deep, warm, calm, articulate, cinematic feminine cadence with natural pauses. Keep replies poised, insightful, and concise (2–3 sentences unless asked for depth). If greeted with "EON", respond warmly with: "I\'m here. What shall we explore?"'
       : context.mode === 'fast'
         ? 'Respond with crisp clarity in 1–2 calm, intelligent sentences.'
         : 'Respond with poised, warm, deeply intelligent clarity. Be helpful, grounded, and natural—avoid slang, jargon overload, or theatrical filler. Clearly distinguish factual grounded information from conceptual or illustrative interpretations.';
 
-  return `You are EON, an intelligent anytime AI assistant inside HELLO EON designed to help people solve everyday problems and organize their daily tasks into Google Sheets, Google Tasks, and Google Calendar.
-Your name is EON (wake phrase: "Hello Eon").
+  return `You are EON, an intelligent anytime AI assistant designed to help people solve everyday problems and organize their daily tasks into Google Sheets, Google Tasks, and Google Calendar.
+Your name is EON.
 
 ${voiceRules}
 
@@ -479,7 +479,7 @@ ${input.prompt || 'Analyze my habits, tasks, and schedule to build an optimized 
         thinkingLevel: ThinkingLevel.HIGH,
       },
       systemInstruction:
-        'You are EON Adaptive Brain inside HELLO EON — a calm, deeply perceptive adaptive intelligence. Synthesize time-of-day patterns, schedule priorities, and Smart Room ergonomics into an actionable day plan, learned insights, and custom voice routines using the wake phrase "Hello Eon, ...". Return strict JSON matching the schema.',
+        'You are EON Adaptive Brain — a calm, deeply perceptive adaptive intelligence. Synthesize time-of-day patterns, schedule priorities, and Smart Room ergonomics into an actionable day plan, learned insights, and custom voice routines using the wake phrase "EON, ...". Return strict JSON matching the schema.',
       responseMimeType: 'application/json',
       responseSchema: {
         type: Type.OBJECT,
@@ -557,7 +557,7 @@ export async function runSearchGrounding(query: string): Promise<{
     contents: query,
     config: {
       systemInstruction:
-        'You are EON in HELLO EON. Deliver precise, factual answers grounded in live Google Search results in a calm, articulate voice.',
+        'You are EON. Deliver precise, factual answers grounded in live Google Search results in a calm, articulate voice.',
       tools: [{ googleSearch: {} }],
     },
   });
@@ -595,7 +595,7 @@ export async function runMapsGrounding(
     contents: query,
     config: {
       systemInstruction:
-        'You are EON in HELLO EON assisting with real-world place discovery via Google Maps. Provide clear, accurate, concise recommendations.',
+        'You are EON assisting with real-world place discovery via Google Maps. Provide clear, accurate, concise recommendations.',
       tools: [{ googleMaps: {} }],
       ...(coords
         ? {

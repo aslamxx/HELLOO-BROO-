@@ -149,7 +149,7 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
       payload: {
         summary: `Visit ${place.title}`,
         location: place.title,
-        description: place.uri ? `Google Maps: ${place.uri}` : 'Found in HELLO EON Explore',
+        description: place.uri ? `Google Maps: ${place.uri}` : 'Found in EON Explore',
         startIso: start.toISOString(),
         endIso: end.toISOString(),
       },

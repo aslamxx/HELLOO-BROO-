@@ -34,6 +34,7 @@ interface SettingsModalProps {
   open: boolean;
   settings: EonSettings;
   customGlbName: string | null;
+  defaultModelFilename: string | null;
   glbError: string | null;
   avatarMorphInfo: AvatarMorphSyncInfo | null;
   isTestingVoice: boolean;
@@ -41,7 +42,7 @@ interface SettingsModalProps {
   onUpdateSettings: (patch: Partial<EonSettings>) => void;
   onTestVoice: (voiceName: EonVoiceName) => void;
   onReplayIntro: () => void;
-  onUploadGlb: (file: File) => void;
+  onUploadGlb: (files: FileList | File[]) => void;
   onResetGlb: () => void;
   onOpenDataHistory?: () => void;
 }
@@ -65,6 +66,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   open,
   settings,
   customGlbName,
+  defaultModelFilename,
   glbError,
   avatarMorphInfo,
   isTestingVoice,
@@ -109,7 +111,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       className="fixed inset-0 z-50 flex items-center justify-center bg-[#060609]/84 p-4"
       role="dialog"
       aria-modal="true"
-      aria-label="HELLO EON Settings"
+      aria-label="EON Settings"
     >
       <div className="flex max-h-[88dvh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl uai-panel-strong text-[#F5F3FF]">
         {/* Header */}
@@ -336,29 +338,37 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           </section>
 
-          {/* 2. EON Holographic Avatar (.GLB / .GLTF Override) */}
+          {/* 2. EON 3D Avatar (granado_espada_meriel_3d_model_extract .GLB / .GLTF) */}
           <section className="space-y-3 border-t border-[rgba(217,70,239,0.18)] pt-5">
             <h3 className="flex items-center gap-2 text-xs font-mono uppercase tracking-[0.16em] text-[#E879F9]">
               <Upload className="h-3.5 w-3.5" />
-              Avatar Mesh
+              3D Avatar Model
             </h3>
             <p className="text-xs leading-relaxed text-[#C7C3D8]">
               Active model:{' '}
               <span className="font-medium text-[#F5F3FF]">
-                {customGlbName || 'VEXARIA — Primary 3D Avatar (Default)'}
+                {customGlbName ||
+                  (defaultModelFilename
+                    ? `${defaultModelFilename} (Public Models)`
+                    : 'Holographic Pedestal Core — Ready for granado_espada_meriel_3d_model_extract')}
               </span>
-              . Optionally override with any custom <code className="text-[#E879F9]">.glb</code> or{' '}
-              <code className="text-[#E879F9]">.gltf</code> model.
+              . Place{' '}
+              <code className="text-[#E879F9]">granado_espada_meriel_3d_model_extract.glb</code> or{' '}
+              <code className="text-[#E879F9]">.gltf</code> in{' '}
+              <code className="text-[#E879F9]">/public/models/</code>, or upload the model asset
+              below (select multiple files if loading a <code className="text-[#E879F9]">.gltf</code>{' '}
+              with external <code className="text-[#E879F9]">.bin</code> &amp; textures).
             </p>
             <div className="flex flex-wrap items-center gap-2">
               <input
                 ref={fileInputRef}
                 type="file"
-                accept=".glb,.gltf"
+                multiple
+                accept=".glb,.gltf,.bin,.png,.jpg,.jpeg,.webp"
                 className="hidden"
                 onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  if (file) onUploadGlb(file);
+                  const files = e.target.files;
+                  if (files && files.length > 0) onUploadGlb(files);
                   e.target.value = '';
                 }}
               />
@@ -368,7 +378,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 className="inline-flex items-center gap-1.5 rounded-lg border border-[rgba(217,70,239,0.38)] bg-[#A855F7]/18 px-3 py-1.5 text-xs font-medium text-[#F5F3FF] transition hover:border-[#E879F9] hover:bg-[#D946EF]/25"
               >
                 <Upload className="h-3.5 w-3.5" />
-                Load Custom .GLB / .GLTF
+                Load Meriel / .GLB / .GLTF Asset
               </button>
               {customGlbName && (
                 <button

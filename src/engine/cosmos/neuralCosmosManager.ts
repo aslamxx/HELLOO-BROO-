@@ -92,7 +92,7 @@ export const COSMOS_CANOPY_NODES: SpatialNode[] = [
     connections: ['nebula-canopy-focal', 'nebula-canopy-upper-center', 'ambient-core'],
     metrics: [
       { label: 'Channel', value: 'Live Duplex Voice' },
-      { label: 'Wake Cue', value: '"Hello Eon"' },
+      { label: 'Wake Cue', value: '"EON"' },
     ],
     actionLabel: 'Start Vocal Flow',
     actionTarget: 'voice',
@@ -851,6 +851,16 @@ export class NeuralCosmosManager {
   private hoveredNodeId: string | null = null;
   private selectedNodeId: string | null = null;
   private tempVec = new THREE.Vector3();
+
+  // Scroll/wheel-linked spatial parallax & orbital tilt state (zero-GC damped values)
+  private targetScrollParallax = 0;
+  private currentScrollParallax = 0;
+  private targetOrbitalTilt = 0;
+  private currentOrbitalTilt = 0;
+  private scrollSpinImpulse = 0;
+  private earthBaseY = -24.48;
+  private earthBaseZ = -1.6;
+  private earthBaseTiltZ = 0.16;
 
   constructor(isSoftwareGl: boolean) {
     // =========================================================================
@@ -1653,6 +1663,22 @@ export class NeuralCosmosManager {
     this.selectedNodeId = id;
   }
 
+  /**
+   * Drives smooth spatial parallax and orbital tilt on the holographic Earth horizon
+   * from stage wheel gestures and studio navigation index shifts.
+   */
+  setScrollParallax(parallaxOffset: number, orbitalTilt: number, wheelSpinDelta = 0) {
+    this.targetScrollParallax = THREE.MathUtils.clamp(parallaxOffset, -1.6, 1.6);
+    this.targetOrbitalTilt = THREE.MathUtils.clamp(orbitalTilt, -0.26, 0.26);
+    if (wheelSpinDelta !== 0) {
+      this.scrollSpinImpulse = THREE.MathUtils.clamp(
+        this.scrollSpinImpulse + wheelSpinDelta,
+        -0.42,
+        0.42
+      );
+    }
+  }
+
   projectNodes(camera: THREE.Camera, width: number, height: number): ProjectedNodeAnchor[] {
     const out: ProjectedNodeAnchor[] = [];
     for (const entry of this.nodeEntries.values()) {
@@ -1704,8 +1730,28 @@ export class NeuralCosmosManager {
     const vis = Math.max(0, Math.min(1, visibilityMul));
     const energy = Math.max(spectrum.agent, spectrum.mic);
 
-    // 1. Update Base Layer: Slowly revolving Holographic 3D Earth & Atmospheric Fresnel Rim
-    this.earthGroup.rotation.y += dt * 0.022 * motion;
+    // 1. Update Base Layer: Slowly revolving Holographic 3D Earth with scroll/wheel spatial parallax & orbital tilt
+    const parallaxDamp = reducedMotion ? 10 : 4.8;
+    this.currentScrollParallax = THREE.MathUtils.damp(
+      this.currentScrollParallax,
+      this.targetScrollParallax,
+      parallaxDamp,
+      dt
+    );
+    this.currentOrbitalTilt = THREE.MathUtils.damp(
+      this.currentOrbitalTilt,
+      this.targetOrbitalTilt,
+      parallaxDamp,
+      dt
+    );
+    this.scrollSpinImpulse = THREE.MathUtils.damp(this.scrollSpinImpulse, 0, 3.4, dt);
+
+    this.earthGroup.rotation.y += dt * (0.022 + this.scrollSpinImpulse * 0.45) * motion;
+    this.earthGroup.rotation.z = this.earthBaseTiltZ + this.currentOrbitalTilt * motion;
+    this.earthGroup.rotation.x = this.currentScrollParallax * 0.055 * motion;
+    this.earthGroup.position.y = this.earthBaseY + this.currentScrollParallax * 0.34 * motion;
+    this.earthGroup.position.z = this.earthBaseZ - Math.abs(this.currentOrbitalTilt) * 0.65 * motion;
+
     this.earthSurfaceUniforms.uTime.value = elapsed * motion;
     this.earthSurfaceUniforms.uEnergy.value = energy;
     this.earthSurfaceUniforms.uOpacity.value = 0.92 * Math.max(0.25, vis);
@@ -1723,14 +1769,18 @@ export class NeuralCosmosManager {
     (this.emitterRingA.material as THREE.MeshBasicMaterial).opacity = (0.44 + energy * 0.24) * vis;
     (this.emitterRingB.material as THREE.MeshBasicMaterial).opacity = (0.32 + energy * 0.2) * vis;
 
-    // 2. Update Outer Layer: Crisp Twinkling Milky Way Galaxy Starfield
-    this.milkyWayGroup.rotation.y += dt * 0.0045 * motion;
+    // 2. Update Outer Layer: Crisp Twinkling Milky Way Galaxy Starfield with counter-parallax depth
+    this.milkyWayGroup.rotation.y += dt * (0.0045 + this.scrollSpinImpulse * 0.06) * motion;
+    this.milkyWayGroup.rotation.x = 0.32 - this.currentScrollParallax * 0.028 * motion;
+    this.milkyWayGroup.rotation.z = -0.52 - this.currentOrbitalTilt * 0.18 * motion;
     this.milkyWayUniforms.uTime.value = elapsed * motion;
     this.milkyWayUniforms.uOpacity.value = 0.95 * Math.max(0.45, vis);
     this.galacticDustMat.opacity = (0.15 + energy * 0.05) * Math.max(0.35, vis);
 
     // 3. Update Mid-Layer: 4-Nebula Geometric Canopy slowly hovering & revolving above Earth's atmosphere
-    this.canopyGroup.rotation.y = Math.sin(elapsed * 0.095) * 0.14 * motion;
+    this.canopyGroup.rotation.y =
+      (Math.sin(elapsed * 0.095) * 0.14 + this.currentOrbitalTilt * 0.32) * motion;
+    this.canopyGroup.rotation.x = this.currentScrollParallax * 0.025 * motion;
     this.canopyGroup.updateMatrixWorld(false);
 
     for (const entry of this.canopyEntries.values()) {

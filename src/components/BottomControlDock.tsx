@@ -1,4 +1,5 @@
-import React from 'react';
+import React, { useCallback, useRef, useState } from 'react';
+import { AnimatePresence, motion, useMotionValue, useSpring } from 'motion/react';
 import {
   AudioLines,
   Camera,
@@ -9,6 +10,7 @@ import {
   Layers,
   Loader2,
   MessageCircle,
+  MessageSquare,
   Mic,
   MicOff,
   RotateCcw,
@@ -27,6 +29,12 @@ import { VisualModeBar } from './VisualModeBar';
 
 export type DockPopoverId = 'none' | 'music' | 'modes';
 
+export interface AvatarScreenPosition {
+  x: number;
+  y: number;
+  visible: boolean;
+}
+
 interface BottomControlDockProps {
   activePreset: HologramPreset;
   collapsed: boolean;
@@ -42,6 +50,8 @@ interface BottomControlDockProps {
   liveTranscriptEnabled: boolean;
   chatOpen: boolean;
   voiceDialogueSlot?: React.ReactNode;
+  avatarScreenPosRef?: React.MutableRefObject<AvatarScreenPosition>;
+  onMicDroppedOnAvatar?: () => void;
   onChangePopover: (target: DockPopoverId) => void;
   onToggleCollapse: () => void;
   onPatchPreset: (patch: Partial<HologramPreset>) => void;
@@ -70,6 +80,10 @@ const BACKDROPS: Array<{ id: BackdropSceneId; label: string }> = [
   { id: 'volumetric_void', label: 'Dark' },
 ];
 
+const DRAG_ACTIVATION_PX = 10;
+const MAGNETIC_SNAP_RADIUS_PX = 148;
+const MAGNETIC_APPROACH_RADIUS_PX = 280;
+
 export const BottomControlDock: React.FC<BottomControlDockProps> = ({
   activePreset,
   collapsed,
@@ -85,6 +99,8 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
   liveTranscriptEnabled,
   chatOpen,
   voiceDialogueSlot,
+  avatarScreenPosRef,
+  onMicDroppedOnAvatar,
   onChangePopover,
   onToggleCollapse,
   onPatchPreset,
@@ -105,320 +121,612 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
   const isMicActivelyListening = isVoiceListening && !voiceMuted;
   const isVoiceConnecting = voiceStatus === 'connecting';
 
+  // Draggable Mic-to-Avatar Magnetic Snap state & GPU-composited spring coordinates
+  const micButtonRef = useRef<HTMLButtonElement | null>(null);
+  const rawDragX = useMotionValue(0);
+  const rawDragY = useMotionValue(0);
+  const springDragX = useSpring(rawDragX, { stiffness: 460, damping: 30, mass: 0.65 });
+  const springDragY = useSpring(rawDragY, { stiffness: 460, damping: 30, mass: 0.65 });
+
+  const [isDraggingMic, setIsDraggingMic] = useState(false);
+  const [magneticLocked, setMagneticLocked] = useState(false);
+  const [magneticProximity, setMagneticProximity] = useState(0);
+  const [targetRingPos, setTargetRingPos] = useState<{ x: number; y: number }>({
+    x: 0,
+    y: 0,
+  });
+
+  const dragSessionRef = useRef<{
+    pointerId: number;
+    startClientX: number;
+    startClientY: number;
+    originCenterX: number;
+    originCenterY: number;
+    activated: boolean;
+    locked: boolean;
+  } | null>(null);
+
+  const getAvatarDropTarget = useCallback((): { x: number; y: number } => {
+    const live = avatarScreenPosRef?.current;
+    if (live && live.visible && live.x > 40 && live.y > 40) {
+      return { x: live.x, y: live.y };
+    }
+    return {
+      x: typeof window !== 'undefined' ? window.innerWidth * 0.5 : 480,
+      y: typeof window !== 'undefined' ? window.innerHeight * 0.4 : 320,
+    };
+  }, [avatarScreenPosRef]);
+
+  const handleMicPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    dragSessionRef.current = {
+      pointerId: e.pointerId,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      originCenterX: rect.left + rect.width * 0.5,
+      originCenterY: rect.top + rect.height * 0.5,
+      activated: false,
+      locked: false,
+    };
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore if capture is unavailable
+    }
+  };
+
+  const handleMicPointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const session = dragSessionRef.current;
+    if (!session || session.pointerId !== e.pointerId) return;
+
+    const dx = e.clientX - session.startClientX;
+    const dy = e.clientY - session.startClientY;
+    const moved = Math.hypot(dx, dy);
+
+    if (!session.activated) {
+      if (moved < DRAG_ACTIVATION_PX) return;
+      session.activated = true;
+      setIsDraggingMic(true);
+    }
+
+    const target = getAvatarDropTarget();
+    setTargetRingPos(target);
+
+    const curCenterX = session.originCenterX + dx;
+    const curCenterY = session.originCenterY + dy;
+    const distToAvatar = Math.hypot(curCenterX - target.x, curCenterY - target.y);
+
+    const proximity = Math.max(
+      0,
+      Math.min(1, 1 - (distToAvatar - MAGNETIC_SNAP_RADIUS_PX * 0.45) / MAGNETIC_APPROACH_RADIUS_PX)
+    );
+    setMagneticProximity(proximity);
+
+    if (distToAvatar <= MAGNETIC_SNAP_RADIUS_PX) {
+      // Magnetic ring pull toward EON's 3D core center
+      const snapDx = target.x - session.originCenterX;
+      const snapDy = target.y - session.originCenterY;
+      const pullWeight = 0.72;
+      rawDragX.set(dx * (1 - pullWeight) + snapDx * pullWeight);
+      rawDragY.set(dy * (1 - pullWeight) + snapDy * pullWeight);
+      if (!session.locked) {
+        session.locked = true;
+        setMagneticLocked(true);
+      }
+    } else {
+      // Soft gravitational hint when approaching the magnetic halo
+      const hintPull = proximity * 0.16;
+      const snapDx = target.x - session.originCenterX;
+      const snapDy = target.y - session.originCenterY;
+      rawDragX.set(dx + (snapDx - dx) * hintPull);
+      rawDragY.set(dy + (snapDy - dy) * hintPull);
+      if (session.locked) {
+        session.locked = false;
+        setMagneticLocked(false);
+      }
+    }
+  };
+
+  const finishMicDrag = (e: React.PointerEvent<HTMLButtonElement>, cancelled = false) => {
+    const session = dragSessionRef.current;
+    if (!session || session.pointerId !== e.pointerId) return;
+    dragSessionRef.current = null;
+
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // ignore
+    }
+
+    const wasDrag = session.activated;
+    const wasLocked = session.locked && !cancelled;
+
+    // Spring the mic icon cleanly back to its dock origin
+    rawDragX.set(0);
+    rawDragY.set(0);
+    setIsDraggingMic(false);
+    setMagneticLocked(false);
+    setMagneticProximity(0);
+
+    if (!wasDrag && !cancelled) {
+      onToggleVoice();
+      return;
+    }
+
+    if (wasLocked) {
+      onMicDroppedOnAvatar?.();
+    }
+  };
+
+  const handleMicKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      onToggleVoice();
+    }
+  };
+
   return (
-    <div className="pointer-events-none absolute bottom-0 inset-x-0 z-20 flex flex-col items-center justify-end px-3 sm:px-4 pb-[calc(64px+env(safe-area-inset-bottom))] md:pb-2.5 max-h-[calc(100%-0.5rem)]">
-      {/* Live Voice Dialogue Stage stacked cleanly above controls so overlap is impossible */}
-      {voiceDialogueSlot && (
-        <div className="pointer-events-none w-full max-w-[580px] mb-2.5 sm:mb-3.5">
-          {voiceDialogueSlot}
-        </div>
-      )}
-
-      {/* EON Powers & Cosmic Events Popover */}
-      <VisualModeBar
-        open={activePopover === 'modes'}
-        activeMode={activeVisualMode}
-        lastCosmicEvent={lastCosmicEvent}
-        onSelectMode={onSelectVisualMode}
-        onTriggerCosmicEvent={onTriggerCosmicEvent}
-        onClose={() => onChangePopover('none')}
-      />
-
-      {/* Centered 3-Action Hero Dock: 1. Chat · 2. Talk (Enlarged Mic) · 3. Voice */}
-      <div className="pointer-events-auto mb-2 sm:mb-2.5 grid grid-cols-[1fr_auto_1fr] items-end justify-items-center w-full max-w-[296px] sm:max-w-[390px] gap-2 sm:gap-6">
-        {/* 1. Chat */}
-        <div className="flex flex-col items-center gap-1 sm:gap-1.5">
-          <button
-            type="button"
-            onClick={onToggleChat}
-            aria-label="Open AI Chat"
-            title="Open AI Chat"
-            className={`h-[52px] w-[52px] sm:h-16 sm:w-16 rounded-full border flex items-center justify-center shadow-2xl transition-all duration-200 active:scale-95 touch-manipulation select-none ${
-              chatOpen
-                ? 'uai-btn-primary'
-                : 'bg-[rgba(14,14,22,0.9)] border-[rgba(217,70,239,0.3)] text-[#F5F3FF] hover:border-[#E879F9] hover:text-[#E879F9] hover:shadow-[0_0_24px_rgba(217,70,239,0.34)]'
-            }`}
+    <>
+      {/* Stage-Level Magnetic Avatar Drop Ring (Appears while dragging the floating Mic button) */}
+      <AnimatePresence>
+        {isDraggingMic && (
+          <motion.div
+            key="mic-magnetic-ring-overlay"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.16 }}
+            aria-hidden="true"
+            className="pointer-events-none fixed inset-0 z-30"
           >
-            <MessageCircle className="w-6 h-6 sm:w-7 sm:h-7" />
-          </button>
-          <span className="font-mono text-[10px] sm:text-[11px] tracking-[0.14em] sm:tracking-[0.16em] uppercase text-[#D8D2EC] leading-none">
-            Chat
-          </span>
-        </div>
-
-        {/* 2. Talk — Prominent Enlarged Center Mic */}
-        <div className="flex flex-col items-center gap-1 sm:gap-1.5">
-          <div className="relative flex items-center justify-center">
-            {isMicActivelyListening && (
-              <span
-                aria-hidden="true"
-                className="pointer-events-none absolute -inset-4 rounded-full uai-mic-breath-halo"
-              />
-            )}
-            <span
-              aria-hidden="true"
-              className={`pointer-events-none absolute -inset-1.5 rounded-full border ${
-                isMicActivelyListening
-                  ? 'border-[#F9A8D4]/75 uai-mic-breath-ring'
-                  : 'border-[rgba(232,121,249,0.28)]'
-              }`}
-            />
-            <button
-              type="button"
-              onClick={onToggleVoice}
-              aria-label={
-                isVoiceConnecting
-                  ? 'Connecting EON Voice'
-                  : isVoiceLive
-                    ? 'Stop Live Voice'
-                    : 'Talk with EON'
-              }
-              title={isVoiceLive ? 'Stop Live Voice' : 'Talk with EON'}
-              className={`relative h-[74px] w-[74px] sm:h-24 sm:w-24 rounded-full flex items-center justify-center shadow-2xl transition-all duration-200 active:scale-95 touch-manipulation select-none ${
-                isMicActivelyListening
-                  ? 'bg-gradient-to-br from-[#EC4899] via-[#D946EF] to-[#A855F7] border-2 border-[#FBCFE8] text-white shadow-[0_0_38px_rgba(236,72,153,0.58)]'
-                  : isVoiceLive
-                    ? 'bg-[#F43F5E] border-2 border-[#FDA4AF] text-white shadow-[0_0_36px_rgba(244,63,94,0.52)]'
-                    : isVoiceConnecting
-                      ? 'bg-[#701A75] border-2 border-[#E879F9] text-white shadow-[0_0_32px_rgba(217,70,239,0.5)]'
-                      : 'uai-btn-primary shadow-[0_0_40px_rgba(217,70,239,0.5)]'
-              }`}
+            <motion.div
+              className="fixed -translate-x-1/2 -translate-y-1/2 flex flex-col items-center justify-center"
+              style={{
+                left: targetRingPos.x,
+                top: targetRingPos.y,
+              }}
+              initial={{ scale: 0.72, opacity: 0 }}
+              animate={{
+                scale: magneticLocked ? 1.08 : 0.94 + magneticProximity * 0.14,
+                opacity: 1,
+              }}
+              exit={{ scale: 0.78, opacity: 0 }}
+              transition={{ type: 'spring', stiffness: 360, damping: 26 }}
             >
-              {isVoiceConnecting ? (
-                <Loader2 className="w-8 h-8 sm:w-11 sm:h-11 animate-spin" />
-              ) : isEonSpeaking ? (
-                <AudioLines className="w-9 h-9 sm:w-12 sm:h-12" />
-              ) : isVoiceListening ? (
-                <Mic
-                  className={`w-9 h-9 sm:w-12 sm:h-12 ${
-                    isMicActivelyListening
-                      ? 'uai-mic-icon-breath drop-shadow-[0_0_12px_rgba(255,240,250,0.85)]'
-                      : 'opacity-75'
+              {/* Outer Magnetic Field Ring */}
+              <div
+                className={`relative flex items-center justify-center rounded-full transition-colors duration-200 ${
+                  magneticLocked
+                    ? 'w-[228px] h-[228px] border-2 border-[#67E8F9] shadow-[0_0_52px_rgba(34,211,238,0.52),inset_0_0_38px_rgba(217,70,239,0.28)]'
+                    : 'w-[216px] h-[216px] border border-dashed border-[#E879F9]/65 shadow-[0_0_34px_rgba(168,85,247,0.3)]'
+                }`}
+              >
+                {/* Rotating Orbital Snap SVG */}
+                <svg
+                  width="228"
+                  height="228"
+                  viewBox="0 0 228 228"
+                  fill="none"
+                  className="absolute inset-0 w-full h-full"
+                >
+                  <circle
+                    cx="114"
+                    cy="114"
+                    r="94"
+                    stroke={magneticLocked ? '#67E8F9' : '#D946EF'}
+                    strokeWidth={magneticLocked ? '2.2' : '1.3'}
+                    strokeDasharray="24 12 8 12"
+                    strokeOpacity={magneticLocked ? '0.95' : '0.7'}
+                    className="eon-mark-orbit-cw"
+                  />
+                  <circle
+                    cx="114"
+                    cy="114"
+                    r="72"
+                    stroke={magneticLocked ? '#F0ABFC' : '#22D3EE'}
+                    strokeWidth="1.2"
+                    strokeDasharray="14 10"
+                    strokeOpacity={magneticLocked ? '0.9' : '0.52'}
+                    className="eon-mark-orbit-ccw"
+                  />
+                </svg>
+
+                {/* Center Magnetic Lock Core */}
+                <div
+                  className={`flex flex-col items-center justify-center gap-1.5 rounded-full px-4 py-3 text-center transition-all duration-150 ${
+                    magneticLocked
+                      ? 'bg-[#0C0918]/88 border border-[#67E8F9]/75 text-[#FFF5FC] scale-105'
+                      : 'bg-[#080612]/72 border border-[#E879F9]/35 text-[#E5E0F5]'
                   }`}
-                />
-              ) : (
-                <Mic className="w-9 h-9 sm:w-12 sm:h-12" />
-              )}
-            </button>
-          </div>
-          <span className="font-mono text-[10.5px] sm:text-[11px] font-semibold tracking-[0.16em] sm:tracking-[0.18em] uppercase text-[#E879F9] leading-none whitespace-nowrap">
-            {isVoiceConnecting
-              ? 'Syncing'
-              : isMicActivelyListening
-                ? 'Listening'
-                : isVoiceLive
-                  ? 'End Talk'
-                  : 'Talk'}
-          </span>
-        </div>
-
-        {/* 3. Voice */}
-        <div className="flex flex-col items-center gap-1 sm:gap-1.5">
-          <div className="relative flex items-center justify-center">
-            {isMicActivelyListening && (
-              <span
-                aria-hidden="true"
-                className="pointer-events-none absolute -inset-2 rounded-full uai-mic-breath-halo opacity-70"
-              />
-            )}
-            <button
-              type="button"
-              onClick={isVoiceLive ? onToggleVoiceMute : onTriggerVoiceDemo}
-              aria-label={
-                isVoiceLive
-                  ? voiceMuted
-                    ? 'Unmute Microphone'
-                    : 'Mute Microphone'
-                  : 'Hear EON Voice'
-              }
-              title={
-                isVoiceLive
-                  ? voiceMuted
-                    ? 'Unmute Mic'
-                    : 'Mute Mic'
-                  : 'Hear EON Speak'
-              }
-              className={`relative h-[52px] w-[52px] sm:h-16 sm:w-16 rounded-full border flex items-center justify-center shadow-2xl transition-all duration-200 active:scale-95 touch-manipulation select-none ${
-                isVoiceLive && voiceMuted
-                  ? 'bg-[#F43F5E]/22 border-[#F43F5E] text-[#FDA4AF]'
-                  : isMicActivelyListening
-                    ? 'bg-[rgba(34,14,46,0.92)] border-[#F472B6] text-[#FBCFE8] shadow-[0_0_24px_rgba(244,114,182,0.44)]'
-                    : isEonSpeaking
-                      ? 'bg-[#A855F7]/26 border-[#E879F9] text-[#E879F9] shadow-[0_0_24px_rgba(232,121,249,0.42)]'
-                      : 'bg-[rgba(14,14,22,0.9)] border-[rgba(217,70,239,0.3)] text-[#F5F3FF] hover:border-[#E879F9] hover:text-[#E879F9] hover:shadow-[0_0_24px_rgba(217,70,239,0.34)]'
-              }`}
-            >
-              {isVoiceLive ? (
-                voiceMuted ? (
-                  <MicOff className="w-6 h-6 sm:w-7 sm:h-7" />
-                ) : (
-                  <Mic
-                    className={`w-6 h-6 sm:w-7 sm:h-7 ${
-                      isMicActivelyListening
-                        ? 'text-[#F9A8D4] uai-mic-icon-breath drop-shadow-[0_0_8px_rgba(244,114,182,0.75)]'
-                        : 'text-[#E879F9]'
+                >
+                  <MessageSquare
+                    className={`w-5 h-5 ${
+                      magneticLocked ? 'text-[#67E8F9]' : 'text-[#E879F9]'
                     }`}
                   />
-                )
-              ) : (
-                <Volume2 className="w-6 h-6 sm:w-7 sm:h-7" />
-              )}
+                  <span className="font-mono text-[10px] font-semibold tracking-[0.16em] uppercase whitespace-nowrap">
+                    {magneticLocked ? 'Release for Chat' : 'Drop on EON'}
+                  </span>
+                </div>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      <div className="pointer-events-none absolute bottom-0 inset-x-0 z-20 flex flex-col items-center justify-end px-3 sm:px-4 pb-[calc(64px+env(safe-area-inset-bottom))] md:pb-2.5 max-h-[calc(100%-0.5rem)]">
+        {/* Live Voice Dialogue Stage stacked cleanly above controls so overlap is impossible */}
+        {voiceDialogueSlot && (
+          <div className="pointer-events-none w-full max-w-[590px] mb-2.5 sm:mb-3.5">
+            {voiceDialogueSlot}
+          </div>
+        )}
+
+        {/* EON Powers & Cosmic Events Popover */}
+        <VisualModeBar
+          open={activePopover === 'modes'}
+          activeMode={activeVisualMode}
+          lastCosmicEvent={lastCosmicEvent}
+          onSelectMode={onSelectVisualMode}
+          onTriggerCosmicEvent={onTriggerCosmicEvent}
+          onClose={() => onChangePopover('none')}
+        />
+
+        {/* Centered 3-Action Hero Dock: 1. Chat · 2. Talk (Draggable Enlarged Mic) · 3. Voice */}
+        <div className="pointer-events-auto mb-2 sm:mb-2.5 grid grid-cols-[1fr_auto_1fr] items-end justify-items-center w-full max-w-[296px] sm:max-w-[390px] gap-2 sm:gap-6">
+          {/* 1. Chat */}
+          <div className="flex flex-col items-center gap-1 sm:gap-1.5">
+            <button
+              type="button"
+              onClick={onToggleChat}
+              aria-label="Open AI Chat"
+              title="Open AI Chat"
+              className={`h-[52px] w-[52px] sm:h-16 sm:w-16 rounded-full border flex items-center justify-center shadow-2xl transition-all duration-200 active:scale-95 touch-manipulation select-none ${
+                chatOpen
+                  ? 'uai-btn-primary'
+                  : 'bg-[rgba(14,14,22,0.9)] border-[rgba(217,70,239,0.3)] text-[#F5F3FF] hover:border-[#E879F9] hover:text-[#E879F9] hover:shadow-[0_0_24px_rgba(217,70,239,0.34)]'
+              }`}
+            >
+              <MessageCircle className="w-6 h-6 sm:w-7 sm:h-7" />
             </button>
-          </div>
-          <span className="font-mono text-[10px] sm:text-[11px] tracking-[0.14em] sm:tracking-[0.16em] uppercase text-[#D8D2EC] leading-none whitespace-nowrap">
-            {isVoiceLive ? (voiceMuted ? 'Unmute' : 'Mute') : 'Voice'}
-          </span>
-        </div>
-      </div>
-
-      {/* Pop-Out Controls Drawer (Hidden by default; pops out above extreme lower-middle toggle) */}
-      {!collapsed && (
-        <div className="pointer-events-auto mb-1.5 w-full max-w-[700px] rounded-xl uai-panel-strong px-3 sm:px-3.5 py-2 sm:py-2.5 space-y-2 transition-all duration-200">
-          {/* Relocated EON Core & Nebula Node Inspection Guide inside Lower Box */}
-          <div className="flex items-center justify-between gap-2 pb-1.5 sm:pb-2 border-b border-white/8 text-[11px] min-w-0">
-            <span className="font-mono text-[10px] tracking-[0.16em] uppercase text-[#E879F9] shrink-0">
-              {isVoiceLive ? 'Vocal Flow Active' : 'EON Core'}
-            </span>
-            <span className="text-[#C7C3D8] truncate text-right">
-              Select a nebula node · Drag to orbit
+            <span className="font-mono text-[10px] sm:text-[11px] tracking-[0.14em] sm:tracking-[0.16em] uppercase text-[#D8D2EC] leading-none">
+              Chat
             </span>
           </div>
 
-          <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-1.5 sm:gap-2">
-            {/* Background Switcher */}
-            <div className="flex items-center gap-1 bg-[#060609]/80 p-1 rounded-lg border border-white/8 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-              <span className="inline-flex items-center gap-1 font-mono text-[10px] tracking-[0.14em] uppercase text-[#C7C3D8] px-1.5 shrink-0">
-                <ImageIcon className="w-3.5 h-3.5 text-[#D946EF]" />
-                Scene
-              </span>
-              {BACKDROPS.map((b) => (
-                <button
-                  key={b.id}
-                  type="button"
-                  onClick={() => onSelectBackdropScene(b.id)}
-                  className={`min-h-[32px] sm:min-h-0 px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 touch-manipulation ${
-                    backdropScene === b.id
-                      ? 'bg-gradient-to-r from-[#A855F7]/30 to-[#D946EF]/30 text-[#F5F3FF] border border-[#E879F9]/50'
-                      : 'text-[#B8B0CE] hover:text-[#E879F9] border border-transparent'
-                  }`}
-                >
-                  {b.label}
-                </button>
-              ))}
+          {/* 2. Talk — Prominent Enlarged Draggable Center Mic */}
+          <div className="flex flex-col items-center gap-1 sm:gap-1.5">
+            <div className="relative flex items-center justify-center">
+              {isMicActivelyListening && !isDraggingMic && (
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -inset-4 rounded-full uai-mic-breath-halo"
+                />
+              )}
+              <span
+                aria-hidden="true"
+                className={`pointer-events-none absolute -inset-1.5 rounded-full border transition-opacity ${
+                  isDraggingMic
+                    ? 'border-dashed border-[#67E8F9]/55 opacity-80'
+                    : isMicActivelyListening
+                      ? 'border-[#F9A8D4]/75 uai-mic-breath-ring'
+                      : 'border-[rgba(232,121,249,0.28)]'
+                }`}
+              />
+              <motion.button
+                ref={micButtonRef}
+                type="button"
+                style={{
+                  x: springDragX,
+                  y: springDragY,
+                }}
+                animate={{
+                  scale: magneticLocked ? 1.12 : isDraggingMic ? 1.04 : 1,
+                }}
+                transition={{ type: 'spring', stiffness: 420, damping: 28 }}
+                onPointerDown={handleMicPointerDown}
+                onPointerMove={handleMicPointerMove}
+                onPointerUp={(e) => finishMicDrag(e, false)}
+                onPointerCancel={(e) => finishMicDrag(e, true)}
+                onKeyDown={handleMicKeyDown}
+                aria-label={
+                  isVoiceConnecting
+                    ? 'Connecting EON Voice'
+                    : isVoiceLive
+                      ? 'Stop Live Voice or drag onto EON for full conversation history'
+                      : 'Talk with EON or drag onto EON for full conversation history'
+                }
+                title={
+                  isVoiceLive
+                    ? 'Tap to stop Live Voice · Drag onto EON to open Chat Archive'
+                    : 'Tap to talk with EON · Drag onto EON to open Chat Archive'
+                }
+                className={`relative z-40 h-[74px] w-[74px] sm:h-24 sm:w-24 rounded-full flex items-center justify-center shadow-2xl transition-colors duration-200 touch-none select-none ${
+                  isDraggingMic ? 'cursor-grabbing' : 'cursor-grab active:scale-95'
+                } ${
+                  magneticLocked
+                    ? 'bg-gradient-to-br from-[#22D3EE] via-[#A855F7] to-[#EC4899] border-2 border-[#A5F3FC] text-white shadow-[0_0_46px_rgba(34,211,238,0.72)]'
+                    : isMicActivelyListening
+                      ? 'bg-gradient-to-br from-[#EC4899] via-[#D946EF] to-[#A855F7] border-2 border-[#FBCFE8] text-white shadow-[0_0_38px_rgba(236,72,153,0.58)]'
+                      : isVoiceLive
+                        ? 'bg-[#F43F5E] border-2 border-[#FDA4AF] text-white shadow-[0_0_36px_rgba(244,63,94,0.52)]'
+                        : isVoiceConnecting
+                          ? 'bg-[#701A75] border-2 border-[#E879F9] text-white shadow-[0_0_32px_rgba(217,70,239,0.5)]'
+                          : 'uai-btn-primary shadow-[0_0_40px_rgba(217,70,239,0.5)]'
+                }`}
+              >
+                {magneticLocked ? (
+                  <MessageSquare className="w-9 h-9 sm:w-11 sm:h-11" />
+                ) : isVoiceConnecting ? (
+                  <Loader2 className="w-8 h-8 sm:w-11 sm:h-11 animate-spin" />
+                ) : isEonSpeaking ? (
+                  <AudioLines className="w-9 h-9 sm:w-12 sm:h-12" />
+                ) : isVoiceListening ? (
+                  <Mic
+                    className={`w-9 h-9 sm:w-12 sm:h-12 ${
+                      isMicActivelyListening
+                        ? 'uai-mic-icon-breath drop-shadow-[0_0_12px_rgba(255,240,250,0.85)]'
+                        : 'opacity-75'
+                    }`}
+                  />
+                ) : (
+                  <Mic className="w-9 h-9 sm:w-12 sm:h-12" />
+                )}
+              </motion.button>
             </div>
+            <span className="font-mono text-[10.5px] sm:text-[11px] font-semibold tracking-[0.16em] sm:tracking-[0.18em] uppercase text-[#E879F9] leading-none whitespace-nowrap">
+              {magneticLocked
+                ? 'Snap Chat'
+                : isDraggingMic
+                  ? 'Drag to EON'
+                  : isVoiceConnecting
+                    ? 'Syncing'
+                    : isMicActivelyListening
+                      ? 'Listening'
+                      : isVoiceLive
+                        ? 'End Talk'
+                        : 'Talk'}
+            </span>
+          </div>
 
-            {/* Camera & Motion Controls */}
-            <div className="flex items-center gap-1 bg-[#060609]/80 p-1 rounded-lg border border-white/8 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-              <span className="inline-flex items-center gap-1 font-mono text-[10px] tracking-[0.14em] uppercase text-[#C7C3D8] px-1.5 shrink-0">
-                <Camera className="w-3.5 h-3.5 text-[#A855F7]" />
-                View
-              </span>
-              {CAMERAS.map((c) => (
-                <button
-                  key={c.id}
-                  type="button"
-                  onClick={() => onPatchPreset({ cameraPreset: c.id })}
-                  className={`min-h-[32px] sm:min-h-0 px-2.5 sm:px-2 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 touch-manipulation ${
-                    activePreset.cameraPreset === c.id
-                      ? 'bg-[#A855F7]/30 text-[#F5F3FF] border border-[#E879F9]/45'
-                      : 'text-[#B8B0CE] hover:text-[#E879F9] border border-transparent'
-                  }`}
-                >
-                  {c.label}
-                </button>
-              ))}
+          {/* 3. Voice */}
+          <div className="flex flex-col items-center gap-1 sm:gap-1.5">
+            <div className="relative flex items-center justify-center">
+              {isMicActivelyListening && (
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -inset-2 rounded-full uai-mic-breath-halo opacity-70"
+                />
+              )}
               <button
                 type="button"
-                onClick={onToggleIdleOrbit}
-                title="Slowly rotate camera around EON"
-                className={`min-h-[32px] sm:min-h-0 px-2.5 sm:px-2 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 touch-manipulation ${
-                  idleOrbit
-                    ? 'bg-[#D946EF]/25 text-[#E879F9] border border-[#E879F9]/45'
-                    : 'text-[#B8B0CE] hover:text-[#E879F9] border border-transparent'
+                onClick={isVoiceLive ? onToggleVoiceMute : onTriggerVoiceDemo}
+                aria-label={
+                  isVoiceLive
+                    ? voiceMuted
+                      ? 'Unmute Microphone'
+                      : 'Mute Microphone'
+                    : 'Hear EON Voice'
+                }
+                title={
+                  isVoiceLive
+                    ? voiceMuted
+                      ? 'Unmute Mic'
+                      : 'Mute Mic'
+                    : 'Hear EON Speak'
+                }
+                className={`relative h-[52px] w-[52px] sm:h-16 sm:w-16 rounded-full border flex items-center justify-center shadow-2xl transition-all duration-200 active:scale-95 touch-manipulation select-none ${
+                  isVoiceLive && voiceMuted
+                    ? 'bg-[#F43F5E]/22 border-[#F43F5E] text-[#FDA4AF]'
+                    : isMicActivelyListening
+                      ? 'bg-[rgba(34,14,46,0.92)] border-[#F472B6] text-[#FBCFE8] shadow-[0_0_24px_rgba(244,114,182,0.44)]'
+                      : isEonSpeaking
+                        ? 'bg-[#A855F7]/26 border-[#E879F9] text-[#E879F9] shadow-[0_0_24px_rgba(232,121,249,0.42)]'
+                        : 'bg-[rgba(14,14,22,0.9)] border-[rgba(217,70,239,0.3)] text-[#F5F3FF] hover:border-[#E879F9] hover:text-[#E879F9] hover:shadow-[0_0_24px_rgba(217,70,239,0.34)]'
                 }`}
               >
-                Orbit
-              </button>
-              <button
-                type="button"
-                onClick={onToggleMotionBlur}
-                title="Toggle smooth camera motion blur"
-                className={`min-h-[32px] sm:min-h-0 px-2.5 sm:px-2 py-1 text-xs font-medium rounded-md flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 touch-manipulation ${
-                  motionBlurEnabled
-                    ? 'bg-[#D946EF]/25 text-[#E879F9] border border-[#E879F9]/45'
-                    : 'text-[#B8B0CE] hover:text-[#E879F9] border border-transparent'
-                }`}
-              >
-                <Wind className="w-3 h-3" />
-                Blur
-              </button>
-              <button
-                type="button"
-                onClick={onResetCamera}
-                title="Reset view to front center"
-                aria-label="Reset Camera View"
-                className="min-h-[32px] sm:min-h-0 px-2.5 sm:px-2 py-1 rounded-md text-xs text-[#B8B0CE] hover:text-[#E879F9] flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 touch-manipulation"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                Reset
+                {isVoiceLive ? (
+                  voiceMuted ? (
+                    <MicOff className="w-6 h-6 sm:w-7 sm:h-7" />
+                  ) : (
+                    <Mic
+                      className={`w-6 h-6 sm:w-7 sm:h-7 ${
+                        isMicActivelyListening
+                          ? 'text-[#F9A8D4] uai-mic-icon-breath drop-shadow-[0_0_8px_rgba(244,114,182,0.75)]'
+                          : 'text-[#E879F9]'
+                      }`}
+                    />
+                  )
+                ) : (
+                  <Volume2 className="w-6 h-6 sm:w-7 sm:h-7" />
+                )}
               </button>
             </div>
+            <span className="font-mono text-[10px] sm:text-[11px] tracking-[0.14em] sm:tracking-[0.16em] uppercase text-[#D8D2EC] leading-none whitespace-nowrap">
+              {isVoiceLive ? (voiceMuted ? 'Unmute' : 'Mute') : 'Voice'}
+            </span>
           </div>
         </div>
-      )}
 
-      {/* Extreme Lower-Middle Compact Controls, Live Transcription & Visual Modes Trigger Row */}
-      <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-1.5">
-        <button
-          type="button"
-          onClick={() => onChangePopover(activePopover === 'modes' ? 'none' : 'modes')}
-          aria-expanded={activePopover === 'modes'}
-          className={`min-h-[34px] md:min-h-0 px-3.5 py-1 rounded-t-lg rounded-b-md font-mono text-[10px] tracking-[0.16em] uppercase flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 touch-manipulation ${
-            activePopover === 'modes'
-              ? 'uai-btn-primary'
-              : 'uai-panel text-[#E5E0F5] hover:border-[#E879F9] hover:text-[#E879F9]'
-          }`}
-        >
-          <Layers className="w-3.5 h-3.5" />
-          Modes
-        </button>
+        {/* Pop-Out Controls Drawer (Hidden by default; pops out above extreme lower-middle toggle) */}
+        <AnimatePresence>
+          {!collapsed && (
+            <motion.div
+              key="dock-expanded-drawer"
+              initial={{ opacity: 0, y: 12, scale: 0.98 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 8, scale: 0.98 }}
+              transition={{ type: 'spring', stiffness: 400, damping: 32 }}
+              className="pointer-events-auto mb-1.5 w-full max-w-[700px] rounded-xl uai-panel-strong px-3 sm:px-3.5 py-2 sm:py-2.5 space-y-2"
+            >
+              {/* Relocated EON Core & Nebula Node Inspection Guide inside Lower Box */}
+              <div className="flex items-center justify-between gap-2 pb-1.5 sm:pb-2 border-b border-white/8 text-[11px] min-w-0">
+                <span className="font-mono text-[10px] tracking-[0.16em] uppercase text-[#E879F9] shrink-0">
+                  {isVoiceLive ? 'Vocal Flow Active' : 'EON Core'}
+                </span>
+                <span className="text-[#C7C3D8] truncate text-right">
+                  Drag Mic to EON for Archive · Scroll to tilt Earth
+                </span>
+              </div>
 
-        <button
-          type="button"
-          onClick={onToggleLiveTranscript}
-          aria-pressed={liveTranscriptEnabled}
-          aria-label={
-            liveTranscriptEnabled
-              ? 'Hide real-time voice input transcription'
-              : 'Show real-time voice input transcription'
-          }
-          title={
-            liveTranscriptEnabled
-              ? 'Real-time voice transcription is on — click to hide what EON hears'
-              : 'Show real-time transcription of what EON hears'
-          }
-          className={`min-h-[34px] md:min-h-0 px-3.5 py-1 rounded-t-lg rounded-b-md font-mono text-[10px] tracking-[0.16em] uppercase flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 touch-manipulation ${
-            liveTranscriptEnabled && isVoiceLive
-              ? 'uai-btn-primary'
-              : liveTranscriptEnabled
-                ? 'uai-panel border-[rgba(103,232,249,0.45)] text-[#CFFAFE] hover:border-[#67E8F9] hover:text-white'
-                : 'uai-panel text-[#B8B0CE] hover:border-[#E879F9] hover:text-[#E879F9]'
-          }`}
-        >
-          <Captions className="w-3.5 h-3.5 shrink-0" />
-          <span>{liveTranscriptEnabled ? 'Transcript On' : 'Transcript'}</span>
-        </button>
+              <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-1.5 sm:gap-2">
+                {/* Background Switcher with Shared-Element layoutId Highlight */}
+                <div className="flex items-center gap-1 bg-[#060609]/80 p-1 rounded-lg border border-white/8 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                  <span className="inline-flex items-center gap-1 font-mono text-[10px] tracking-[0.14em] uppercase text-[#C7C3D8] px-1.5 shrink-0">
+                    <ImageIcon className="w-3.5 h-3.5 text-[#D946EF]" />
+                    Scene
+                  </span>
+                  {BACKDROPS.map((b) => {
+                    const active = backdropScene === b.id;
+                    return (
+                      <button
+                        key={b.id}
+                        type="button"
+                        onClick={() => onSelectBackdropScene(b.id)}
+                        className={`relative min-h-[32px] sm:min-h-0 px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 touch-manipulation ${
+                          active ? 'text-[#F5F3FF]' : 'text-[#B8B0CE] hover:text-[#E879F9]'
+                        }`}
+                      >
+                        {active && (
+                          <motion.span
+                            layoutId="dock-scene-highlight"
+                            transition={{ type: 'spring', stiffness: 460, damping: 34 }}
+                            aria-hidden="true"
+                            className="absolute inset-0 rounded-md bg-gradient-to-r from-[#A855F7]/30 to-[#D946EF]/30 border border-[#E879F9]/50"
+                          />
+                        )}
+                        <span className="relative z-10">{b.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
 
-        <button
-          type="button"
-          onClick={onToggleCollapse}
-          aria-expanded={!collapsed}
-          className="min-h-[34px] md:min-h-0 px-4 sm:px-3.5 py-1 rounded-t-lg rounded-b-md uai-panel font-mono text-[10px] tracking-[0.16em] uppercase text-[#C7C3D8] hover:border-[#E879F9] hover:text-[#E879F9] flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 touch-manipulation"
-        >
-          {collapsed ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-          {collapsed ? 'Controls' : 'Hide Controls'}
-        </button>
+                {/* Camera & Motion Controls with Shared-Element layoutId View Highlight */}
+                <div className="flex items-center gap-1 bg-[#060609]/80 p-1 rounded-lg border border-white/8 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                  <span className="inline-flex items-center gap-1 font-mono text-[10px] tracking-[0.14em] uppercase text-[#C7C3D8] px-1.5 shrink-0">
+                    <Camera className="w-3.5 h-3.5 text-[#A855F7]" />
+                    View
+                  </span>
+                  {CAMERAS.map((c) => {
+                    const active = activePreset.cameraPreset === c.id;
+                    return (
+                      <button
+                        key={c.id}
+                        type="button"
+                        onClick={() => onPatchPreset({ cameraPreset: c.id })}
+                        className={`relative min-h-[32px] sm:min-h-0 px-2.5 sm:px-2 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 touch-manipulation ${
+                          active ? 'text-[#F5F3FF]' : 'text-[#B8B0CE] hover:text-[#E879F9]'
+                        }`}
+                      >
+                        {active && (
+                          <motion.span
+                            layoutId="dock-view-highlight"
+                            transition={{ type: 'spring', stiffness: 460, damping: 34 }}
+                            aria-hidden="true"
+                            className="absolute inset-0 rounded-md bg-[#A855F7]/30 border border-[#E879F9]/45"
+                          />
+                        )}
+                        <span className="relative z-10">{c.label}</span>
+                      </button>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    onClick={onToggleIdleOrbit}
+                    title="Slowly rotate camera around EON"
+                    className={`min-h-[32px] sm:min-h-0 px-2.5 sm:px-2 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 touch-manipulation ${
+                      idleOrbit
+                        ? 'bg-[#D946EF]/25 text-[#E879F9] border border-[#E879F9]/45'
+                        : 'text-[#B8B0CE] hover:text-[#E879F9] border border-transparent'
+                    }`}
+                  >
+                    Orbit
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onToggleMotionBlur}
+                    title="Toggle smooth camera motion blur"
+                    className={`min-h-[32px] sm:min-h-0 px-2.5 sm:px-2 py-1 text-xs font-medium rounded-md flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 touch-manipulation ${
+                      motionBlurEnabled
+                        ? 'bg-[#D946EF]/25 text-[#E879F9] border border-[#E879F9]/45'
+                        : 'text-[#B8B0CE] hover:text-[#E879F9] border border-transparent'
+                    }`}
+                  >
+                    <Wind className="w-3 h-3" />
+                    Blur
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onResetCamera}
+                    title="Reset view to front center"
+                    aria-label="Reset Camera View"
+                    className="min-h-[32px] sm:min-h-0 px-2.5 sm:px-2 py-1 rounded-md text-xs text-[#B8B0CE] hover:text-[#E879F9] flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 touch-manipulation"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    Reset
+                  </button>
+                </div>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* Extreme Lower-Middle Compact Controls, Live Transcription & Visual Modes Trigger Row */}
+        <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => onChangePopover(activePopover === 'modes' ? 'none' : 'modes')}
+            aria-expanded={activePopover === 'modes'}
+            className={`min-h-[34px] md:min-h-0 px-3.5 py-1 rounded-t-lg rounded-b-md font-mono text-[10px] tracking-[0.16em] uppercase flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 touch-manipulation ${
+              activePopover === 'modes'
+                ? 'uai-btn-primary'
+                : 'uai-panel text-[#E5E0F5] hover:border-[#E879F9] hover:text-[#E879F9]'
+            }`}
+          >
+            <Layers className="w-3.5 h-3.5" />
+            Modes
+          </button>
+
+          <button
+            type="button"
+            onClick={onToggleLiveTranscript}
+            aria-pressed={liveTranscriptEnabled}
+            aria-label={
+              liveTranscriptEnabled
+                ? 'Hide real-time voice input transcription'
+                : 'Show real-time voice input transcription'
+            }
+            title={
+              liveTranscriptEnabled
+                ? 'Real-time voice transcription is on — click to hide what EON hears'
+                : 'Show real-time transcription of what EON hears'
+            }
+            className={`min-h-[34px] md:min-h-0 px-3.5 py-1 rounded-t-lg rounded-b-md font-mono text-[10px] tracking-[0.16em] uppercase flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 touch-manipulation ${
+              liveTranscriptEnabled && isVoiceLive
+                ? 'uai-btn-primary'
+                : liveTranscriptEnabled
+                  ? 'uai-panel border-[rgba(103,232,249,0.45)] text-[#CFFAFE] hover:border-[#67E8F9] hover:text-white'
+                  : 'uai-panel text-[#B8B0CE] hover:border-[#E879F9] hover:text-[#E879F9]'
+            }`}
+          >
+            <Captions className="w-3.5 h-3.5 shrink-0" />
+            <span>{liveTranscriptEnabled ? 'Transcript On' : 'Transcript'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onToggleCollapse}
+            aria-expanded={!collapsed}
+            className="min-h-[34px] md:min-h-0 px-4 sm:px-3.5 py-1 rounded-t-lg rounded-b-md uai-panel font-mono text-[10px] tracking-[0.16em] uppercase text-[#C7C3D8] hover:border-[#E879F9] hover:text-[#E879F9] flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 touch-manipulation"
+          >
+            {collapsed ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+            {collapsed ? 'Controls' : 'Hide Controls'}
+          </button>
+        </div>
       </div>
-    </div>
+    </>
   );
 };

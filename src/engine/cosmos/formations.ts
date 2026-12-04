@@ -97,7 +97,7 @@ export const SPATIAL_NODES: SpatialNode[] = [
     connections: ['pulse-format', 'live-radar', 'ambient-core'],
     metrics: [
       { label: 'Interaction', value: 'Live Mic + Voice' },
-      { label: 'Wake Cue', value: '"Hello Eon"' },
+      { label: 'Wake Cue', value: '"EON"' },
     ],
     actionLabel: 'Start Vocal Flow',
     actionTarget: 'voice',

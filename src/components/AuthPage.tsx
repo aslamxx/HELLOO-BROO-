@@ -175,7 +175,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="HELLO EON Authentication Gate"
+      aria-label="EON Authentication Gate"
       className="fixed inset-0 z-50 overflow-y-auto custom-scroll flex items-center justify-center p-4 sm:p-6 bg-[#05040A]/58 backdrop-blur-xl uai-page-enter"
     >
       {/* Subtle Obsidian Atmospheric Vignette over Blurred Live 3D Stage */}
@@ -226,7 +226,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
             {gateStage === 'unauthenticated' && (
               <div className="space-y-1">
                 <h1 className="font-display text-xl sm:text-2xl font-semibold text-[#FFF5FC] text-balance">
-                  {mode === 'signup' ? 'Create your HELLO EON account' : 'Sign in to HELLO EON'}
+                  {mode === 'signup' ? 'Create your EON account' : 'Sign in to EON'}
                 </h1>
                 <p className="text-xs sm:text-sm text-[#C7C3D8] leading-relaxed">
                   {mode === 'signup'
@@ -285,7 +285,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                 </p>
                 <p className="text-xs text-[#B8B0CE] leading-relaxed">
                   Open the verification link we sent to your inbox, then tap the button below to
-                  unlock HELLO EON and initialize your Firestore session.
+                  unlock EON and initialize your Firestore session.
                 </p>
               </div>
 
@@ -685,7 +685,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                   ) : (
                     <>
                       <Sparkles className="w-4 h-4" />
-                      <span>{mode === 'signup' ? 'Create Account & Verify' : 'Log In to HELLO EON'}</span>
+                      <span>{mode === 'signup' ? 'Create Account & Verify' : 'Log In to EON'}</span>
                     </>
                   )}
                 </button>
@@ -700,7 +700,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                 >
                   {mode === 'signup'
                     ? 'Already have an account? Log in'
-                    : 'New to HELLO EON? Create an account'}
+                    : 'New to EON? Create an account'}
                 </button>
                 <p className="text-[11px] text-[#9B95B3] leading-relaxed">
                   Verified sign-in required · Login &amp; location history save privately in Firestore

@@ -5,29 +5,33 @@ import {
   Database,
   LogIn,
   LogOut,
-  Mic,
-  MicOff,
   MoreHorizontal,
   Settings,
   Sparkles,
   UserPlus,
-  Volume2,
   X,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import {
   HologramCanvas,
+  type AvatarScreenAnchor,
   type HologramCameraActions,
 } from './components/HologramCanvas';
+import type { CustomAvatarAsset } from './engine/avatar/avatarTypes';
 import { AdaptiveBrainPanel } from './components/AdaptiveBrainPanel';
 import {
   BottomControlDock,
   type DockPopoverId,
 } from './components/BottomControlDock';
 import { ChatDrawer } from './components/ChatDrawer';
+import { ChatOnlyOverlayWindow } from './components/ChatOnlyOverlayWindow';
 import { ConfirmMutationModal } from './components/ConfirmMutationModal';
 import { ExplorePanel } from './components/ExplorePanel';
 import { GmailPage } from './components/GmailPage';
+import {
+  extractActiveSentence,
+  LiveSentenceCaptionCard,
+} from './components/LiveSentenceCaptionCard';
 import { MusicEnvironmentPopover } from './components/MusicEnvironmentPopover';
 import { NodeInspectorHud } from './components/NodeInspectorHud';
 import { OfflineIndicator } from './components/OfflineIndicator';
@@ -48,7 +52,6 @@ import {
   SoundWaveEmblem,
   StageOrbEmblem,
 } from './components/StudioEmblems';
-import { AudioSpectrumBar } from './components/AudioSpectrumBar';
 import { AwakeningOverlay } from './components/AwakeningOverlay';
 import { HelloEonLogo } from './components/HelloEonLogo';
 import {
@@ -132,7 +135,6 @@ import type {
   AvatarBehaviorState,
   AvatarMorphSyncInfo,
   CalendarEventItem,
-  CameraLodTier,
   ChatMessage,
   ChatMode,
   ChatThread,
@@ -191,7 +193,7 @@ function createWelcomeMessage(): ChatMessage {
 const INITIAL_PRESET: HologramPreset = {
   id: 'eon-neural-cosmos',
   name: 'Neural Cosmos',
-  creator: 'HELLO EON',
+  creator: 'EON',
   formation: 'eon_constellation',
   cyanWeight: 0.95,
   ultravioletWeight: 0.85,
@@ -267,14 +269,14 @@ const INITIAL_LOCAL_GMAIL_MESSAGES: GmailMessageItem[] = [
   {
     id: 'local-mail-1',
     threadId: 'local-thread-1',
-    from: 'HELLO EON Concierge <eon@workspace.local>',
+    from: 'EON Concierge <eon@workspace.local>',
     to: 'you@example.com',
-    subject: 'Welcome to Gmail inside HELLO EON',
+    subject: 'Welcome to Gmail inside EON',
     date: new Date().toISOString(),
     snippet:
       'Sign in with Google to load your live Gmail inbox, search threads, star or archive messages, and draft replies with EON.',
     bodyText:
-      'Welcome to your unified Gmail Command Center inside HELLO EON.\n\nClick "Sign in with Google" in the top-right bar to connect your live Gmail account. Once signed in, you can read your inbox, filter unread or starred messages, search across threads, compose or reply with confirmation, and ask EON to summarize or draft replies for any email.',
+      'Welcome to your unified Gmail Command Center inside EON.\n\nClick "Sign in with Google" in the top-right bar to connect your live Gmail account. Once signed in, you can read your inbox, filter unread or starred messages, search across threads, compose or reply with confirmation, and ask EON to summarize or draft replies for any email.',
     isUnread: true,
     isStarred: true,
     labelIds: ['INBOX', 'UNREAD', 'STARRED'],
@@ -424,11 +426,10 @@ export default function App() {
   const [visualMode, setVisualMode] = useState<EonVisualMode>('ai_intelligence');
   const [lastCosmicEvent, setLastCosmicEvent] = useState<string | null>(null);
 
-  // Spatial Inspection & Custom GLB Avatar State
+  // Spatial Inspection & 3D Avatar Asset State (granado_espada_meriel_3d_model_extract / uploaded .glb/.gltf)
   const [selectedNode, setSelectedNode] = useState<SpatialNode | null>(null);
-  const [, setLodTier] = useState<CameraLodTier>('inspection');
-  const [customGlbUrl, setCustomGlbUrl] = useState<string | null>(null);
-  const [customGlbName, setCustomGlbName] = useState<string | null>(null);
+  const [customAvatarAsset, setCustomAvatarAsset] = useState<CustomAvatarAsset | null>(null);
+  const [defaultModelFilename, setDefaultModelFilename] = useState<string | null>(null);
   const [glbError, setGlbError] = useState<string | null>(null);
 
   // 3D Cosmos & Collaboration State
@@ -458,8 +459,19 @@ export default function App() {
     }
   });
   const [liveUserLine, setLiveUserLine] = useState('');
+  const [liveUserSentenceKey, setLiveUserSentenceKey] = useState(0);
   const [liveAgentLine, setLiveAgentLine] = useState('');
+  const [liveAgentSentenceKey, setLiveAgentSentenceKey] = useState(0);
+  const [liveUserFullPreview, setLiveUserFullPreview] = useState('');
+  const [liveAgentFullPreview, setLiveAgentFullPreview] = useState('');
+  const [chatOverlayOpen, setChatOverlayOpen] = useState(false);
+  const [studioDirection, setStudioDirection] = useState<number>(1);
   const lastVoiceTurnSpeakerRef = useRef<'user' | 'agent' | null>(null);
+  const liveUserFullTurnRef = useRef('');
+  const liveAgentFullTurnRef = useRef('');
+  const liveUserLastSegIdxRef = useRef(0);
+  const liveAgentLastSegIdxRef = useRef(0);
+  const activeStudioIndexRef = useRef(0);
   const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(null);
   const [testingVoice, setTestingVoice] = useState(false);
 
@@ -516,6 +528,7 @@ export default function App() {
     bins: new Array<number>(16).fill(0),
   });
   const avatarStateRef = useRef<AvatarBehaviorState>('idle');
+  const avatarScreenPosRef = useRef<AvatarScreenAnchor>({ x: 0, y: 0, visible: false });
   const cameraActionRef = useRef<HologramCameraActions | null>(null);
 
   const roomSocketRef = useRef<RoomSocketClient | null>(null);
@@ -734,14 +747,19 @@ export default function App() {
     }
   }, [voiceStatus, speakingMessageId, testingVoice, chatBusy, fastBusy, activePreset.turbulence]);
 
-  // Cleanup custom GLB blob URL on unmount or swap
+  // Cleanup custom GLB/GLTF blob URLs (and companion .bin/texture URLs) on unmount or swap
   useEffect(() => {
     return () => {
-      if (customGlbUrl) {
-        URL.revokeObjectURL(customGlbUrl);
+      if (customAvatarAsset) {
+        URL.revokeObjectURL(customAvatarAsset.url);
+        if (customAvatarAsset.resourceMap) {
+          for (const blobUrl of Object.values(customAvatarAsset.resourceMap)) {
+            URL.revokeObjectURL(blobUrl);
+          }
+        }
       }
     };
-  }, [customGlbUrl]);
+  }, [customAvatarAsset]);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -1502,7 +1520,7 @@ export default function App() {
     activeChatThreadIdRef.current = null;
     setMessages([createWelcomeMessage()]);
     localPulseFormatsRef.current.clear();
-    showToast('Signed out of HELLO EON');
+    showToast('Signed out of EON');
   };
 
   const handleConnectExistingSheet = async (idOrUrl: string) => {
@@ -1613,7 +1631,7 @@ export default function App() {
       const cfg = bridgeConfigRef.current;
       if (cfg.routineNotifications) {
         sendEonNotification(
-          `HELLO EON · ${routine.name}`,
+          `EON · ${routine.name}`,
           routine.description || 'Smart Room routine activated.'
         );
       }
@@ -1646,7 +1664,7 @@ export default function App() {
 
     try {
       if (type === 'create_sheet') {
-        const title = String(payload.title || 'HELLO EON — Daily Tasks');
+        const title = String(payload.title || 'EON — Daily Tasks');
         const created = await createDailyTaskSpreadsheet(title);
         setSpreadsheetId(created.spreadsheetId);
         setSpreadsheetUrl(created.spreadsheetUrl);
@@ -1670,7 +1688,7 @@ export default function App() {
         if (requiresGoogleAuth && googleConnected) {
           let activeSheetId = spreadsheetIdRef.current;
           if (!activeSheetId) {
-            const createdSheet = await createDailyTaskSpreadsheet('HELLO EON — Daily Tasks');
+            const createdSheet = await createDailyTaskSpreadsheet('EON — Daily Tasks');
             activeSheetId = createdSheet.spreadsheetId;
             setSpreadsheetId(createdSheet.spreadsheetId);
             setSpreadsheetUrl(createdSheet.spreadsheetUrl);
@@ -2373,6 +2391,70 @@ export default function App() {
     };
   }, [roomId, initialPresetParam, isSessionUnlocked]);
 
+  // Silently commit completed Live Voice turns to conversation history & Firestore in the background
+  const commitVoiceTurnToHistory = useCallback((speaker: 'user' | 'agent') => {
+    const rawText =
+      speaker === 'user'
+        ? liveUserFullTurnRef.current.trim()
+        : liveAgentFullTurnRef.current.trim();
+
+    if (speaker === 'user') {
+      liveUserFullTurnRef.current = '';
+      liveUserLastSegIdxRef.current = 0;
+      setLiveUserFullPreview('');
+    } else {
+      liveAgentFullTurnRef.current = '';
+      liveAgentLastSegIdxRef.current = 0;
+      setLiveAgentFullPreview('');
+    }
+
+    if (!rawText) return;
+
+    const seq = Date.now() + (speaker === 'agent' ? 1 : 0);
+    const voiceMsg: ChatMessage = {
+      id: `voice-${speaker === 'user' ? 'u' : 'a'}-${seq}-${Math.random().toString(36).slice(2, 6)}`,
+      role: speaker === 'user' ? 'user' : 'assistant',
+      text: rawText,
+      mode: 'companion',
+      timestamp: new Date(seq).toISOString(),
+      sequence: seq,
+    };
+
+    setMessages((prev) => [...prev.filter((m) => m.id !== 'welcome-1'), voiceMsg]);
+
+    const fbUser = firebaseUserRef.current;
+    if (fbUser && fbUser.emailVerified && isSessionUnlockedRef.current) {
+      let targetThreadId = activeChatThreadIdRef.current;
+      if (!targetThreadId) {
+        targetThreadId = createChatThreadId();
+        skipNextThreadLoaderRef.current = true;
+        hasAutoSelectedInitialThreadRef.current = true;
+        activeChatThreadIdRef.current = targetThreadId;
+        setActiveChatThreadId(targetThreadId);
+      }
+      const threadIdToSave = targetThreadId;
+      void (async () => {
+        try {
+          if (profileReadyPromiseRef.current) {
+            await profileReadyPromiseRef.current;
+          }
+          await persistChatMessageToCloud(fbUser, {
+            threadId: threadIdToSave,
+            message: voiceMsg,
+            titleHint: speaker === 'user' ? rawText : undefined,
+          });
+        } catch {
+          // Structured error already logged by handleFirestoreError
+        }
+      })();
+    }
+  }, []);
+
+  const flushAllVoiceTurnsToHistory = useCallback(() => {
+    commitVoiceTurnToHistory('user');
+    commitVoiceTurnToHistory('agent');
+  }, [commitVoiceTurnToHistory]);
+
   // Live Voice Client Lifecycle (gemini-3.8-live + shared TTS audio bus)
   useEffect(() => {
     const voice = new LiveVoiceClient({
@@ -2380,23 +2462,49 @@ export default function App() {
         setVoiceStatus(status);
         if (detail !== undefined) setVoiceStatusText(detail);
         if (status === 'idle') {
+          flushAllVoiceTurnsToHistory();
           setSpeakingMessageId(null);
           setTestingVoice(false);
         }
       },
       onInputTranscript: (text) => {
         const startsNewUserTurn = lastVoiceTurnSpeakerRef.current === 'agent';
+        if (startsNewUserTurn) {
+          commitVoiceTurnToHistory('agent');
+          liveUserFullTurnRef.current = '';
+          liveUserLastSegIdxRef.current = 0;
+        }
         lastVoiceTurnSpeakerRef.current = 'user';
-        setLiveUserLine((prev) =>
-          (startsNewUserTurn ? text : `${prev}${text}`).slice(-260)
-        );
+        liveUserFullTurnRef.current = `${liveUserFullTurnRef.current}${text}`;
+        setLiveUserFullPreview(liveUserFullTurnRef.current);
+
+        const { sentence, sentenceIndex } = extractActiveSentence(liveUserFullTurnRef.current);
+        setLiveUserLine(sentence);
+        if (sentenceIndex !== liveUserLastSegIdxRef.current) {
+          liveUserLastSegIdxRef.current = sentenceIndex;
+          setLiveUserSentenceKey((k) => k + 1);
+        }
       },
       onOutputTranscript: (text) => {
         const startsNewAgentTurn = lastVoiceTurnSpeakerRef.current === 'user';
+        if (startsNewAgentTurn) {
+          commitVoiceTurnToHistory('user');
+          liveAgentFullTurnRef.current = '';
+          liveAgentLastSegIdxRef.current = 0;
+        }
         lastVoiceTurnSpeakerRef.current = 'agent';
-        setLiveAgentLine((prev) =>
-          (startsNewAgentTurn ? text : `${prev}${text}`).slice(-320)
-        );
+        liveAgentFullTurnRef.current = `${liveAgentFullTurnRef.current}${text}`;
+        setLiveAgentFullPreview(liveAgentFullTurnRef.current);
+
+        const { sentence, sentenceIndex } = extractActiveSentence(liveAgentFullTurnRef.current);
+        setLiveAgentLine(sentence);
+        if (sentenceIndex !== liveAgentLastSegIdxRef.current) {
+          liveAgentLastSegIdxRef.current = sentenceIndex;
+          setLiveAgentSentenceKey((k) => k + 1);
+        }
+      },
+      onTurnComplete: () => {
+        flushAllVoiceTurnsToHistory();
       },
       onToolCall: (call) => {
         if (!isSessionUnlockedRef.current) return;
@@ -2416,7 +2524,7 @@ export default function App() {
       voice.dispose();
       liveVoiceRef.current = null;
     };
-  }, [applyAiToolCalls, showToast]);
+  }, [applyAiToolCalls, commitVoiceTurnToHistory, flushAllVoiceTurnsToHistory, showToast]);
 
   const handleToggleVoice = async () => {
     if (!isSessionUnlockedRef.current) return;
@@ -2425,6 +2533,7 @@ export default function App() {
       voiceStatus === 'speaking' ||
       voiceStatus === 'connecting'
     ) {
+      flushAllVoiceTurnsToHistory();
       liveVoiceRef.current?.disconnect();
       lastVoiceTurnSpeakerRef.current = null;
       setLiveUserLine('');
@@ -2432,6 +2541,12 @@ export default function App() {
       return;
     }
     lastVoiceTurnSpeakerRef.current = null;
+    liveUserFullTurnRef.current = '';
+    liveAgentFullTurnRef.current = '';
+    liveUserLastSegIdxRef.current = 0;
+    liveAgentLastSegIdxRef.current = 0;
+    setLiveUserFullPreview('');
+    setLiveAgentFullPreview('');
     setLiveUserLine('');
     setLiveAgentLine('');
     try {
@@ -2447,6 +2562,21 @@ export default function App() {
       );
     }
   };
+
+  const handleMicDroppedOnAvatar = useCallback(() => {
+    if (!isSessionUnlockedRef.current) return;
+    setIncomingRipple({
+      id: `mic-snap-${Date.now()}`,
+      x: 0,
+      y: 2.55,
+      z: 0,
+      colorHex: '#22D3EE',
+      intensity: 1,
+      senderHandle: settingsRef.current.userHandle || 'Explorer',
+      createdAt: Date.now(),
+    });
+    setChatOverlayOpen(true);
+  }, []);
 
   const handleToggleMute = () => {
     const next = !voiceMuted;
@@ -2900,19 +3030,41 @@ export default function App() {
     }
   };
 
-  const handleUploadGlb = (file: File) => {
+  const handleUploadGlb = (filesInput: FileList | File[]) => {
+    const fileList = Array.from(filesInput);
+    const primaryFile = fileList.find((f) => /\.(glb|gltf)$/i.test(f.name));
+    if (!primaryFile) {
+      const errMsg = 'Please select a .glb or .gltf 3D model file.';
+      setGlbError(errMsg);
+      showToast(errMsg);
+      return;
+    }
+
     setGlbError(null);
-    const nextUrl = URL.createObjectURL(file);
-    setCustomGlbUrl(nextUrl);
-    setCustomGlbName(file.name);
-    showToast(`Loading custom avatar: ${file.name}`);
+    const primaryUrl = URL.createObjectURL(primaryFile);
+    const resourceMap: Record<string, string> = {};
+    for (const file of fileList) {
+      if (file === primaryFile) continue;
+      const blobUrl = URL.createObjectURL(file);
+      resourceMap[file.name] = blobUrl;
+      const relPath = (file as File & { webkitRelativePath?: string }).webkitRelativePath;
+      if (relPath) {
+        resourceMap[relPath] = blobUrl;
+      }
+    }
+
+    setCustomAvatarAsset({
+      url: primaryUrl,
+      name: primaryFile.name,
+      resourceMap: Object.keys(resourceMap).length > 0 ? resourceMap : undefined,
+    });
+    showToast(`Loading 3D avatar: ${primaryFile.name}`);
   };
 
   const handleResetGlb = () => {
     setGlbError(null);
-    setCustomGlbUrl(null);
-    setCustomGlbName(null);
-    showToast('Restored built-in EON 3D Avatar');
+    setCustomAvatarAsset(null);
+    showToast('Restored default EON avatar configuration');
   };
 
   const handleOpenOrbFeature = (target: NonNullable<SpatialNode['actionTarget']>) => {
@@ -2988,6 +3140,19 @@ export default function App() {
                 ? 'sound'
                 : 'assistant';
 
+  const STUDIO_ORDER: TopNavKey[] = [
+    'assistant',
+    'chat',
+    'gmail',
+    'sheets',
+    'room',
+    'explore',
+    'brain',
+    'sound',
+  ];
+  const activeStudioIndex = Math.max(0, STUDIO_ORDER.indexOf(activeTopNav));
+  activeStudioIndexRef.current = activeStudioIndex;
+
   const isStudioOverlayOpen = !authRouteMode && activeTopNav !== 'assistant';
 
   const topNavItems: Array<{ id: TopNavKey; label: string; icon: React.ReactNode }> = [
@@ -3022,7 +3187,23 @@ export default function App() {
 
   const handleSelectTopNav = useCallback((key: TopNavKey) => {
     if (!isSessionUnlockedRef.current) return;
+    const order: TopNavKey[] = [
+      'assistant',
+      'chat',
+      'gmail',
+      'sheets',
+      'room',
+      'explore',
+      'brain',
+      'sound',
+    ];
+    const nextIdx = Math.max(0, order.indexOf(key));
+    const prevIdx = activeStudioIndexRef.current;
+    if (nextIdx !== prevIdx) {
+      setStudioDirection(nextIdx > prevIdx ? 1 : -1);
+    }
     setAuthRouteMode(null);
+    setChatOverlayOpen(false);
     setAccountMenuOpen(false);
     setMobileMoreOpen(false);
     setSelectedNode(null);
@@ -3037,6 +3218,37 @@ export default function App() {
     setSoundOpen(key === 'sound');
     pushAppRoute(key);
   }, []);
+
+  // Alt + Left/Right Arrow smooth studio inertia navigation across all 8 studios
+  useEffect(() => {
+    const order: TopNavKey[] = [
+      'assistant',
+      'chat',
+      'gmail',
+      'sheets',
+      'room',
+      'explore',
+      'brain',
+      'sound',
+    ];
+    const onStudioKey = (e: KeyboardEvent) => {
+      if (!isSessionUnlockedRef.current || !e.altKey) return;
+      if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+      if (
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement ||
+        e.target instanceof HTMLSelectElement
+      ) {
+        return;
+      }
+      e.preventDefault();
+      const delta = e.key === 'ArrowRight' ? 1 : -1;
+      const nextIndex = (activeStudioIndexRef.current + delta + order.length) % order.length;
+      handleSelectTopNav(order[nextIndex]);
+    };
+    window.addEventListener('keydown', onStudioKey);
+    return () => window.removeEventListener('keydown', onStudioKey);
+  }, [handleSelectTopNav]);
 
   const handleNavigateToAuth = useCallback(
     (mode: AuthPageMode, redirectOverride?: AuthRedirectTarget) => {
@@ -3076,7 +3288,7 @@ export default function App() {
       });
       showToast(
         isNewAccount
-          ? `Welcome to HELLO EON, ${user.displayName}`
+          ? `Welcome to EON, ${user.displayName}`
           : `Welcome back, ${user.displayName}`
       );
     },
@@ -3111,17 +3323,21 @@ export default function App() {
           className="pointer-events-none absolute inset-x-0 bottom-0 h-[1.5px] uai-header-hairline"
         />
 
-        {/* Zone 1: Luminous HELLO EON Vector SVG Logo */}
+        {/* Zone 1: Live Audio-Reactive EON Vector SVG Logo */}
         <button
           type="button"
           onClick={() => {
             handleSelectTopNav('assistant');
             cameraActionRef.current?.resetCamera();
           }}
-          aria-label="HELLO EON — Return to 3D Stage"
+          aria-label="EON — Return to 3D Stage"
           className="relative z-10 inline-flex items-center hover:brightness-110 transition-[filter,transform] active:scale-[0.98] whitespace-nowrap shrink-0 rounded-md"
         >
-          <HelloEonLogo variant="header" />
+          <HelloEonLogo
+            variant="header"
+            audioSpectrumRef={audioSpectrumRef}
+            voiceActive={isVoiceLive || isEonSpeaking}
+          />
         </button>
 
         {/* Zone 2: Unified 8-Studio Navigation with Spring-Gliding Specular Underline */}
@@ -3368,12 +3584,14 @@ export default function App() {
               smartRoom={smartRoom}
               audioSpectrumRef={audioSpectrumRef}
               avatarStateRef={avatarStateRef}
+              avatarScreenPosRef={avatarScreenPosRef}
+              activeStudioIndex={activeStudioIndex}
               incomingRipple={incomingRipple}
               incomingPeerBeacon={incomingPeerBeacon}
               participants={participants}
               visualMode={visualMode}
               settings={settings}
-              customGlbUrl={customGlbUrl}
+              customAvatarAsset={customAvatarAsset}
               selectedNodeId={isSessionUnlocked ? (selectedNode?.id ?? null) : null}
               introActive={isSessionUnlocked && introActive}
               skipIntroNonce={skipIntroNonce}
@@ -3382,7 +3600,6 @@ export default function App() {
               onSelectNode={(node) => {
                 if (isSessionUnlockedRef.current) setSelectedNode(node);
               }}
-              onLodChange={setLodTier}
               onIdleOrbitInterrupted={() => {
                 if (isSessionUnlockedRef.current) updateSettings({ idleOrbit: false });
               }}
@@ -3390,6 +3607,7 @@ export default function App() {
                 setGlbError(msg);
                 if (isSessionUnlockedRef.current) showToast(msg);
               }}
+              onDefaultAvatarDetected={setDefaultModelFilename}
               onAvatarMorphInfo={setAvatarMorphInfo}
               onSpawnRipple={handleSpawnRipple}
               onLocalCursorMove={handleLocalCursorMove}
@@ -3486,17 +3704,62 @@ export default function App() {
             />
           )}
 
-          {/* GPU-Composited Studio Transitions (Strictly Unlocked Sessions Only) */}
+          {/* Unified 8-Studio Directional Spring Inertia Transitions (Strictly Unlocked Sessions Only) */}
           {isSessionUnlocked && (
-          <AnimatePresence mode="wait">
+          <AnimatePresence mode="wait" custom={studioDirection}>
+            {/* Full-Page AI Chat & Pulse Format Studio */}
+            {chatOpen && !authRouteMode && (
+              <motion.div
+                key="studio-chat"
+                custom={studioDirection}
+                initial={{ opacity: 0, x: studioDirection * 36, scale: 0.985 }}
+                animate={{ opacity: 1, x: 0, scale: 1 }}
+                exit={{ opacity: 0, x: -studioDirection * 24, scale: 0.99 }}
+                transition={{ type: 'spring', stiffness: 320, damping: 32, mass: 0.88 }}
+                className="absolute inset-0 z-30"
+              >
+                <ChatDrawer
+                  open
+                  messages={messages}
+                  threads={chatThreads}
+                  activeThreadId={activeChatThreadId}
+                  threadsLoading={chatThreadsLoading}
+                  messagesLoading={chatMessagesLoading}
+                  syncState={
+                    firebaseUser
+                      ? firebaseUser.emailVerified
+                        ? 'synced'
+                        : 'unverified'
+                      : 'guest'
+                  }
+                  mode={chatMode}
+                  busy={chatBusy}
+                  speakingMessageId={speakingMessageId}
+                  onModeChange={setChatMode}
+                  onSendMessage={(txt) => sendChatRequest(txt)}
+                  onSpeakMessage={(id, txt) => void synthesizeAndPlaySpeech(txt, undefined, id)}
+                  onNewThread={handleNewChatThread}
+                  onSelectThread={handleSelectChatThread}
+                  onRenameThread={handleRenameChatThread}
+                  onDeleteThread={handleDeleteChatThread}
+                  onRequestSignIn={() => handleNavigateToAuth('login', 'chat')}
+                  onRequestVerifyRefresh={() => void handleRefreshVerification()}
+                  onOpenGmail={() => handleSelectTopNav('gmail')}
+                  onOpenSheets={() => handleSelectTopNav('sheets')}
+                  onClose={() => handleSelectTopNav('assistant')}
+                />
+              </motion.div>
+            )}
+
             {/* Full-Page Gmail Command Center */}
-            {gmailOpen && (
+            {gmailOpen && !authRouteMode && (
               <motion.div
                 key="studio-gmail"
-                initial={{ opacity: 0, y: 12 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: 8 }}
-                transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+                custom={studioDirection}
+                initial={{ opacity: 0, x: studioDirection * 36, scale: 0.985 }}
+                animate={{ opacity: 1, x: 0, scale: 1 }}
+                exit={{ opacity: 0, x: -studioDirection * 24, scale: 0.99 }}
+                transition={{ type: 'spring', stiffness: 320, damping: 32, mass: 0.88 }}
                 className="absolute inset-0 z-30"
               >
                 <GmailPage
@@ -3530,10 +3793,11 @@ export default function App() {
             {plannerOpen && !authRouteMode && (
               <motion.div
                 key="studio-planner"
-                initial={{ opacity: 0, y: 12 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: 8 }}
-                transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+                custom={studioDirection}
+                initial={{ opacity: 0, x: studioDirection * 36, scale: 0.985 }}
+                animate={{ opacity: 1, x: 0, scale: 1 }}
+                exit={{ opacity: 0, x: -studioDirection * 24, scale: 0.99 }}
+                transition={{ type: 'spring', stiffness: 320, damping: 32, mass: 0.88 }}
                 className="absolute inset-0 z-30"
               >
                 <PlannerPanel
@@ -3569,10 +3833,11 @@ export default function App() {
             {radarOpen && !authRouteMode && (
               <motion.div
                 key="studio-explore"
-                initial={{ opacity: 0, y: 12 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: 8 }}
-                transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+                custom={studioDirection}
+                initial={{ opacity: 0, x: studioDirection * 36, scale: 0.985 }}
+                animate={{ opacity: 1, x: 0, scale: 1 }}
+                exit={{ opacity: 0, x: -studioDirection * 24, scale: 0.99 }}
+                transition={{ type: 'spring', stiffness: 320, damping: 32, mass: 0.88 }}
                 className="absolute inset-0 z-30"
               >
                 <ExplorePanel
@@ -3587,10 +3852,11 @@ export default function App() {
             {roomOpen && !authRouteMode && (
               <motion.div
                 key="studio-room"
-                initial={{ opacity: 0, y: 12 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: 8 }}
-                transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+                custom={studioDirection}
+                initial={{ opacity: 0, x: studioDirection * 36, scale: 0.985 }}
+                animate={{ opacity: 1, x: 0, scale: 1 }}
+                exit={{ opacity: 0, x: -studioDirection * 24, scale: 0.99 }}
+                transition={{ type: 'spring', stiffness: 320, damping: 32, mass: 0.88 }}
                 className="absolute inset-0 z-30"
               >
                 <SmartRoomSidebar
@@ -3611,10 +3877,11 @@ export default function App() {
             {brainOpen && !authRouteMode && (
               <motion.div
                 key="studio-brain"
-                initial={{ opacity: 0, y: 12 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: 8 }}
-                transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+                custom={studioDirection}
+                initial={{ opacity: 0, x: studioDirection * 36, scale: 0.985 }}
+                animate={{ opacity: 1, x: 0, scale: 1 }}
+                exit={{ opacity: 0, x: -studioDirection * 24, scale: 0.99 }}
+                transition={{ type: 'spring', stiffness: 320, damping: 32, mass: 0.88 }}
                 className="absolute inset-0 z-30"
               >
                 <AdaptiveBrainPanel
@@ -3633,70 +3900,46 @@ export default function App() {
                 />
               </motion.div>
             )}
+
+            {/* Full-Page Neural Soundscapes Studio */}
+            {soundOpen && !authRouteMode && (
+              <motion.div
+                key="studio-sound"
+                custom={studioDirection}
+                initial={{ opacity: 0, x: studioDirection * 36, scale: 0.985 }}
+                animate={{ opacity: 1, x: 0, scale: 1 }}
+                exit={{ opacity: 0, x: -studioDirection * 24, scale: 0.99 }}
+                transition={{ type: 'spring', stiffness: 320, damping: 32, mass: 0.88 }}
+                className="absolute inset-0 z-30"
+              >
+                <MusicEnvironmentPopover
+                  open
+                  activeTrack={settings.ambientTrack}
+                  musicEnabled={settings.musicEnabled}
+                  musicMuted={settings.musicMuted}
+                  musicVolume={settings.musicVolume}
+                  voiceVolume={settings.voiceVolume}
+                  duckMode={settings.musicDuckMode}
+                  autoplayBlocked={musicAutoplayBlocked}
+                  onSelectTrack={(trackId) => {
+                    updateSettings({ ambientTrack: trackId, musicEnabled: true, musicMuted: false });
+                    void musicCtrlRef.current?.setTrack(trackId, true);
+                  }}
+                  onTogglePlay={() => {
+                    const next = !settings.musicEnabled;
+                    updateSettings({ musicEnabled: next });
+                    void musicCtrlRef.current?.setPlaying(next);
+                  }}
+                  onToggleMute={() => updateSettings({ musicMuted: !settings.musicMuted })}
+                  onChangeMusicVolume={(v) => updateSettings({ musicVolume: v })}
+                  onChangeVoiceVolume={(v) => updateSettings({ voiceVolume: v })}
+                  onChangeDuckMode={(mode) => updateSettings({ musicDuckMode: mode })}
+                  onUnlockAudio={() => void handleUnlockAudio()}
+                  onClose={() => handleSelectTopNav('assistant')}
+                />
+              </motion.div>
+            )}
           </AnimatePresence>
-          )}
-
-          {/* Full-Page AI Chat & Pulse Format Studio */}
-          {isSessionUnlocked && (
-          <ChatDrawer
-            open={chatOpen}
-            messages={messages}
-            threads={chatThreads}
-            activeThreadId={activeChatThreadId}
-            threadsLoading={chatThreadsLoading}
-            messagesLoading={chatMessagesLoading}
-            syncState={
-              firebaseUser
-                ? firebaseUser.emailVerified
-                  ? 'synced'
-                  : 'unverified'
-                : 'guest'
-            }
-            mode={chatMode}
-            busy={chatBusy}
-            speakingMessageId={speakingMessageId}
-            onModeChange={setChatMode}
-            onSendMessage={(txt) => sendChatRequest(txt)}
-            onSpeakMessage={(id, txt) => void synthesizeAndPlaySpeech(txt, undefined, id)}
-            onNewThread={handleNewChatThread}
-            onSelectThread={handleSelectChatThread}
-            onRenameThread={handleRenameChatThread}
-            onDeleteThread={handleDeleteChatThread}
-            onRequestSignIn={() => handleNavigateToAuth('login', 'chat')}
-            onRequestVerifyRefresh={() => void handleRefreshVerification()}
-            onOpenGmail={() => handleSelectTopNav('gmail')}
-            onOpenSheets={() => handleSelectTopNav('sheets')}
-            onClose={() => handleSelectTopNav('assistant')}
-          />
-          )}
-
-          {/* Full-Page Neural Soundscapes Studio */}
-          {isSessionUnlocked && (
-          <MusicEnvironmentPopover
-            open={soundOpen}
-            activeTrack={settings.ambientTrack}
-            musicEnabled={settings.musicEnabled}
-            musicMuted={settings.musicMuted}
-            musicVolume={settings.musicVolume}
-            voiceVolume={settings.voiceVolume}
-            duckMode={settings.musicDuckMode}
-            autoplayBlocked={musicAutoplayBlocked}
-            onSelectTrack={(trackId) => {
-              updateSettings({ ambientTrack: trackId, musicEnabled: true, musicMuted: false });
-              void musicCtrlRef.current?.setTrack(trackId, true);
-            }}
-            onTogglePlay={() => {
-              const next = !settings.musicEnabled;
-              updateSettings({ musicEnabled: next });
-              void musicCtrlRef.current?.setPlaying(next);
-            }}
-            onToggleMute={() => updateSettings({ musicMuted: !settings.musicMuted })}
-            onChangeMusicVolume={(v) => updateSettings({ musicVolume: v })}
-            onChangeVoiceVolume={(v) => updateSettings({ voiceVolume: v })}
-            onChangeDuckMode={(mode) => updateSettings({ musicDuckMode: mode })}
-            onUnlockAudio={() => void handleUnlockAudio()}
-            onClose={() => handleSelectTopNav('assistant')}
-          />
           )}
 
           {/* Clear Labeled Action Buttons + Streamlined Scene Bar (3D Assistant Stage Only, Unlocked) */}
@@ -3715,124 +3958,26 @@ export default function App() {
               isEonSpeaking={isEonSpeaking}
               liveTranscriptEnabled={liveTranscriptEnabled}
               chatOpen={chatOpen}
+              avatarScreenPosRef={avatarScreenPosRef}
+              onMicDroppedOnAvatar={handleMicDroppedOnAvatar}
               voiceDialogueSlot={
                 !radarOpen && (isVoiceLive || voiceStatus === 'error') ? (
-                  <div
-                    className={`pointer-events-auto rounded-2xl uai-panel-strong px-3.5 py-2.5 sm:px-5 sm:py-4 space-y-2 sm:space-y-3 overflow-y-auto custom-scroll ${
-                      dockCollapsed
-                        ? 'max-h-[26dvh] sm:max-h-[34dvh]'
-                        : 'max-h-[18dvh] sm:max-h-[26dvh]'
-                    }`}
-                    style={{
-                      backgroundImage:
-                        'radial-gradient(75% 120% at 50% 0%, rgba(168, 85, 247, 0.2) 0%, rgba(17, 17, 24, 0) 72%)',
-                    }}
-                  >
-                    <div className="flex items-center justify-between gap-2.5 sm:gap-4 pb-2 sm:pb-2.5 border-b border-[rgba(217,70,239,0.18)]">
-                      <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
-                        <Volume2 className="w-4 h-4 text-[#E879F9] shrink-0" />
-                        <span className="font-mono text-[10.5px] sm:text-[11px] font-semibold tracking-[0.12em] sm:tracking-[0.14em] uppercase text-[#E879F9] truncate">
-                          {voiceStatus === 'speaking'
-                            ? 'Vocal Flow · EON Speaking'
-                            : voiceStatus === 'listening'
-                              ? 'Vocal Flow · Listening'
-                              : 'Voice Issue'}
-                        </span>
-                      </div>
-
-                      <div className="flex items-center gap-2 sm:gap-3 shrink-0">
-                        {isVoiceLive && (
-                          <div className="hidden sm:block w-28">
-                            <AudioSpectrumBar
-                              audioSpectrumRef={audioSpectrumRef}
-                              active={isVoiceLive}
-                              speaking={voiceStatus === 'speaking'}
-                            />
-                          </div>
-                        )}
-                        {isVoiceLive && (
-                          <button
-                            type="button"
-                            onClick={handleToggleMute}
-                            className="min-h-[32px] sm:min-h-0 px-2.5 py-1 rounded-lg bg-[#060609]/85 border border-[rgba(217,70,239,0.28)] hover:border-[#E879F9] text-xs font-medium text-[#F5F3FF] flex items-center gap-1.5 transition-colors whitespace-nowrap touch-manipulation"
-                          >
-                            {voiceMuted ? (
-                              <MicOff className="w-3.5 h-3.5 text-[#F43F5E]" />
-                            ) : (
-                              <Mic className="w-3.5 h-3.5 text-[#E879F9]" />
-                            )}
-                            <span>{voiceMuted ? 'Muted' : 'Mic On'}</span>
-                          </button>
-                        )}
-                      </div>
-                    </div>
-
-                    {isVoiceLive && (
-                      <div className="sm:hidden">
-                        <AudioSpectrumBar
-                          audioSpectrumRef={audioSpectrumRef}
-                          active={isVoiceLive}
-                          speaking={voiceStatus === 'speaking'}
-                        />
-                      </div>
-                    )}
-
-                    {voiceStatus === 'error' && voiceStatusText && (
-                      <p className="text-xs sm:text-sm text-[#FDA4AF] leading-relaxed">{voiceStatusText}</p>
-                    )}
-
-                    {isVoiceLive && liveTranscriptEnabled && (
-                      <div
-                        aria-live="polite"
-                        className="rounded-xl bg-[#060609]/68 border border-[rgba(103,232,249,0.22)] px-3 py-2 space-y-1"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-mono text-[10px] tracking-[0.14em] uppercase text-[#67E8F9]">
-                            EON Hears · You
-                          </span>
-                          {liveUserLine && (
-                            <button
-                              type="button"
-                              onClick={() => setLiveUserLine('')}
-                              className="text-[10.5px] font-medium text-[#9B95B3] hover:text-[#F5F3FF] transition-colors"
-                            >
-                              Clear
-                            </button>
-                          )}
-                        </div>
-                        <p className="text-[13px] sm:text-[13.5px] text-[#F5F3FF] leading-relaxed">
-                          {liveUserLine || (
-                            <span className="text-[#B8B0CE]">
-                              {voiceMuted
-                                ? 'Microphone muted — unmute to transcribe your voice.'
-                                : 'Listening for your voice — speak naturally or say "Hello Eon"...'}
-                            </span>
-                          )}
-                        </p>
-                      </div>
-                    )}
-
-                    {isVoiceLive && !liveTranscriptEnabled && !liveAgentLine && (
-                      <p className="text-xs sm:text-sm text-[#B8B0CE] leading-relaxed">
-                        Listening — tap Transcript below to display what EON hears in real time.
-                      </p>
-                    )}
-
-                    {liveAgentLine && (
-                      <div
-                        className={`space-y-0.5 ${
-                          isVoiceLive && liveTranscriptEnabled ? 'pt-2 sm:pt-2.5 border-t border-white/8' : ''
-                        }`}
-                      >
-                        <div className="font-mono text-[10px] tracking-[0.14em] uppercase text-[#E879F9]">
-                          EON
-                        </div>
-                        <p className="font-display text-[14px] sm:text-base font-medium text-[#F5F3FF] leading-[1.55] sm:leading-[1.6] tracking-[0.01em]">
-                          {liveAgentLine}
-                        </p>
-                      </div>
-                    )}
-                  </div>
+                  <LiveSentenceCaptionCard
+                    voiceStatus={voiceStatus}
+                    voiceStatusText={voiceStatusText}
+                    voiceMuted={voiceMuted}
+                    liveTranscriptEnabled={liveTranscriptEnabled}
+                    userSentence={liveUserLine}
+                    userSentenceKey={liveUserSentenceKey}
+                    agentSentence={liveAgentLine}
+                    agentSentenceKey={liveAgentSentenceKey}
+                    savedMessageCount={messages.filter((m) => m.id !== 'welcome-1').length}
+                    dockCollapsed={dockCollapsed}
+                    audioSpectrumRef={audioSpectrumRef}
+                    onToggleMute={handleToggleMute}
+                    onClearUserSentence={() => setLiveUserLine('')}
+                    onOpenChatOverlay={() => setChatOverlayOpen(true)}
+                  />
                 ) : null
               }
               onChangePopover={setActivePopover}
@@ -3862,6 +4007,27 @@ export default function App() {
         </main>
       </div>
 
+      {/* Dedicated Chat-Only Overlay Window (Opened via Draggable Mic Magnetic Snap on Avatar or Live Caption History) */}
+      {isSessionUnlocked && (
+        <ChatOnlyOverlayWindow
+          open={chatOverlayOpen}
+          messages={messages}
+          threads={chatThreads}
+          activeThreadId={activeChatThreadId}
+          busy={chatBusy}
+          speakingMessageId={speakingMessageId}
+          liveUserBuffer={liveUserFullPreview}
+          liveAgentBuffer={liveAgentFullPreview}
+          isVoiceLive={isVoiceLive}
+          onSendMessage={(txt) => sendChatRequest(txt)}
+          onSpeakMessage={(id, txt) => void synthesizeAndPlaySpeech(txt, undefined, id)}
+          onSelectThread={handleSelectChatThread}
+          onNewThread={handleNewChatThread}
+          onOpenFullChatStudio={() => handleSelectTopNav('chat')}
+          onClose={() => setChatOverlayOpen(false)}
+        />
+      )}
+
       {/* Explicit Confirmation Modal for Every Calendar / Task Mutation */}
       {isSessionUnlocked && (
       <ConfirmMutationModal
@@ -3872,12 +4038,13 @@ export default function App() {
       />
       )}
 
-      {/* Centralized HELLO EON Settings Modal */}
+      {/* Centralized EON Settings Modal */}
       {isSessionUnlocked && (
       <SettingsModal
         open={settingsOpen}
         settings={settings}
-        customGlbName={customGlbName}
+        customGlbName={customAvatarAsset?.name ?? null}
+        defaultModelFilename={defaultModelFilename}
         glbError={glbError}
         avatarMorphInfo={avatarMorphInfo}
         isTestingVoice={testingVoice}
@@ -3923,7 +4090,7 @@ export default function App() {
       />
       )}
 
-      {/* Mobile Fixed Thumb-Zone Bottom Tab Dock (Stage, Chat, Room, Planner, More) */}
+      {/* Mobile Fixed Thumb-Zone Bottom Tab Dock with Shared-Element layoutId Highlight */}
       {isSessionUnlocked && (
         <nav
           aria-label="Mobile navigation"
@@ -3937,10 +4104,18 @@ export default function App() {
                   key={item.id}
                   type="button"
                   onClick={() => handleSelectTopNav(item.id)}
-                  className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors touch-manipulation whitespace-nowrap ${
+                  className={`relative min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors touch-manipulation whitespace-nowrap ${
                     active ? 'text-[#F9A8D4]' : 'text-[#A99EC0]'
                   }`}
                 >
+                  {active && (
+                    <motion.span
+                      layoutId="eon-mobile-nav-indicator"
+                      transition={{ type: 'spring', stiffness: 460, damping: 36 }}
+                      aria-hidden="true"
+                      className="pointer-events-none absolute top-0 inset-x-2 h-[2px] rounded-full bg-gradient-to-r from-[#F472B6] via-[#E879F9] to-[#A855F7] shadow-[0_0_10px_rgba(244,114,182,0.85)]"
+                    />
+                  )}
                   <span className={active ? 'text-[#F472B6]' : 'text-[#9B95B3]'}>
                     {item.icon}
                   </span>
@@ -3953,10 +4128,18 @@ export default function App() {
               type="button"
               onClick={() => setMobileMoreOpen((v) => !v)}
               aria-expanded={mobileMoreOpen}
-              className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors touch-manipulation whitespace-nowrap ${
+              className={`relative min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors touch-manipulation whitespace-nowrap ${
                 mobileMoreOpen || isMoreSectionActive ? 'text-[#F9A8D4]' : 'text-[#A99EC0]'
               }`}
             >
+              {(mobileMoreOpen || isMoreSectionActive) && (
+                <motion.span
+                  layoutId="eon-mobile-nav-indicator"
+                  transition={{ type: 'spring', stiffness: 460, damping: 36 }}
+                  aria-hidden="true"
+                  className="pointer-events-none absolute top-0 inset-x-2 h-[2px] rounded-full bg-gradient-to-r from-[#F472B6] via-[#E879F9] to-[#A855F7] shadow-[0_0_10px_rgba(244,114,182,0.85)]"
+                />
+              )}
               <MoreHorizontal className="w-[18px] h-[18px]" />
               <span>More</span>
             </button>

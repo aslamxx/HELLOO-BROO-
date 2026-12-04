@@ -31,8 +31,8 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
       <button
         type="button"
         onClick={() => void handleClick()}
-        aria-label="Install HELLO EON App"
-        title="Install HELLO EON"
+        aria-label="Install EON App"
+        title="Install EON"
         className={`h-9 ${
           compact ? 'px-2.5' : 'px-3'
         } rounded-lg bg-[rgba(54,18,64,0.68)] border border-[rgba(244,114,182,0.42)] text-[#FFF5FC] hover:bg-[rgba(217,70,239,0.24)] hover:border-[#F472B6] flex items-center justify-center gap-1.5 text-xs font-medium transition-all shrink-0 whitespace-nowrap touch-manipulation ${className}`}
@@ -45,7 +45,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
         <div
           role="dialog"
           aria-modal="true"
-          aria-label="Install HELLO EON on iOS"
+          aria-label="Install EON on iOS"
           className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-4 bg-black/75"
           onClick={() => setShowIOSGuide(false)}
         >
@@ -60,7 +60,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
                 </div>
                 <div>
                   <h3 className="font-display text-sm font-semibold text-[#FFF5FC]">
-                    Install HELLO EON
+                    Install EON
                   </h3>
                   <p className="text-xs text-[#C7C3D8]">Full-screen Home Screen app</p>
                 </div>

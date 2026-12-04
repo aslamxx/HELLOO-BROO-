@@ -62,7 +62,7 @@ export class AwakeningIntroController {
   private greetingDispatched = false;
   private waitForAvatarElapsed = 0;
 
-  // Defaults match VEXARIA's normalized 4.48u full-body proportions until calibrated by live Box3
+  // Defaults match EON's normalized 4.48u full-body proportions until calibrated by live Box3
   private readonly startCamPos = new THREE.Vector3(0.32, 4.02, 6.4);
   private readonly midCamPos = new THREE.Vector3(-0.24, 3.9, 4.25);
   private readonly heroCamPos = new THREE.Vector3(0, 3.86, 2.94);

@@ -35,7 +35,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
   }
 
   componentDidCatch(error: Error) {
-    console.error('HELLO EON ErrorBoundary caught:', error);
+    console.error('EON ErrorBoundary caught:', error);
   }
 
   render() {
@@ -51,7 +51,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
           </div>
           <div className="space-y-1.5">
             <h1 className="font-display text-lg font-semibold text-[#F5F3FF]">
-              HELLO EON hit a display snag
+              EON hit a display snag
             </h1>
             <p className="text-sm text-[#C7C3D8] leading-relaxed">
               {this.state.message}
@@ -63,7 +63,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
             className="uai-btn-primary inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl text-sm font-semibold touch-manipulation"
           >
             <RefreshCw className="w-4 h-4" />
-            Reload HELLO EON
+            Reload EON
           </button>
         </div>
       </div>

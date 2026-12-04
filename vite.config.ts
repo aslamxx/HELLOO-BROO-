@@ -15,8 +15,8 @@ export default defineConfig(() => {
         includeAssets: ['favicon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
         manifest: {
           id: '/',
-          name: 'HELLO EON — Spatial AI OS',
-          short_name: 'HELLO EON',
+          name: 'EON — Spatial AI OS',
+          short_name: 'EON',
           description: 'Interactive 3D holographic AI companion, voice studio, Smart Room hub, and Google Workspace command OS.',
           theme_color: '#060609',
           background_color: '#060609',
@@ -57,8 +57,7 @@ export default defineConfig(() => {
           navigateFallbackDenylist: [/^\/api\//, /^\/ws\//],
         },
         devOptions: {
-          enabled: true,
-          type: 'module',
+          enabled: false,
         },
       }),
       // Copies src/assets into dist/ so root-relative URLs like

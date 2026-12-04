@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { motion } from 'motion/react';
 import {
   ArrowLeft,
   Brain,
@@ -179,7 +180,7 @@ export const ChatDrawer: React.FC<ChatDrawerProps> = ({
   };
 
   return (
-    <section className="absolute inset-0 z-20 bg-[#060609] overflow-hidden flex flex-col uai-page-enter">
+    <section className="absolute inset-0 z-20 bg-[#060609] overflow-hidden flex flex-col">
       {/* Animated Pink-Orchid Atmospheric Backdrop */}
       <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
         <div
@@ -495,54 +496,48 @@ export const ChatDrawer: React.FC<ChatDrawerProps> = ({
                 Response Mode
               </div>
               <div className="grid grid-cols-2 gap-1.5 bg-[#08070F] p-1.5 rounded-xl border border-white/8">
-                <button
-                  type="button"
-                  onClick={() => onModeChange('companion')}
-                  className={`py-2 px-2.5 text-xs font-medium rounded-lg flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
-                    mode === 'companion'
-                      ? 'bg-gradient-to-r from-[#A855F7]/30 to-[#EC4899]/28 text-[#FFF5FC] border border-[#F472B6]/45'
-                      : 'text-[#C7C3D8] hover:text-[#F9A8D4] border border-transparent'
-                  }`}
-                >
-                  <Sparkles className="w-3.5 h-3.5 shrink-0" />
-                  <span>Balanced</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onModeChange('fast')}
-                  className={`py-2 px-2.5 text-xs font-medium rounded-lg flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
-                    mode === 'fast'
-                      ? 'bg-gradient-to-r from-[#A855F7]/30 to-[#EC4899]/28 text-[#FFF5FC] border border-[#F472B6]/45'
-                      : 'text-[#C7C3D8] hover:text-[#F9A8D4] border border-transparent'
-                  }`}
-                >
-                  <Zap className="w-3.5 h-3.5 shrink-0" />
-                  <span>Quick</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onModeChange('think')}
-                  className={`py-2 px-2.5 text-xs font-medium rounded-lg flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
-                    mode === 'think'
-                      ? 'bg-gradient-to-r from-[#A855F7]/30 to-[#EC4899]/28 text-[#FFF5FC] border border-[#F472B6]/45'
-                      : 'text-[#C7C3D8] hover:text-[#F9A8D4] border border-transparent'
-                  }`}
-                >
-                  <Brain className="w-3.5 h-3.5 shrink-0" />
-                  <span>Deep Solve</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onModeChange('pulse_format')}
-                  className={`py-2 px-2.5 text-xs font-semibold rounded-lg flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
-                    mode === 'pulse_format'
-                      ? 'uai-btn-primary'
-                      : 'text-[#F472B6] hover:text-[#FFF5FC] border border-transparent hover:border-[#F472B6]/35'
-                  }`}
-                >
-                  <Wand2 className="w-3.5 h-3.5 shrink-0" />
-                  <span>Pulse Format</span>
-                </button>
+                {(
+                  [
+                    { id: 'companion', label: 'Balanced', icon: Sparkles },
+                    { id: 'fast', label: 'Quick', icon: Zap },
+                    { id: 'think', label: 'Deep Solve', icon: Brain },
+                    { id: 'pulse_format', label: 'Pulse Format', icon: Wand2 },
+                  ] as const
+                ).map(({ id, label, icon: Icon }) => {
+                  const active = mode === id;
+                  const isPulse = id === 'pulse_format';
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => onModeChange(id)}
+                      className={`relative py-2 px-2.5 text-xs rounded-lg flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
+                        isPulse ? 'font-semibold' : 'font-medium'
+                      } ${
+                        active
+                          ? 'text-[#FFF5FC]'
+                          : isPulse
+                            ? 'text-[#F472B6] hover:text-[#FFF5FC]'
+                            : 'text-[#C7C3D8] hover:text-[#F9A8D4]'
+                      }`}
+                    >
+                      {active && (
+                        <motion.span
+                          layoutId="chat-mode-highlight"
+                          transition={{ type: 'spring', stiffness: 460, damping: 34 }}
+                          aria-hidden="true"
+                          className={`absolute inset-0 rounded-lg ${
+                            isPulse
+                              ? 'uai-btn-primary'
+                              : 'bg-gradient-to-r from-[#A855F7]/30 to-[#EC4899]/28 border border-[#F472B6]/45'
+                          }`}
+                        />
+                      )}
+                      <Icon className="relative z-10 w-3.5 h-3.5 shrink-0" />
+                      <span className="relative z-10">{label}</span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
 

@@ -5,12 +5,21 @@ import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import './index.css';
 
 if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
-  registerSW({
-    immediate: true,
-    onRegisterError() {
-      // Ignore service worker registration errors in restricted preview iframes
-    },
-  });
+  if (import.meta.env.PROD) {
+    registerSW({
+      immediate: true,
+      onRegisterError() {
+        // Ignore service worker registration errors in restricted preview iframes
+      },
+    });
+  } else {
+    void navigator.serviceWorker
+      .getRegistrations()
+      .then((regs) => Promise.all(regs.map((r) => r.unregister())))
+      .catch(() => {
+        // Ignore in sandboxed iframes
+      });
+  }
 }
 
 createRoot(document.getElementById('root')!).render(

@@ -3,8 +3,6 @@ import fsp from 'fs/promises';
 import path from 'path';
 import type {
   AdaptivePreference,
-  EonAccountUser,
-  EonVoiceName,
   HabitEvent,
   HologramPreset,
   LearnedRoutine,
@@ -13,7 +11,6 @@ import type {
 } from '../src/types/eon.ts';
 
 const EON_DATA_FILE = path.resolve(process.cwd(), '.helloeon-store.json');
-const LEGACY_DATA_FILE = path.resolve(process.cwd(), '.hellobro-store.json');
 
 export const DEFAULT_SMART_ROOM: SmartRoomState = {
   ac: { on: true, tempC: 22, mode: 'cool' },
@@ -152,7 +149,7 @@ export const DEFAULT_ROUTINES: LearnedRoutine[] = [
   {
     id: 'routine-lock-in',
     name: 'Deep Intelligence Focus',
-    triggerPhrase: 'Hello Eon, initiate focus mode',
+    triggerPhrase: 'EON, initiate focus mode',
     description: 'AC 21°C Cool, Desk Rig on, Electric Cyan lighting at 65%, Neural Cosmos core.',
     presetId: 'eon-neural-cosmos',
     devicePatch: {
@@ -168,7 +165,7 @@ export const DEFAULT_ROUTINES: LearnedRoutine[] = [
   {
     id: 'routine-movie',
     name: 'Cinema Observatory',
-    triggerPhrase: 'Hello Eon, cinema atmosphere',
+    triggerPhrase: 'EON, cinema atmosphere',
     description: 'Projector on Cast with ambient sync, dim Magenta glow at 22%, AC 22°C Eco.',
     presetId: 'magenta-vortex',
     devicePatch: {
@@ -183,7 +180,7 @@ export const DEFAULT_ROUTINES: LearnedRoutine[] = [
   {
     id: 'routine-morning',
     name: 'Morning Awakening',
-    triggerPhrase: 'Hello Eon, morning briefing',
+    triggerPhrase: 'EON, morning briefing',
     description: 'Geyser on for 25 mins, crisp Cyan-Lime lighting at 88%, Synaptic Helix formation.',
     presetId: 'synaptic-helix',
     devicePatch: {
@@ -198,23 +195,11 @@ export const DEFAULT_ROUTINES: LearnedRoutine[] = [
   },
 ];
 
-export interface StoredAccountRecord {
-  id: string;
-  email: string;
-  displayName: string;
-  passwordHash: string;
-  passwordSalt: string;
-  preferredVoice: EonVoiceName;
-  createdAt: string;
-  updatedAt: string;
-}
-
 interface PersistedData {
   presets: HologramPreset[];
   preferences: AdaptivePreference[];
   habits: HabitEvent[];
   routines: LearnedRoutine[];
-  accounts: StoredAccountRecord[];
 }
 
 export interface ActiveRoomData {
@@ -235,27 +220,15 @@ class HelloEonStore {
     this.data = this.load();
   }
 
-  private migrateLegacyTrigger(phrase: string): string {
-    return phrase.replace(/(?:hey\s+)?hello\s+bro/gi, 'Hello Eon');
-  }
-
   private load(): PersistedData {
     try {
-      const sourceFile = fs.existsSync(EON_DATA_FILE)
-        ? EON_DATA_FILE
-        : fs.existsSync(LEGACY_DATA_FILE)
-          ? LEGACY_DATA_FILE
-          : null;
-
-      if (sourceFile) {
-        const raw = fs.readFileSync(sourceFile, 'utf-8');
+      if (fs.existsSync(EON_DATA_FILE)) {
+        const raw = fs.readFileSync(EON_DATA_FILE, 'utf-8');
         const parsed = JSON.parse(raw) as Partial<PersistedData>;
-        const isLegacyMigration = sourceFile === LEGACY_DATA_FILE;
 
         let presets = parsed.presets?.length
           ? parsed.presets.map((p) => ({
               ...p,
-              creator: p.creator === 'HELLO BRO' ? 'EON' : p.creator,
               cyanWeight: typeof p.cyanWeight === 'number' ? p.cyanWeight : 0.85,
             }))
           : [...DEFAULT_PRESETS];
@@ -265,36 +238,20 @@ class HelloEonStore {
         }
 
         const preferences = parsed.preferences?.length
-          ? parsed.preferences.map((pref) =>
-              pref.id === 'pref-2' && /gen z/i.test(pref.value)
-                ? { ...pref, key: 'Voice Presence', value: 'Calm, warm, deep cinematic feminine register (Kore)' }
-                : pref
-            )
+          ? parsed.preferences
           : [...DEFAULT_PREFERENCES];
 
-        const routines = parsed.routines?.length
-          ? parsed.routines.map((r) => ({
-              ...r,
-              triggerPhrase: this.migrateLegacyTrigger(r.triggerPhrase),
-            }))
-          : [...DEFAULT_ROUTINES];
+        const routines = parsed.routines?.length ? parsed.routines : [...DEFAULT_ROUTINES];
 
-        const loaded: PersistedData = {
+        return {
           presets,
           preferences,
           habits: Array.isArray(parsed.habits) ? parsed.habits : [],
           routines,
-          accounts: Array.isArray(parsed.accounts) ? parsed.accounts : [],
         };
-
-        if (isLegacyMigration) {
-          this.data = loaded;
-          this.schedulePersist();
-        }
-        return loaded;
       }
     } catch (err) {
-      console.warn('Could not read persisted HELLO EON store, initializing defaults:', err);
+      console.warn('Could not read persisted EON store, initializing defaults:', err);
     }
 
     return {
@@ -319,7 +276,6 @@ class HelloEonStore {
         },
       ],
       routines: [...DEFAULT_ROUTINES],
-      accounts: [],
     };
   }
 
@@ -345,7 +301,7 @@ class HelloEonStore {
       await fsp.writeFile(tmpFile, payload, 'utf-8');
       await fsp.rename(tmpFile, EON_DATA_FILE);
     } catch (err) {
-      console.warn('Failed to persist HELLO EON store to disk:', err);
+      console.warn('Failed to persist EON store to disk:', err);
     } finally {
       this.writeInFlight = false;
       if (this.writePending) {
@@ -528,66 +484,6 @@ class HelloEonStore {
     };
   }
 
-  private toPublicAccount(record: StoredAccountRecord): EonAccountUser {
-    return {
-      id: record.id,
-      email: record.email,
-      displayName: record.displayName,
-      provider: 'email',
-      preferredVoice: record.preferredVoice,
-      createdAt: record.createdAt,
-    };
-  }
-
-  findAccountRecordByEmail(email: string): StoredAccountRecord | undefined {
-    const target = email.trim().toLowerCase();
-    return this.data.accounts.find((a) => a.email === target);
-  }
-
-  findPublicAccountById(id: string): EonAccountUser | undefined {
-    const record = this.data.accounts.find((a) => a.id === id);
-    return record ? this.toPublicAccount(record) : undefined;
-  }
-
-  createAccount(input: {
-    email: string;
-    displayName: string;
-    passwordHash: string;
-    passwordSalt: string;
-    preferredVoice: EonVoiceName;
-  }): EonAccountUser {
-    const now = new Date().toISOString();
-    const record: StoredAccountRecord = {
-      id: `acc-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
-      email: input.email.trim().toLowerCase(),
-      displayName: input.displayName.trim(),
-      passwordHash: input.passwordHash,
-      passwordSalt: input.passwordSalt,
-      preferredVoice: input.preferredVoice,
-      createdAt: now,
-      updatedAt: now,
-    };
-    this.data.accounts.push(record);
-    this.schedulePersist();
-    return this.toPublicAccount(record);
-  }
-
-  updateAccountProfile(
-    id: string,
-    patch: { displayName?: string; preferredVoice?: EonVoiceName }
-  ): EonAccountUser | undefined {
-    const record = this.data.accounts.find((a) => a.id === id);
-    if (!record) return undefined;
-    if (patch.displayName) {
-      record.displayName = patch.displayName.trim();
-    }
-    if (patch.preferredVoice) {
-      record.preferredVoice = patch.preferredVoice;
-    }
-    record.updatedAt = new Date().toISOString();
-    this.schedulePersist();
-    return this.toPublicAccount(record);
-  }
 }
 
 export const store = new HelloEonStore();

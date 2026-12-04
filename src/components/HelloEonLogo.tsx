@@ -1,10 +1,13 @@
-import React, { useId } from 'react';
+import React, { useEffect, useId, useRef } from 'react';
+import type { AudioSpectrumFrame } from '../types/eon';
 
 export interface HelloEonMarkProps {
   size?: number;
   className?: string;
   animated?: boolean;
   pulse?: boolean;
+  audioSpectrumRef?: React.MutableRefObject<AudioSpectrumFrame>;
+  voiceActive?: boolean;
 }
 
 export interface HelloEonLogoProps {
@@ -12,6 +15,8 @@ export interface HelloEonLogoProps {
   pulse?: boolean;
   animated?: boolean;
   className?: string;
+  audioSpectrumRef?: React.MutableRefObject<AudioSpectrumFrame>;
+  voiceActive?: boolean;
 }
 
 interface WaveformTick {
@@ -56,6 +61,8 @@ export const HelloEonMark: React.FC<HelloEonMarkProps> = ({
   className = '',
   animated = true,
   pulse = false,
+  audioSpectrumRef,
+  voiceActive = false,
 }) => {
   const uid = useId().replace(/:/g, '');
   const obsidianBgId = `eon-obs-${uid}`;
@@ -66,6 +73,97 @@ export const HelloEonMark: React.FC<HelloEonMarkProps> = ({
   const prismGradId = `eon-prism-${uid}`;
   const glowFilterId = `eon-glow-${uid}`;
 
+  // Zero-re-render refs for 60fps audio-reactive ring, waveform, and cybernetic core pulses
+  const reactiveRingRef = useRef<SVGCircleElement | null>(null);
+  const outerRingWrapRef = useRef<SVGGElement | null>(null);
+  const waveARef = useRef<SVGGElement | null>(null);
+  const waveBRef = useRef<SVGGElement | null>(null);
+  const waveCRef = useRef<SVGGElement | null>(null);
+  const coreReactiveRef = useRef<SVGGElement | null>(null);
+
+  useEffect(() => {
+    if (!audioSpectrumRef || !animated) return;
+    if (
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    ) {
+      return;
+    }
+
+    let rafId = 0;
+    let smoothEnergy = 0;
+    let smoothBass = 0;
+    let smoothMid = 0;
+    let smoothTreble = 0;
+
+    const tick = () => {
+      const frame = audioSpectrumRef.current;
+      const rawAgent = frame.agent;
+      const rawMic = frame.mic;
+      const targetEnergy = Math.min(1, Math.max(rawAgent * 1.45, rawMic * 1.35));
+      const targetBass = Math.min(1, Math.max(frame.agentBass * 1.5, frame.micBass * 1.4));
+      const targetMid = Math.min(1, Math.max(frame.agentMid * 1.5, frame.micMid * 1.4));
+      const targetTreble = Math.min(1, Math.max(frame.agentTreble * 1.5, frame.micTreble * 1.4));
+
+      // Fast attack, silky release envelope
+      const attack = 0.28;
+      const release = 0.14;
+      smoothEnergy += (targetEnergy - smoothEnergy) * (targetEnergy > smoothEnergy ? attack : release);
+      smoothBass += (targetBass - smoothBass) * (targetBass > smoothBass ? attack : release);
+      smoothMid += (targetMid - smoothMid) * (targetMid > smoothMid ? attack : release);
+      smoothTreble += (targetTreble - smoothTreble) * (targetTreble > smoothTreble ? attack : release);
+
+      const activeBaseline = voiceActive ? 0.12 : 0;
+      const e = Math.min(1, smoothEnergy + activeBaseline);
+
+      if (reactiveRingRef.current) {
+        const ringScale = 1 + e * 0.22;
+        const ringOpacity = voiceActive || smoothEnergy > 0.015 ? Math.min(0.95, 0.16 + e * 0.78) : 0;
+        reactiveRingRef.current.style.transform = `scale(${ringScale.toFixed(3)})`;
+        reactiveRingRef.current.style.opacity = ringOpacity.toFixed(3);
+        reactiveRingRef.current.setAttribute(
+          'stroke',
+          rawAgent >= rawMic ? '#F0ABFC' : '#67E8F9'
+        );
+      }
+
+      if (outerRingWrapRef.current) {
+        const outerScale = 1 + e * 0.085;
+        outerRingWrapRef.current.style.transform = `scale(${outerScale.toFixed(3)})`;
+      }
+
+      if (waveARef.current) {
+        waveARef.current.style.transform = `scale(${(1 + smoothBass * 0.16).toFixed(3)})`;
+      }
+      if (waveBRef.current) {
+        waveBRef.current.style.transform = `scale(${(1 + smoothMid * 0.18).toFixed(3)})`;
+      }
+      if (waveCRef.current) {
+        waveCRef.current.style.transform = `scale(${(1 + smoothTreble * 0.16).toFixed(3)})`;
+      }
+      if (coreReactiveRef.current) {
+        const coreScale = 1 + e * 0.14;
+        coreReactiveRef.current.style.transform = `scale(${coreScale.toFixed(3)})`;
+      }
+
+      rafId = requestAnimationFrame(tick);
+    };
+
+    rafId = requestAnimationFrame(tick);
+    return () => {
+      cancelAnimationFrame(rafId);
+      if (reactiveRingRef.current) {
+        reactiveRingRef.current.style.opacity = '0';
+        reactiveRingRef.current.style.transform = 'scale(1)';
+      }
+      if (outerRingWrapRef.current) outerRingWrapRef.current.style.transform = 'scale(1)';
+      if (waveARef.current) waveARef.current.style.transform = 'scale(1)';
+      if (waveBRef.current) waveBRef.current.style.transform = 'scale(1)';
+      if (waveCRef.current) waveCRef.current.style.transform = 'scale(1)';
+      if (coreReactiveRef.current) coreReactiveRef.current.style.transform = 'scale(1)';
+    };
+  }, [audioSpectrumRef, animated, voiceActive]);
+
   const renderWaveformGroup = (groupKey: 'a' | 'b' | 'c') => {
     const groupAnim = animated
       ? groupKey === 'a'
@@ -74,36 +172,40 @@ export const HelloEonMark: React.FC<HelloEonMarkProps> = ({
           ? 'eon-mark-wave-b'
           : 'eon-mark-wave-c'
       : '';
+    const refForGroup =
+      groupKey === 'a' ? waveARef : groupKey === 'b' ? waveBRef : waveCRef;
 
     return (
-      <g key={groupKey} className={groupAnim}>
-        {WAVEFORM_TICKS.filter((t) => t.group === groupKey).map((tick) => {
-          const rad = (tick.angle * Math.PI) / 180;
-          const x1 = 32 + Math.cos(rad) * tick.innerR;
-          const y1 = 32 + Math.sin(rad) * tick.innerR;
-          const x2 = 32 + Math.cos(rad) * tick.outerR;
-          const y2 = 32 + Math.sin(rad) * tick.outerR;
-          const strokeColor =
-            tick.tone === 'cyan'
-              ? '#67E8F9'
-              : tick.tone === 'magenta'
-                ? '#F0ABFC'
-                : '#A855F7';
+      <g key={groupKey} ref={refForGroup} style={{ transformOrigin: '32px 32px' }}>
+        <g className={groupAnim}>
+          {WAVEFORM_TICKS.filter((t) => t.group === groupKey).map((tick) => {
+            const rad = (tick.angle * Math.PI) / 180;
+            const x1 = 32 + Math.cos(rad) * tick.innerR;
+            const y1 = 32 + Math.sin(rad) * tick.innerR;
+            const x2 = 32 + Math.cos(rad) * tick.outerR;
+            const y2 = 32 + Math.sin(rad) * tick.outerR;
+            const strokeColor =
+              tick.tone === 'cyan'
+                ? '#67E8F9'
+                : tick.tone === 'magenta'
+                  ? '#F0ABFC'
+                  : '#A855F7';
 
-          return (
-            <line
-              key={tick.angle}
-              x1={x1.toFixed(2)}
-              y1={y1.toFixed(2)}
-              x2={x2.toFixed(2)}
-              y2={y2.toFixed(2)}
-              stroke={strokeColor}
-              strokeWidth={tick.width}
-              strokeLinecap="round"
-              strokeOpacity={tick.tone === 'cyan' ? 0.86 : tick.tone === 'magenta' ? 0.94 : 0.78}
-            />
-          );
-        })}
+            return (
+              <line
+                key={tick.angle}
+                x1={x1.toFixed(2)}
+                y1={y1.toFixed(2)}
+                x2={x2.toFixed(2)}
+                y2={y2.toFixed(2)}
+                stroke={strokeColor}
+                strokeWidth={tick.width}
+                strokeLinecap="round"
+                strokeOpacity={tick.tone === 'cyan' ? 0.86 : tick.tone === 'magenta' ? 0.94 : 0.78}
+              />
+            );
+          })}
+        </g>
       </g>
     );
   };
@@ -191,6 +293,18 @@ export const HelloEonMark: React.FC<HelloEonMarkProps> = ({
         </g>
       )}
 
+      {/* Live Voice Audio-Reactive Outer Aura Ring (driven at 60fps with zero React re-renders) */}
+      <circle
+        ref={reactiveRingRef}
+        cx="32"
+        cy="32"
+        r="27.8"
+        stroke="#F0ABFC"
+        strokeWidth="1.65"
+        opacity="0"
+        style={{ transformOrigin: '32px 32px' }}
+      />
+
       {/* Matte Obsidian Base Disc */}
       <circle cx="32" cy="32" r="27.5" fill={`url(#${obsidianBgId})`} />
       <circle
@@ -206,17 +320,19 @@ export const HelloEonMark: React.FC<HelloEonMarkProps> = ({
       <circle cx="32" cy="32" r="22" fill={`url(#${cyanHaloId})`} />
 
       {/* Outer Precision Cosmic Ring with Segmented Orbital Arcs */}
-      <circle
-        cx="32"
-        cy="32"
-        r="24.2"
-        stroke={`url(#${violetRingId})`}
-        strokeWidth="1.35"
-        strokeDasharray="34 8 24 8 34 8 24 8"
-        strokeLinecap="round"
-        strokeOpacity="0.88"
-        className={animated ? 'eon-mark-orbit-cw' : undefined}
-      />
+      <g ref={outerRingWrapRef} style={{ transformOrigin: '32px 32px' }}>
+        <circle
+          cx="32"
+          cy="32"
+          r="24.2"
+          stroke={`url(#${violetRingId})`}
+          strokeWidth="1.35"
+          strokeDasharray="34 8 24 8 34 8 24 8"
+          strokeLinecap="round"
+          strokeOpacity="0.88"
+          className={animated ? 'eon-mark-orbit-cw' : undefined}
+        />
+      </g>
 
       {/* Secondary Counter-Rotating Cyan-Iridescent Cosmic Orbit */}
       <g className={animated ? 'eon-mark-orbit-ccw' : undefined}>
@@ -282,32 +398,34 @@ export const HelloEonMark: React.FC<HelloEonMarkProps> = ({
       />
 
       {/* Glowing Cybernetic Core */}
-      <g className={animated ? 'eon-mark-core-breath' : undefined}>
-        {/* Ambient Violet-Magenta Bloom */}
-        <circle cx="32" cy="32" r="13.5" fill={`url(#${coreBloomId})`} />
+      <g ref={coreReactiveRef} style={{ transformOrigin: '32px 32px' }}>
+        <g className={animated ? 'eon-mark-core-breath' : undefined}>
+          {/* Ambient Violet-Magenta Bloom */}
+          <circle cx="32" cy="32" r="13.5" fill={`url(#${coreBloomId})`} />
 
-        {/* Faceted Cybernetic Diamond Prism */}
-        <g filter={`url(#${glowFilterId})`}>
-          <path
-            d="M32 22.8 L39.2 32 L32 41.2 L24.8 32 Z"
-            fill={`url(#${prismGradId})`}
-            stroke="#FFFFFF"
-            strokeOpacity="0.65"
-            strokeWidth="0.7"
-          />
-          {/* Subtle Horizontal Acoustic Axis Slit */}
-          <path
-            d="M27.6 32 H36.4"
-            stroke="#67E8F9"
-            strokeWidth="0.9"
-            strokeLinecap="round"
-            strokeOpacity="0.85"
-          />
+          {/* Faceted Cybernetic Diamond Prism */}
+          <g filter={`url(#${glowFilterId})`}>
+            <path
+              d="M32 22.8 L39.2 32 L32 41.2 L24.8 32 Z"
+              fill={`url(#${prismGradId})`}
+              stroke="#FFFFFF"
+              strokeOpacity="0.65"
+              strokeWidth="0.7"
+            />
+            {/* Subtle Horizontal Acoustic Axis Slit */}
+            <path
+              d="M27.6 32 H36.4"
+              stroke="#67E8F9"
+              strokeWidth="0.9"
+              strokeLinecap="round"
+              strokeOpacity="0.85"
+            />
+          </g>
+
+          {/* Pure Radiant Singularity Center */}
+          <circle cx="32" cy="32" r="3.2" fill="#FFFFFF" fillOpacity="0.96" />
+          <circle cx="32" cy="32" r="4.6" stroke="#67E8F9" strokeWidth="0.75" strokeOpacity="0.72" />
         </g>
-
-        {/* Pure Radiant Singularity Center */}
-        <circle cx="32" cy="32" r="3.2" fill="#FFFFFF" fillOpacity="0.96" />
-        <circle cx="32" cy="32" r="4.6" stroke="#67E8F9" strokeWidth="0.75" strokeOpacity="0.72" />
       </g>
     </svg>
   );
@@ -322,6 +440,8 @@ export const HelloEonLogo: React.FC<HelloEonLogoProps> = ({
   pulse = false,
   animated = true,
   className = '',
+  audioSpectrumRef,
+  voiceActive = false,
 }) => {
   const isHero = variant === 'hero';
   const isModal = variant === 'modal';
@@ -347,34 +467,20 @@ export const HelloEonLogo: React.FC<HelloEonLogoProps> = ({
         size={markSize}
         animated={animated}
         pulse={pulse || isHero}
+        audioSpectrumRef={audioSpectrumRef}
+        voiceActive={voiceActive}
         className={`${markSizeClasses} ${
           isHero
             ? 'drop-shadow-[0_0_18px_rgba(217,70,239,0.58)]'
             : isModal
               ? 'drop-shadow-[0_0_14px_rgba(217,70,239,0.52)]'
-              : 'drop-shadow-[0_0_10px_rgba(217,70,239,0.44)]'
+              : voiceActive
+                ? 'drop-shadow-[0_0_14px_rgba(232,121,249,0.68)]'
+                : 'drop-shadow-[0_0_10px_rgba(217,70,239,0.44)]'
         }`}
       />
 
-      <span
-        className={`inline-flex items-baseline leading-none ${
-          isHero ? 'gap-2 sm:gap-4' : isModal ? 'gap-2 sm:gap-2.5' : 'gap-1.5 sm:gap-2'
-        }`}
-      >
-        <span
-          className={`uppercase font-display font-medium text-[#EFEAFD] ${
-            isHero
-              ? 'text-xl sm:text-4xl tracking-[0.22em]'
-              : isModal
-                ? 'text-lg sm:text-[22px] tracking-[0.24em]'
-                : 'text-[15.5px] sm:text-[20px] tracking-[0.24em]'
-          }`}
-          style={{
-            textShadow: '0 0 12px rgba(168, 85, 247, 0.3)',
-          }}
-        >
-          HELLO
-        </span>
+      <span className="inline-flex items-baseline leading-none">
         {/* Separate drop-shadow wrapper from background-clip:text to prevent WebKit text clipping */}
         <span
           className={`inline-block ${
@@ -384,12 +490,12 @@ export const HelloEonLogo: React.FC<HelloEonLogoProps> = ({
           }`}
         >
           <span
-            className={`inline-block uppercase font-display font-extrabold tracking-[0.18em] pr-[0.06em] bg-gradient-to-br from-[#FFFFFF] via-[#F5D0FE] via-60% to-[#D946EF] bg-clip-text text-transparent ${
+            className={`inline-block uppercase font-display font-extrabold tracking-[0.24em] pr-[0.06em] bg-gradient-to-br from-[#FFFFFF] via-[#F5D0FE] via-60% to-[#D946EF] bg-clip-text text-transparent ${
               isHero
                 ? 'text-2xl sm:text-5xl'
                 : isModal
-                  ? 'text-[22px] sm:text-[27px]'
-                  : 'text-[18.5px] sm:text-[24px]'
+                  ? 'text-[22px] sm:text-[28px]'
+                  : 'text-[19px] sm:text-[24px]'
             }`}
           >
             EON

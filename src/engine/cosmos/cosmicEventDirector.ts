@@ -307,7 +307,7 @@ export class CosmicEventDirector {
     );
 
     // Depth Plane 1 (Foreground Close-Sight): Type A Reconnaissance & Optical Relay Satellite
-    // Orbits gracefully around outer perimeter (never clips VEXARIA)
+    // Orbits gracefully around outer perimeter (never clips EON)
     const satForeground = this.buildReconSatellite(satMats, 0x22d3ee);
     this.registerOrbitalCraft({
       group: satForeground.group,
