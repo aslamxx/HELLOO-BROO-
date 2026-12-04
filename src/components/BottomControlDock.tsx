@@ -2,6 +2,7 @@ import React from 'react';
 import {
   AudioLines,
   Camera,
+  Captions,
   ChevronDown,
   ChevronUp,
   Image as ImageIcon,
@@ -38,6 +39,7 @@ interface BottomControlDockProps {
   voiceStatus: VoiceSessionStatus;
   voiceMuted: boolean;
   isEonSpeaking: boolean;
+  liveTranscriptEnabled: boolean;
   chatOpen: boolean;
   voiceDialogueSlot?: React.ReactNode;
   onChangePopover: (target: DockPopoverId) => void;
@@ -46,6 +48,7 @@ interface BottomControlDockProps {
   onToggleChat: () => void;
   onToggleVoice: () => void;
   onToggleVoiceMute: () => void;
+  onToggleLiveTranscript: () => void;
   onTriggerVoiceDemo: () => void;
   onToggleMotionBlur: () => void;
   onSelectBackdropScene: (scene: BackdropSceneId) => void;
@@ -79,6 +82,7 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
   voiceStatus,
   voiceMuted,
   isEonSpeaking,
+  liveTranscriptEnabled,
   chatOpen,
   voiceDialogueSlot,
   onChangePopover,
@@ -87,6 +91,7 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
   onToggleChat,
   onToggleVoice,
   onToggleVoiceMute,
+  onToggleLiveTranscript,
   onTriggerVoiceDemo,
   onToggleMotionBlur,
   onSelectBackdropScene,
@@ -362,13 +367,13 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
         </div>
       )}
 
-      {/* Extreme Lower-Middle Compact Controls & Visual Modes Trigger Row */}
-      <div className="pointer-events-auto flex items-center gap-1.5">
+      {/* Extreme Lower-Middle Compact Controls, Live Transcription & Visual Modes Trigger Row */}
+      <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-1.5">
         <button
           type="button"
           onClick={() => onChangePopover(activePopover === 'modes' ? 'none' : 'modes')}
           aria-expanded={activePopover === 'modes'}
-          className={`min-h-[34px] md:min-h-0 px-3.5 py-1 rounded-t-lg rounded-b-md font-mono text-[10px] tracking-[0.16em] uppercase flex items-center gap-1.5 transition-colors whitespace-nowrap touch-manipulation ${
+          className={`min-h-[34px] md:min-h-0 px-3.5 py-1 rounded-t-lg rounded-b-md font-mono text-[10px] tracking-[0.16em] uppercase flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 touch-manipulation ${
             activePopover === 'modes'
               ? 'uai-btn-primary'
               : 'uai-panel text-[#E5E0F5] hover:border-[#E879F9] hover:text-[#E879F9]'
@@ -380,9 +385,35 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
 
         <button
           type="button"
+          onClick={onToggleLiveTranscript}
+          aria-pressed={liveTranscriptEnabled}
+          aria-label={
+            liveTranscriptEnabled
+              ? 'Hide real-time voice input transcription'
+              : 'Show real-time voice input transcription'
+          }
+          title={
+            liveTranscriptEnabled
+              ? 'Real-time voice transcription is on — click to hide what EON hears'
+              : 'Show real-time transcription of what EON hears'
+          }
+          className={`min-h-[34px] md:min-h-0 px-3.5 py-1 rounded-t-lg rounded-b-md font-mono text-[10px] tracking-[0.16em] uppercase flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 touch-manipulation ${
+            liveTranscriptEnabled && isVoiceLive
+              ? 'uai-btn-primary'
+              : liveTranscriptEnabled
+                ? 'uai-panel border-[rgba(103,232,249,0.45)] text-[#CFFAFE] hover:border-[#67E8F9] hover:text-white'
+                : 'uai-panel text-[#B8B0CE] hover:border-[#E879F9] hover:text-[#E879F9]'
+          }`}
+        >
+          <Captions className="w-3.5 h-3.5 shrink-0" />
+          <span>{liveTranscriptEnabled ? 'Transcript On' : 'Transcript'}</span>
+        </button>
+
+        <button
+          type="button"
           onClick={onToggleCollapse}
           aria-expanded={!collapsed}
-          className="min-h-[34px] md:min-h-0 px-4 sm:px-3.5 py-1 rounded-t-lg rounded-b-md uai-panel font-mono text-[10px] tracking-[0.16em] uppercase text-[#C7C3D8] hover:border-[#E879F9] hover:text-[#E879F9] flex items-center gap-1.5 transition-colors whitespace-nowrap touch-manipulation"
+          className="min-h-[34px] md:min-h-0 px-4 sm:px-3.5 py-1 rounded-t-lg rounded-b-md uai-panel font-mono text-[10px] tracking-[0.16em] uppercase text-[#C7C3D8] hover:border-[#E879F9] hover:text-[#E879F9] flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 touch-manipulation"
         >
           {collapsed ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
           {collapsed ? 'Controls' : 'Hide Controls'}

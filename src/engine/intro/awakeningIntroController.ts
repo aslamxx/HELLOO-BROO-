@@ -4,6 +4,10 @@ export interface AvatarIntroReveal {
   glassOpacityMul: number;
   wireOpacityMul: number;
   eyeGlowMul: number;
+  /** 0..1 smooth holographic materialization sweep (1.0 = fully solid, zero scan glow) */
+  materialize: number;
+  /** 0.94..1.0 grounded spatial scale ease anchored at avatar base */
+  scaleEase: number;
 }
 
 export interface AwakeningFrameState {
@@ -35,26 +39,35 @@ function easeOutCubic(t: number): number {
   return 1 - k * k * k;
 }
 
+function easeOutQuart(t: number): number {
+  const k = 1 - clamp01(t);
+  return 1 - k * k * k * k;
+}
+
 /**
- * Deterministic 7-second live Three.js EON Awakening choreography running inside
- * the single WebGLRenderer loop — dynamically calibrates its pan-in from the
- * mounted avatar's world Box3 so the lookAt target locks onto ~82% of her total
- * bounding height (upper chest / face) and stops at a safe framing distance
- * where her head, shoulders, and upper torso stay clearly centered with zero
- * clipping and zero visual jump on handoff to HybridCameraController.
+ * Deterministic live Three.js EON Spatial Reveal choreography running inside the
+ * single WebGLRenderer loop.
+ *
+ * Pre-warmed guarantee:
+ * - Holds cleanly at frame 0 while the avatar mesh, textures, and PBR shaders
+ *   finish compiling on the GPU (no invisible-to-pop-in glitch).
+ * - Immediately visible on frame 1 with a smooth camera dolly-in, upward
+ *   holographic materialization scanline sweep, and grounded scale ease
+ *   arriving seamlessly at calibrated hero framing with zero handoff jump.
  */
 export class AwakeningIntroController {
   private active = false;
   private elapsed = 0;
-  private duration = 7.0;
+  private duration = 4.2;
   private greetingDispatched = false;
+  private waitForAvatarElapsed = 0;
 
   // Defaults match VEXARIA's normalized 4.48u full-body proportions until calibrated by live Box3
-  private readonly startCamPos = new THREE.Vector3(0.45, 4.18, 9.8);
-  private readonly midCamPos = new THREE.Vector3(-0.48, 3.92, 5.55);
+  private readonly startCamPos = new THREE.Vector3(0.32, 4.02, 6.4);
+  private readonly midCamPos = new THREE.Vector3(-0.24, 3.9, 4.25);
   private readonly heroCamPos = new THREE.Vector3(0, 3.86, 2.94);
 
-  private readonly startTarget = new THREE.Vector3(0, 3.22, 0);
+  private readonly startTarget = new THREE.Vector3(0, 3.55, 0);
   private readonly heroTarget = new THREE.Vector3(0, 3.84, 0);
 
   private readonly camPosOut = new THREE.Vector3(0, 3.86, 2.94);
@@ -78,34 +91,30 @@ export class AwakeningIntroController {
     const cx = this.boundsCenter.x;
     const cz = this.boundsCenter.z;
 
-    // Compute safe portrait framing distance so head (100% height + clean headroom),
-    // shoulders, and upper torso stay centered and never clip the front of the mesh
     const halfTanV = Math.tan(THREE.MathUtils.degToRad(Math.max(20, Math.min(85, fovDeg)) * 0.5));
     const safeAspect = Math.max(0.5, Math.min(2.6, aspect || 16 / 9));
     const halfTanH = halfTanV * safeAspect;
 
-    // 0.275 * h above & below focusY cleanly frames crown (0.18 * h above) with headroom + upper torso below
     const distForHeight = (h * 0.275) / Math.max(0.15, halfTanV);
     const distForWidth = Math.max(w * 0.58, h * 0.175) / Math.max(0.15, halfTanH);
     const minSafeClearance = d * 0.5 + Math.max(1.48, h * 0.34);
     const safePortraitDist = Math.max(distForHeight, distForWidth, minSafeClearance);
 
-    // Keep camera height gently aligned with focusY and strictly below the crown (never panning above her head)
-    const maxSafeStartY = Math.min(box.max.y - h * 0.04, focusY + h * 0.085);
+    const maxSafeStartY = Math.min(box.max.y - h * 0.04, focusY + h * 0.06);
 
     this.heroTarget.set(cx, focusY, cz);
-    this.startTarget.set(cx, box.min.y + h * 0.68, cz);
+    this.startTarget.set(cx, box.min.y + h * 0.74, cz);
 
     this.heroCamPos.set(cx, focusY + h * 0.006, cz + safePortraitDist);
     this.midCamPos.set(
-      cx - Math.min(0.52, w * 0.34),
-      Math.min(maxSafeStartY, focusY + h * 0.025),
-      cz + safePortraitDist + Math.max(2.4, h * 0.58)
+      cx - Math.min(0.28, w * 0.18),
+      Math.min(maxSafeStartY, focusY + h * 0.018),
+      cz + safePortraitDist + Math.max(1.35, h * 0.34)
     );
     this.startCamPos.set(
-      cx + Math.min(0.46, w * 0.3),
+      cx + Math.min(0.26, w * 0.16),
       maxSafeStartY,
-      cz + safePortraitDist + Math.max(6.2, h * 1.52)
+      cz + safePortraitDist + Math.max(3.2, h * 0.78)
     );
 
     if (!this.active) {
@@ -114,13 +123,11 @@ export class AwakeningIntroController {
     }
   }
 
-  private waitForAvatarElapsed = 0;
-
   start(reducedMotion: boolean) {
     this.active = true;
     this.elapsed = 0;
     this.waitForAvatarElapsed = 0;
-    this.duration = reducedMotion ? 1.8 : 7.0;
+    this.duration = reducedMotion ? 1.35 : 4.2;
     this.greetingDispatched = false;
   }
 
@@ -139,7 +146,7 @@ export class AwakeningIntroController {
     };
   }
 
-  update(dt: number, avatarReady = true): AwakeningFrameState {
+  update(dt: number, avatarPrewarmed = true): AwakeningFrameState {
     if (!this.active) {
       this.camPosOut.copy(this.heroCamPos);
       this.camTargetOut.copy(this.heroTarget);
@@ -153,6 +160,8 @@ export class AwakeningIntroController {
           glassOpacityMul: 1,
           wireOpacityMul: 1,
           eyeGlowMul: 1,
+          materialize: 1,
+          scaleEase: 1,
         },
         cosmosOpacityMul: 1,
         particleSpreadMul: 1,
@@ -164,42 +173,40 @@ export class AwakeningIntroController {
     }
 
     const safeDt = Math.min(0.05, Math.max(0.001, dt));
-    const waitingOnModel = !avatarReady && this.waitForAvatarElapsed < 5.0;
-    if (waitingOnModel) {
+    const waitingOnPrewarm = !avatarPrewarmed && this.waitForAvatarElapsed < 6.0;
+    if (waitingOnPrewarm) {
       this.waitForAvatarElapsed += safeDt;
-      // Gently advance up to 16% while GLB decodes so the camera never rushes past an empty stage
-      const holdCeiling = this.duration * 0.16;
-      if (this.elapsed < holdCeiling) {
-        this.elapsed = Math.min(holdCeiling, this.elapsed + safeDt * 0.65);
-      }
+      // Hold camera poised at start frame until avatar mesh, textures, and shaders finish pre-warming
+      this.elapsed = Math.min(this.duration * 0.04, this.elapsed + safeDt * 0.12);
     } else {
       this.elapsed = Math.min(this.duration, this.elapsed + safeDt);
     }
-    const p = clamp01(this.elapsed / this.duration);
 
-    // Normalized timeline mapped across the 7.0s story beats (compressed cleanly on reducedMotion)
-    // 0.00 - 0.21 (0.0-1.5s): Cosmic Darkness & Particle Convergence
-    // 0.21 - 0.46 (1.5-3.2s): Wireframe Topology Assembly
-    // 0.46 - 0.69 (3.2-4.8s): Smoked Glass Face Materialization & Eye Ignition
-    // 0.69 - 0.89 (4.8-6.2s): Neural Pathway Surge & Cinematic Camera Approach
-    // 0.89 - 1.00 (6.2-7.0s): Seamless Lock to Interactive Hero Framing
+    const p = waitingOnPrewarm ? 0 : clamp01(this.elapsed / this.duration);
 
-    const wireOpacityMul = smoothstep(0.18, 0.44, p);
-    const glassOpacityMul = smoothstep(0.42, 0.68, p);
+    // Frame-one crisp presence: never start invisible or pop in mid-intro
+    const wireOpacityMul = 0.72 + 0.28 * easeOutCubic(smoothstep(0.0, 0.35, p));
+    const glassOpacityMul = 0.88 + 0.12 * easeOutCubic(smoothstep(0.0, 0.42, p));
 
-    // Eyes ignite brightly as the face materializes, then settle to calm luminous presence
-    const eyeIgnition = smoothstep(0.48, 0.62, p);
-    const eyeFlarePeak = Math.exp(-Math.pow((p - 0.6) * 11, 2)) * 0.75;
+    // Hardware-accelerated upward holographic materialization wave (0 -> 1)
+    const materialize = easeOutQuart(smoothstep(0.0, 0.72, p));
+
+    // Subtle grounded spatial scale ease anchored at boots (0.94 -> 1.0)
+    const scaleEase = 0.94 + 0.06 * easeOutQuart(smoothstep(0.0, 0.64, p));
+
+    // Eyes ignite crisply from frame 1 and settle cleanly into luminous presence
+    const eyeIgnition = 0.7 + 0.3 * smoothstep(0.0, 0.38, p);
+    const eyeFlarePeak = Math.exp(-Math.pow((p - 0.32) * 8.5, 2)) * 0.45;
     const eyeGlowMul = eyeIgnition * (1.0 + eyeFlarePeak);
 
-    // Neural cosmos structures fade in organically after topology forms
-    const cosmosOpacityMul = 0.08 + 0.92 * smoothstep(0.28, 0.86, p);
+    // Neural cosmos structures bloom smoothly around the pre-warmed avatar
+    const cosmosOpacityMul = 0.35 + 0.65 * easeOutCubic(smoothstep(0.0, 0.76, p));
 
-    // Particles converge gently from expanded cosmic field into active formation
-    const particleSpreadMul = 1.65 - 0.65 * easeOutCubic(smoothstep(0.0, 0.65, p));
+    // Particles converge smoothly from expanded field into active formation
+    const particleSpreadMul = 1.38 - 0.38 * easeOutCubic(smoothstep(0.0, 0.68, p));
 
-    // Cinematic 2-stage quadratic Bezier camera glide arriving cleanly at exact hero pose
-    const camT = easeOutCubic(smoothstep(0.04, 0.94, p));
+    // Smooth quadratic Bezier camera dolly-in arriving cleanly at calibrated hero framing
+    const camT = easeOutQuart(smoothstep(0.0, 0.96, p));
     const inv = 1 - camT;
     this.camPosOut
       .set(0, 0, 0)
@@ -207,23 +214,26 @@ export class AwakeningIntroController {
       .addScaledVector(this.midCamPos, 2 * inv * camT)
       .addScaledVector(this.heroCamPos, camT * camT);
 
-    this.camTargetOut.lerpVectors(this.startTarget, this.heroTarget, easeOutCubic(smoothstep(0.0, 0.85, p)));
+    this.camTargetOut.lerpVectors(
+      this.startTarget,
+      this.heroTarget,
+      easeOutCubic(smoothstep(0.0, 0.86, p))
+    );
 
-    let phaseLabel = 'Cosmic Awakening';
-    if (waitingOnModel && p >= 0.12) phaseLabel = 'Loading EON Avatar';
-    else if (p < 0.21) phaseLabel = 'Neural Particle Convergence';
-    else if (p < 0.46) phaseLabel = 'Topology Assembly';
-    else if (p < 0.69) phaseLabel = 'Face Materialization';
-    else if (p < 0.9) phaseLabel = 'Neural Pathway Ignition';
+    let phaseLabel = 'Calibrating EON Avatar';
+    if (waitingOnPrewarm) phaseLabel = 'Pre-warming EON Shaders & Mesh';
+    else if (p < 0.28) phaseLabel = 'Holographic Materialization';
+    else if (p < 0.64) phaseLabel = 'Spatial Camera Dolly-In';
+    else if (p < 0.9) phaseLabel = 'Neural Field Sync';
     else phaseLabel = 'Universe Ready';
 
     let shouldTriggerGreeting = false;
-    if (!this.greetingDispatched && p >= 0.48) {
+    if (!waitingOnPrewarm && !this.greetingDispatched && p >= 0.36) {
       this.greetingDispatched = true;
       shouldTriggerGreeting = true;
     }
 
-    const justCompleted = p >= 1;
+    const justCompleted = !waitingOnPrewarm && p >= 1;
     if (justCompleted) {
       this.active = false;
       this.camPosOut.copy(this.heroCamPos);
@@ -240,6 +250,8 @@ export class AwakeningIntroController {
         glassOpacityMul: justCompleted ? 1 : glassOpacityMul,
         wireOpacityMul: justCompleted ? 1 : wireOpacityMul,
         eyeGlowMul: justCompleted ? 1 : eyeGlowMul,
+        materialize: justCompleted ? 1 : materialize,
+        scaleEase: justCompleted ? 1 : scaleEase,
       },
       cosmosOpacityMul: justCompleted ? 1 : cosmosOpacityMul,
       particleSpreadMul: justCompleted ? 1 : particleSpreadMul,

@@ -466,6 +466,119 @@ input[type="range"].cyber-slider::-webkit-slider-thumb:hover {
   min-width: 18px;
 }
 
+/* Bespoke HELLO EON Brand Mark — GPU-composited cosmic orbit, acoustic waveform, & cybernetic core pulse */
+@keyframes eonBrandOrbitCw {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes eonBrandOrbitCcw {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(-360deg);
+  }
+}
+
+@keyframes eonBrandCoreBreath {
+  0%,
+  100% {
+    transform: scale(0.95);
+    opacity: 0.86;
+  }
+  50% {
+    transform: scale(1.07);
+    opacity: 1;
+  }
+}
+
+@keyframes eonBrandWavePulse {
+  0%,
+  100% {
+    transform: scale(0.94);
+    opacity: 0.62;
+  }
+  50% {
+    transform: scale(1.06);
+    opacity: 1;
+  }
+}
+
+@keyframes eonBrandSonarRing {
+  0% {
+    transform: scale(0.74);
+    opacity: 0.72;
+  }
+  70% {
+    opacity: 0.22;
+  }
+  100% {
+    transform: scale(1.48);
+    opacity: 0;
+  }
+}
+
+.eon-mark-orbit-cw {
+  transform-box: view-box;
+  transform-origin: 32px 32px;
+  animation: eonBrandOrbitCw 22s linear infinite;
+  will-change: transform;
+}
+
+.eon-mark-orbit-ccw {
+  transform-box: view-box;
+  transform-origin: 32px 32px;
+  animation: eonBrandOrbitCcw 30s linear infinite;
+  will-change: transform;
+}
+
+.eon-mark-core-breath {
+  transform-box: view-box;
+  transform-origin: 32px 32px;
+  animation: eonBrandCoreBreath 3.2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  will-change: transform, opacity;
+}
+
+.eon-mark-wave-a {
+  transform-box: view-box;
+  transform-origin: 32px 32px;
+  animation: eonBrandWavePulse 2.4s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.eon-mark-wave-b {
+  transform-box: view-box;
+  transform-origin: 32px 32px;
+  animation: eonBrandWavePulse 2.4s ease-in-out -0.8s infinite;
+  will-change: transform, opacity;
+}
+
+.eon-mark-wave-c {
+  transform-box: view-box;
+  transform-origin: 32px 32px;
+  animation: eonBrandWavePulse 2.4s ease-in-out -1.6s infinite;
+  will-change: transform, opacity;
+}
+
+.eon-mark-sonar-1 {
+  transform-box: view-box;
+  transform-origin: 32px 32px;
+  animation: eonBrandSonarRing 2.6s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+  will-change: transform, opacity;
+}
+
+.eon-mark-sonar-2 {
+  transform-box: view-box;
+  transform-origin: 32px 32px;
+  animation: eonBrandSonarRing 2.6s cubic-bezier(0.16, 1, 0.3, 1) -1.3s infinite;
+  will-change: transform, opacity;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

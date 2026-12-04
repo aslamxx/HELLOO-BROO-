@@ -200,6 +200,7 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
   const bloomRef = useRef<SelectiveBloomPipeline | null>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
   const avatarHandleRef = useRef<EonAvatarHandle | null>(null);
+  const avatarPrewarmedRef = useRef<boolean>(false);
   const isSoftwareGlRef = useRef<boolean>(false);
   const triggerFormationMorphRef = useRef<((formation: HologramFormation) => void) | null>(null);
   const pushRippleRef = useRef<((x: number, y: number, z: number, colorHex: string) => void) | null>(
@@ -424,14 +425,63 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
       }
     };
 
+    const prewarmAvatarResources = (handle: EonAvatarHandle) => {
+      // Upload all avatar PBR textures ahead of frame 1 to prevent mid-intro hitching
+      const uploadedTextures = new Set<THREE.Texture>();
+      const textureSlots = [
+        'map',
+        'normalMap',
+        'roughnessMap',
+        'metalnessMap',
+        'emissiveMap',
+        'aoMap',
+        'alphaMap',
+      ] as const;
+
+      handle.group.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (!mesh.isMesh || !mesh.material) return;
+        const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+        for (const mat of mats) {
+          const matRecord = mat as unknown as Record<string, unknown>;
+          for (const slot of textureSlots) {
+            const tex = matRecord[slot];
+            if (tex instanceof THREE.Texture && !uploadedTextures.has(tex)) {
+              uploadedTextures.add(tex);
+              try {
+                renderer.initTexture(tex);
+              } catch {
+                // Ignore if context is currently lost or texture not yet ready
+              }
+            }
+          }
+        }
+      });
+
+      // Compile lighting, Fresnel, and materialization shaders off-frame on hardware WebGL
+      // (skipped on software WebGL per performance safety guidelines)
+      if (!isSoftwareGl) {
+        try {
+          renderer.compile(scene, camera);
+        } catch {
+          // Graceful fallback if shader compilation is deferred by driver
+        }
+      }
+    };
+
     const mountAvatarHandle = (nextHandle: EonAvatarHandle) => {
+      avatarPrewarmedRef.current = false;
       if (avatarHandleRef.current) {
         scene.remove(avatarHandleRef.current.group);
         avatarHandleRef.current.dispose();
       }
+      nextHandle.group.visible = true;
       avatarHandleRef.current = nextHandle;
       scene.add(nextHandle.group);
+      nextHandle.group.updateMatrixWorld(true);
       calibrateCamerasFromAvatar(nextHandle);
+      prewarmAvatarResources(nextHandle);
+      avatarPrewarmedRef.current = true;
       onAvatarMorphInfoRef.current?.(
         nextHandle.morphSyncInfo ?? {
           source: nextHandle.isCustomGlb ? 'glb' : 'procedural',
@@ -1009,8 +1059,11 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
       const spectrum = audioSpectrumRef.current;
       const avatarState = avatarStateRef.current;
 
-      // 0. Advance 7-second Awakening Intro Choreography if active (paced cleanly until avatar mounts)
-      const introState = introCtrl.update(dt, Boolean(avatarHandleRef.current));
+      // 0. Advance pre-warmed Awakening Intro spatial reveal (holds cleanly until avatar mesh + shaders are compiled)
+      const introState = introCtrl.update(
+        dt,
+        Boolean(avatarHandleRef.current) && avatarPrewarmedRef.current
+      );
       let lodTier: CameraLodTier = 'inspection';
       if (introState.active) {
         cameraCtrl.setImmediatePose(introState.cameraPos, introState.cameraTarget);

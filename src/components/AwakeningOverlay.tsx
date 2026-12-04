@@ -1,6 +1,6 @@
 import React from 'react';
 import { FastForward, Volume2 } from 'lucide-react';
-import { HelloEonLogo } from './HelloEonLogo';
+import { HelloEonLogo, HelloEonMark } from './HelloEonLogo';
 
 interface AwakeningOverlayProps {
   visible: boolean;
@@ -46,10 +46,11 @@ export const AwakeningOverlay: React.FC<AwakeningOverlayProps> = ({
 
       {/* Top Row: Clean Phase Indicator & Audio Unlock Cue */}
       <div className="relative z-10 flex flex-wrap items-center justify-between gap-2 sm:gap-3">
-        <div className="uai-panel rounded-lg px-3 py-1.5 sm:px-3.5 sm:py-2 text-[10.5px] sm:text-[11px] font-mono text-[#E6DDF5] border-[rgba(244,114,182,0.32)] max-w-full truncate">
+        <div className="uai-panel inline-flex items-center gap-2 rounded-lg px-3 py-1.5 sm:px-3.5 sm:py-2 text-[10.5px] sm:text-[11px] font-mono text-[#E6DDF5] border-[rgba(244,114,182,0.32)] max-w-full truncate">
+          <HelloEonMark size={18} animated pulse className="w-[18px] h-[18px]" />
           <span className="text-[#F472B6] uppercase tracking-[0.14em] sm:tracking-[0.16em]">EON Core</span>
-          <span className="mx-1.5 sm:mx-2 text-[#F472B6]/45">·</span>
-          <span className="text-[#FFF5FC]">{phaseLabel}</span>
+          <span className="text-[#F472B6]/45">·</span>
+          <span className="text-[#FFF5FC] truncate">{phaseLabel}</span>
         </div>
 
         {autoplayBlocked && (
@@ -70,7 +71,7 @@ export const AwakeningOverlay: React.FC<AwakeningOverlayProps> = ({
           className="flex flex-col items-center text-center transition-opacity duration-300 max-w-full"
           style={{ opacity: Math.max(0, Math.min(1, titleOpacity)) }}
         >
-          <HelloEonLogo variant="hero" />
+          <HelloEonLogo variant="hero" pulse />
           <div className="mt-2 sm:mt-2.5 font-mono text-[10px] sm:text-xs tracking-[0.18em] sm:tracking-[0.24em] text-[#F5D0FE] uppercase">
             Your intelligence · Your universe
           </div>

@@ -1870,13 +1870,13 @@ export function createEonProceduralAvatar(_isSoftwareGl: boolean): EonAvatarHand
     modelPivot.rotation.y = currentManualYaw;
     modelPivot.rotation.x = currentManualPitch;
 
-    // Awakening Intro smooth emergence scale
+    // Awakening Intro grounded scale ease & reveal intensity (never hidden or abruptly popped in)
     const revealMul = introReveal
-      ? Math.max(0.001, Math.max(introReveal.glassOpacityMul, introReveal.wireOpacityMul * 0.55))
+      ? Math.max(0.86, Math.min(1, introReveal.glassOpacityMul))
       : 1;
-    const scaleEmergence = 0.86 + 0.14 * revealMul;
+    const scaleEmergence = introReveal?.scaleEase ?? 1;
     bodyRoot.scale.setScalar(scaleEmergence);
-    bodyRoot.visible = revealMul > 0.03;
+    bodyRoot.visible = true;
 
     // 1. Living breathing & subtle organic contrapposto sway
     const breath = (Math.sin(elapsed * 1.48) * 0.5 + 0.5) * motion;

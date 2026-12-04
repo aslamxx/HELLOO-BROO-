@@ -449,8 +449,17 @@ export default function App() {
   const [voiceStatus, setVoiceStatus] = useState<VoiceSessionStatus>('idle');
   const [voiceStatusText, setVoiceStatusText] = useState<string>('');
   const [voiceMuted, setVoiceMuted] = useState(false);
+  const [liveTranscriptEnabled, setLiveTranscriptEnabled] = useState<boolean>(() => {
+    try {
+      const saved = window.localStorage.getItem('hello-eon:live-transcript');
+      return saved === null ? true : saved === 'true';
+    } catch {
+      return true;
+    }
+  });
   const [liveUserLine, setLiveUserLine] = useState('');
   const [liveAgentLine, setLiveAgentLine] = useState('');
+  const lastVoiceTurnSpeakerRef = useRef<'user' | 'agent' | null>(null);
   const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(null);
   const [testingVoice, setTestingVoice] = useState(false);
 
@@ -2376,10 +2385,18 @@ export default function App() {
         }
       },
       onInputTranscript: (text) => {
-        setLiveUserLine((prev) => `${prev}${text}`.slice(-180));
+        const startsNewUserTurn = lastVoiceTurnSpeakerRef.current === 'agent';
+        lastVoiceTurnSpeakerRef.current = 'user';
+        setLiveUserLine((prev) =>
+          (startsNewUserTurn ? text : `${prev}${text}`).slice(-260)
+        );
       },
       onOutputTranscript: (text) => {
-        setLiveAgentLine((prev) => `${prev}${text}`.slice(-240));
+        const startsNewAgentTurn = lastVoiceTurnSpeakerRef.current === 'user';
+        lastVoiceTurnSpeakerRef.current = 'agent';
+        setLiveAgentLine((prev) =>
+          (startsNewAgentTurn ? text : `${prev}${text}`).slice(-320)
+        );
       },
       onToolCall: (call) => {
         if (!isSessionUnlockedRef.current) return;
@@ -2409,10 +2426,12 @@ export default function App() {
       voiceStatus === 'connecting'
     ) {
       liveVoiceRef.current?.disconnect();
+      lastVoiceTurnSpeakerRef.current = null;
       setLiveUserLine('');
       setLiveAgentLine('');
       return;
     }
+    lastVoiceTurnSpeakerRef.current = null;
     setLiveUserLine('');
     setLiveAgentLine('');
     try {
@@ -2434,6 +2453,26 @@ export default function App() {
     setVoiceMuted(next);
     liveVoiceRef.current?.setMuted(next);
   };
+
+  const handleToggleLiveTranscript = useCallback(() => {
+    const voiceActive = voiceStatus === 'listening' || voiceStatus === 'speaking';
+    setLiveTranscriptEnabled((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('hello-eon:live-transcript', String(next));
+      } catch {
+        // ignore storage restrictions
+      }
+      showToast(
+        next
+          ? voiceActive
+            ? 'Live transcription on — showing what EON hears'
+            : 'Live transcription enabled — start Talk to see what EON hears'
+          : 'Live voice transcription hidden'
+      );
+      return next;
+    });
+  }, [voiceStatus, showToast]);
 
   // Client-side cache for synthesized TTS clips + quota-aware fallback tracker
   const ttsAudioCacheRef = useRef<Map<string, string>>(new Map());
@@ -3674,6 +3713,7 @@ export default function App() {
               voiceStatus={voiceStatus}
               voiceMuted={voiceMuted}
               isEonSpeaking={isEonSpeaking}
+              liveTranscriptEnabled={liveTranscriptEnabled}
               chatOpen={chatOpen}
               voiceDialogueSlot={
                 !radarOpen && (isVoiceLive || voiceStatus === 'error') ? (
@@ -3741,27 +3781,47 @@ export default function App() {
                       <p className="text-xs sm:text-sm text-[#FDA4AF] leading-relaxed">{voiceStatusText}</p>
                     )}
 
-                    {isVoiceLive && !liveUserLine && !liveAgentLine && (
-                      <p className="text-xs sm:text-sm text-[#B8B0CE] leading-relaxed">
-                        Listening — speak naturally or say &ldquo;Hello Eon&rdquo;...
-                      </p>
-                    )}
-
-                    {liveUserLine && (
-                      <div className="space-y-0.5">
-                        <div className="font-mono text-[10px] tracking-[0.14em] uppercase text-[#9B95B3]">
-                          You
+                    {isVoiceLive && liveTranscriptEnabled && (
+                      <div
+                        aria-live="polite"
+                        className="rounded-xl bg-[#060609]/68 border border-[rgba(103,232,249,0.22)] px-3 py-2 space-y-1"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono text-[10px] tracking-[0.14em] uppercase text-[#67E8F9]">
+                            EON Hears · You
+                          </span>
+                          {liveUserLine && (
+                            <button
+                              type="button"
+                              onClick={() => setLiveUserLine('')}
+                              className="text-[10.5px] font-medium text-[#9B95B3] hover:text-[#F5F3FF] transition-colors"
+                            >
+                              Clear
+                            </button>
+                          )}
                         </div>
-                        <p className="text-[13px] sm:text-[13.5px] text-[#D8D2EC] leading-relaxed">
-                          {liveUserLine}
+                        <p className="text-[13px] sm:text-[13.5px] text-[#F5F3FF] leading-relaxed">
+                          {liveUserLine || (
+                            <span className="text-[#B8B0CE]">
+                              {voiceMuted
+                                ? 'Microphone muted — unmute to transcribe your voice.'
+                                : 'Listening for your voice — speak naturally or say "Hello Eon"...'}
+                            </span>
+                          )}
                         </p>
                       </div>
+                    )}
+
+                    {isVoiceLive && !liveTranscriptEnabled && !liveAgentLine && (
+                      <p className="text-xs sm:text-sm text-[#B8B0CE] leading-relaxed">
+                        Listening — tap Transcript below to display what EON hears in real time.
+                      </p>
                     )}
 
                     {liveAgentLine && (
                       <div
                         className={`space-y-0.5 ${
-                          liveUserLine ? 'pt-2 sm:pt-2.5 border-t border-white/8' : ''
+                          isVoiceLive && liveTranscriptEnabled ? 'pt-2 sm:pt-2.5 border-t border-white/8' : ''
                         }`}
                       >
                         <div className="font-mono text-[10px] tracking-[0.14em] uppercase text-[#E879F9]">
@@ -3781,6 +3841,7 @@ export default function App() {
               onToggleChat={() => handleSelectTopNav('chat')}
               onToggleVoice={() => void handleToggleVoice()}
               onToggleVoiceMute={handleToggleMute}
+              onToggleLiveTranscript={handleToggleLiveTranscript}
               onTriggerVoiceDemo={() =>
                 void synthesizeAndPlaySpeech(
                   'Hello! I am EON, your everyday AI assistant. Ask me any problem to solve, or tell me a daily task and I will note it down into your Google Sheet.'

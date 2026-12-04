@@ -207,7 +207,10 @@ export const AuthPage: React.FC<AuthPageProps> = ({
         <div className="p-6 sm:p-7 space-y-5">
           {/* Brand Lockup */}
           <div className="flex flex-col items-center text-center space-y-2.5">
-            <HelloEonLogo variant="header" />
+            <HelloEonLogo
+              variant="modal"
+              pulse={gateStage === 'hydrating' || gateStage === 'initializing'}
+            />
 
             {gateStage === 'hydrating' && (
               <div className="space-y-1">

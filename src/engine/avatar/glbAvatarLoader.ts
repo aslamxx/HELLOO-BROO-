@@ -75,6 +75,7 @@ interface AvatarShaderUniforms {
   uRimCyanColor: { value: THREE.Color };
   uRimMagentaColor: { value: THREE.Color };
   uRimStrength: { value: number };
+  uMaterialize: { value: number };
 }
 
 const TEXTURE_PROP_KEYS = [
@@ -298,7 +299,7 @@ function enhanceMaterialWithHolographicRim(
   }
 
   const prevBeforeCompile = stdMat.onBeforeCompile;
-  stdMat.customProgramCacheKey = () => 'eon-glb-cyan-magenta-rim-v3';
+  stdMat.customProgramCacheKey = () => 'eon-glb-cyan-magenta-rim-v4';
   stdMat.onBeforeCompile = (shader, renderer) => {
     if (prevBeforeCompile) {
       prevBeforeCompile(shader, renderer);
@@ -307,14 +308,34 @@ function enhanceMaterialWithHolographicRim(
     shader.uniforms.uRimCyanColor = uniforms.uRimCyanColor;
     shader.uniforms.uRimMagentaColor = uniforms.uRimMagentaColor;
     shader.uniforms.uRimStrength = uniforms.uRimStrength;
+    shader.uniforms.uMaterialize = uniforms.uMaterialize;
 
-    // Fragment shader: silhouette-only electric Cyan (#22D3EE) + Magenta (#E040A0) Fresnel rim pulse
+    // Vertex shader: pass world-space Y height for upward holographic materialization sweep
+    if (!shader.vertexShader.includes('varying float vEonWorldY;')) {
+      shader.vertexShader = shader.vertexShader.replace(
+        'void main() {',
+        `varying float vEonWorldY;
+void main() {`
+      );
+      if (shader.vertexShader.includes('#include <project_vertex>')) {
+        shader.vertexShader = shader.vertexShader.replace(
+          '#include <project_vertex>',
+          `#include <project_vertex>
+  vEonWorldY = (modelMatrix * vec4(transformed, 1.0)).y;`
+        );
+      }
+    }
+
+    // Fragment shader: silhouette-only electric Cyan (#22D3EE) + Magenta (#E040A0) Fresnel rim
+    // plus subtle upward holographic materialization shimmer during intro reveal (zero once uMaterialize == 1.0)
     if (!shader.fragmentShader.includes('uniform float uRimStrength;')) {
       shader.fragmentShader = shader.fragmentShader.replace(
         'void main() {',
-        `uniform vec3 uRimCyanColor;
+        `varying float vEonWorldY;
+uniform vec3 uRimCyanColor;
 uniform vec3 uRimMagentaColor;
 uniform float uRimStrength;
+uniform float uMaterialize;
 void main() {`
       );
     }
@@ -333,6 +354,16 @@ void main() {`
     float eonSideSplit = smoothstep(-0.35, 0.35, eonRimNormal.x - eonRimNormal.y * 0.22);
     vec3 eonRimTint = mix(uRimCyanColor, uRimMagentaColor, eonSideSplit);
     totalEmissiveRadiance += eonRimTint * eonFresnel * eonFrontAtten * uRimStrength;
+
+    // Subtle upward holographic materialization wave active strictly while uMaterialize < 0.999
+    float eonMatPending = 1.0 - smoothstep(0.92, 1.0, uMaterialize);
+    if (eonMatPending > 0.001) {
+      float eonScanY = mix(-0.1, 5.1, uMaterialize);
+      float eonBand = exp(-pow((vEonWorldY - eonScanY) * 2.8, 2.0));
+      float eonHoloRim = pow(eonGrazing, 2.4) * 0.42;
+      vec3 eonHoloTint = mix(uRimMagentaColor, uRimCyanColor, clamp(eonBand, 0.0, 1.0));
+      totalEmissiveRadiance += eonHoloTint * (eonBand * 0.72 + eonHoloRim) * eonMatPending;
+    }
   }`
       );
     }
@@ -617,11 +648,12 @@ export async function loadCustomGlbAvatar(
   magentaRimLight.position.set(2.15, normCenter.y + normSize.y * 0.22, -1.35);
   root.add(faceFillLight, cyanRimLight, magentaRimLight);
 
-  // Shared silhouette-only Fresnel rim uniforms patched into native GLB PBR materials
+  // Shared silhouette-only Fresnel rim & intro materialization uniforms patched into native GLB PBR materials
   const shaderUniforms: AvatarShaderUniforms = {
     uRimCyanColor: { value: new THREE.Color(0x22d3ee) },
     uRimMagentaColor: { value: new THREE.Color(0xe040a0) },
     uRimStrength: { value: 0.26 },
+    uMaterialize: { value: 1 },
   };
 
   const boundMorphs: BoundMorphTarget[] = [];
@@ -1018,15 +1050,15 @@ export async function loadCustomGlbAvatar(
     modelPivot.rotation.y = currentManualYaw;
     modelPivot.rotation.x = currentManualPitch;
 
-    // Smooth post-mount arrival ease + Awakening Intro emergence (prevents abrupt GLB pop-in on mobile)
-    mountFade = Math.min(1, mountFade + safeDt * (reducedMotion ? 5.0 : 2.6));
-    const smoothMount = mountFade * mountFade * (3 - 2 * mountFade);
-    const introMul = introReveal
-      ? Math.max(0.001, Math.max(introReveal.glassOpacityMul, introReveal.wireOpacityMul * 0.55))
+    // Frame-one grounded spatial reveal: never hide or awkwardly pop-in the pre-warmed avatar
+    mountFade = 1;
+    const revealMul = introReveal
+      ? Math.max(0.86, Math.min(1, introReveal.glassOpacityMul))
       : 1;
-    const revealMul = introMul * smoothMount;
-    const scaleEmergence = 0.88 + 0.12 * revealMul;
-    motionPivot.visible = revealMul > 0.03;
+    const materializeVal = introReveal?.materialize ?? 1;
+    const scaleEmergence = introReveal?.scaleEase ?? 1;
+    motionPivot.visible = true;
+    shaderUniforms.uMaterialize.value = materializeVal;
 
     const breathWave = expr.breathPhase;
     const breathSigned = (breathWave - 0.5) * 2.0;
