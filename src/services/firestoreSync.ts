@@ -164,16 +164,14 @@ export async function upsertUserProfile(
     handleFirestoreError(error, OperationType.GET, path);
   }
 
-  const safeDisplayName = (
-    user.displayName ||
-    user.email?.split('@')[0] ||
-    'Explorer'
-  )
-    .trim()
-    .slice(0, 80);
+  const safeDisplayName =
+    (user.displayName || user.email?.split('@')[0] || 'Explorer').trim().slice(0, 80) ||
+    'Explorer';
   const safeEmail = user.email!.trim().slice(0, 254);
-  const safeHandle = (localSettings.userHandle || safeDisplayName).trim().slice(0, 40) || 'Explorer';
-  const safePhoto = user.photoURL ? user.photoURL.slice(0, 1024) : undefined;
+  if (safeEmail.length < 3) return null;
+  const safeHandle =
+    (localSettings.userHandle || safeDisplayName).trim().slice(0, 40) || 'Explorer';
+  const safePhoto = user.photoURL ? user.photoURL.trim().slice(0, 1024) : undefined;
 
   if (!snap.exists()) {
     const newProfile: Record<string, unknown> = {
@@ -933,7 +931,7 @@ export interface CapturedGeoCoordinates {
 /**
  * Requests high-accuracy GPS/Wi-Fi coordinates from the browser Geolocation API.
  */
-export function captureHighAccuracyPosition(): Promise<CapturedGeoCoordinates> {
+export function captureHighAccuracyPosition(timeoutMs = 12000): Promise<CapturedGeoCoordinates> {
   return new Promise((resolve, reject) => {
     if (typeof navigator === 'undefined' || !navigator.geolocation) {
       reject(new Error('Geolocation is not supported in this browser.'));
@@ -979,7 +977,7 @@ export function captureHighAccuracyPosition(): Promise<CapturedGeoCoordinates> {
       },
       {
         enableHighAccuracy: true,
-        timeout: 12000,
+        timeout: Math.max(2000, Math.min(30000, timeoutMs)),
         maximumAge: 0,
       }
     );
@@ -1015,9 +1013,10 @@ export async function recordLoginHistoryToCloud(
     ? input.eventType
     : 'session_resume';
   const safeEmail = user.email!.trim().slice(0, 254);
-  const safeName = (user.displayName || user.email?.split('@')[0] || 'Explorer')
-    .trim()
-    .slice(0, 80);
+  if (safeEmail.length < 3) return null;
+  const safeName =
+    (user.displayName || user.email?.split('@')[0] || 'Explorer').trim().slice(0, 80) ||
+    'Explorer';
 
   const batch = writeBatch(db);
   batch.set(eventRef, {
@@ -1077,9 +1076,11 @@ export async function recordLocationHistoryToCloud(
     ? input.source
     : 'manual_capture';
 
+  const safeEmail = user.email!.trim().slice(0, 254);
+  if (safeEmail.length < 3) return null;
   const entryPayload: Record<string, unknown> = {
     ownerId: user.uid,
-    email: user.email!.trim().slice(0, 254),
+    email: safeEmail,
     latitude: safeLat,
     longitude: safeLng,
     accuracyMeters: safeAcc,

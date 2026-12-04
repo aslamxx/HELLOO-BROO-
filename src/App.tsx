@@ -51,7 +51,12 @@ import {
 import { AudioSpectrumBar } from './components/AudioSpectrumBar';
 import { AwakeningOverlay } from './components/AwakeningOverlay';
 import { HelloEonLogo } from './components/HelloEonLogo';
-import { AuthPage, type AuthPageMode } from './components/AuthPage';
+import {
+  AuthPage,
+  type AuthGateStage,
+  type AuthPageMode,
+  type SessionInitProgress,
+} from './components/AuthPage';
 import {
   acquireScreenWakeLock,
   loadSmartBridgeConfig,
@@ -339,8 +344,9 @@ export default function App() {
 
   const [activePopover, setActivePopover] = useState<DockPopoverId>('none');
   const [dockCollapsed, setDockCollapsed] = useState(true);
+  const [authHydrated, setAuthHydrated] = useState(false);
   const [authRouteMode, setAuthRouteMode] = useState<AuthPageMode | null>(
-    initialAuthRoute.authMode
+    initialAuthRoute.authMode ?? 'login'
   );
   const [authRedirectTarget, setAuthRedirectTarget] = useState<AuthRedirectTarget>(
     initialAuthRoute.redirectTarget
@@ -349,6 +355,15 @@ export default function App() {
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [cloudSyncActive, setCloudSyncActive] = useState(false);
   const [verificationBusy, setVerificationBusy] = useState(false);
+  const [verificationNote, setVerificationNote] = useState<string | null>(null);
+  const [verificationNonce, setVerificationNonce] = useState(0);
+  const [sessionInitNonce, setSessionInitNonce] = useState(0);
+  const [sessionInitProgress, setSessionInitProgress] = useState<SessionInitProgress>({
+    profileReady: false,
+    loginRecorded: false,
+    locationInitialized: false,
+    error: null,
+  });
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
   const [gmailOpen, setGmailOpen] = useState(false);
@@ -378,10 +393,29 @@ export default function App() {
   const [avatarMorphInfo, setAvatarMorphInfo] = useState<AvatarMorphSyncInfo | null>(null);
   const [bridgeConfig, setBridgeConfig] = useState<SmartBridgeConfig>(loadSmartBridgeConfig);
 
-  // Awakening Intro, Ambient Soundscape, Visual Modes & Cosmic Events State
-  const [introActive, setIntroActive] = useState<boolean>(
-    () => !settings.skipIntroOnLaunch && !initialAuthRoute.authMode
+  // Strict Authentication Gate: all 8 studios & Live Voice remain locked until verified + Firestore initialized
+  const firestoreSessionReady =
+    sessionInitProgress.profileReady &&
+    sessionInitProgress.loginRecorded &&
+    sessionInitProgress.locationInitialized &&
+    !sessionInitProgress.error;
+
+  const isSessionUnlocked = Boolean(
+    authHydrated && firebaseUser && firebaseUser.emailVerified && firestoreSessionReady
   );
+
+  const authGateStage: AuthGateStage | null = !authHydrated
+    ? 'hydrating'
+    : !firebaseUser
+      ? 'unauthenticated'
+      : !firebaseUser.emailVerified
+        ? 'unverified'
+        : !firestoreSessionReady
+          ? 'initializing'
+          : null;
+
+  // Awakening Intro starts paused until the verified user unlocks the session
+  const [introActive, setIntroActive] = useState<boolean>(false);
   const [introProgress, setIntroProgress] = useState(0);
   const [introPhaseLabel, setIntroPhaseLabel] = useState('Neural Particle Convergence');
   const [skipIntroNonce, setSkipIntroNonce] = useState(0);
@@ -511,6 +545,8 @@ export default function App() {
     introActiveRef.current = introActive;
   }, [introActive]);
   const firebaseUserRef = useRef<User | null>(firebaseUser);
+  const isSessionUnlockedRef = useRef<boolean>(isSessionUnlocked);
+  const hasUnlockedOnceRef = useRef<boolean>(false);
   const applyingCloudPatchRef = useRef(false);
   const prefSyncTimerRef = useRef<number | null>(null);
   const activeChatThreadIdRef = useRef<string | null>(activeChatThreadId);
@@ -524,6 +560,9 @@ export default function App() {
   useEffect(() => {
     firebaseUserRef.current = firebaseUser;
   }, [firebaseUser]);
+  useEffect(() => {
+    isSessionUnlockedRef.current = isSessionUnlocked;
+  }, [isSessionUnlocked]);
   useEffect(() => {
     activeChatThreadIdRef.current = activeChatThreadId;
   }, [activeChatThreadId]);
@@ -546,16 +585,23 @@ export default function App() {
     musicCtrlRef.current?.setMuted(settings.musicMuted);
     musicCtrlRef.current?.setDuckMode(settings.musicDuckMode);
 
-    // Debounced Firestore sync of assistant preferences for authenticated & verified users
+    // Debounced Firestore sync of assistant preferences only after verified session is initialized
     const activeFbUser = firebaseUserRef.current;
-    if (activeFbUser && activeFbUser.emailVerified && !applyingCloudPatchRef.current) {
+    if (
+      activeFbUser &&
+      activeFbUser.emailVerified &&
+      isSessionUnlockedRef.current &&
+      !applyingCloudPatchRef.current
+    ) {
       if (prefSyncTimerRef.current) {
         window.clearTimeout(prefSyncTimerRef.current);
       }
       prefSyncTimerRef.current = window.setTimeout(() => {
         const latestUser = firebaseUserRef.current;
-        if (!latestUser || !latestUser.emailVerified) return;
-        void saveUserPreferencesToCloud(latestUser, settingsRef.current)
+        if (!latestUser || !latestUser.emailVerified || !isSessionUnlockedRef.current) return;
+        const readyPromise = profileReadyPromiseRef.current ?? Promise.resolve();
+        void readyPromise
+          .then(() => saveUserPreferencesToCloud(latestUser, settingsRef.current))
           .then(() => {
             setCloudSyncActive(true);
           })
@@ -574,7 +620,7 @@ export default function App() {
     };
   }, []);
 
-  // Single shared Web Audio Ambient Music Engine lifecycle
+  // Single shared Web Audio Ambient Music Engine lifecycle (silent while auth gate is locked)
   useEffect(() => {
     const music = new AmbientMusicController({
       onPlaybackStateChange: ({ autoplayBlocked }) => {
@@ -587,24 +633,65 @@ export default function App() {
     music.setDuckMode(settingsRef.current.musicDuckMode);
     musicCtrlRef.current = music;
 
-    if (introActiveRef.current) {
-      void music.startIntroTheme();
-    } else if (settingsRef.current.musicEnabled) {
-      void music.setTrack(settingsRef.current.ambientTrack, true);
-    }
-
     return () => {
       music.dispose();
       musicCtrlRef.current = null;
     };
   }, []);
 
-  // Sync environment track & play/pause toggles when outside the Awakening intro
+  // Start ambient audio & clear auth gate route only after strict authentication unlocks
+  useEffect(() => {
+    if (!isSessionUnlocked) {
+      liveVoiceRef.current?.disconnect();
+      void musicCtrlRef.current?.setPlaying(false);
+      setIntroActive(false);
+      setSelectedNode(null);
+      setActivePopover('none');
+      setAccountMenuOpen(false);
+      setMobileMoreOpen(false);
+      setSettingsOpen(false);
+      setSkillsOpen(false);
+      setDataHistoryOpen(false);
+      setPendingMutation(null);
+      setChatOpen(false);
+      setGmailOpen(false);
+      setPlannerOpen(false);
+      setRoomOpen(false);
+      setRadarOpen(false);
+      setBrainOpen(false);
+      setSoundOpen(false);
+      return;
+    }
+
+    setAuthRouteMode(null);
+    if (!hasUnlockedOnceRef.current) {
+      hasUnlockedOnceRef.current = true;
+      if (authRedirectTarget && authRedirectTarget !== 'assistant') {
+        setGmailOpen(authRedirectTarget === 'gmail');
+        setPlannerOpen(authRedirectTarget === 'sheets');
+        if (authRedirectTarget === 'sheets') setPlannerTab('sheets');
+        setChatOpen(authRedirectTarget === 'chat');
+        setRoomOpen(authRedirectTarget === 'room');
+        setRadarOpen(authRedirectTarget === 'explore');
+        setBrainOpen(authRedirectTarget === 'brain');
+        setSoundOpen(authRedirectTarget === 'sound');
+        pushAppRoute(authRedirectTarget);
+      } else {
+        pushAppRoute('assistant');
+      }
+    }
+
+    if (settingsRef.current.musicEnabled) {
+      void musicCtrlRef.current?.setTrack(settingsRef.current.ambientTrack, true);
+    }
+  }, [isSessionUnlocked, authRedirectTarget]);
+
+  // Sync environment track & play/pause toggles when unlocked and outside the Awakening intro
   const prevTrackRef = useRef<AmbientTrackId>(settings.ambientTrack);
   const prevMusicEnabledRef = useRef<boolean>(settings.musicEnabled);
   useEffect(() => {
     const music = musicCtrlRef.current;
-    if (!music) return;
+    if (!music || !isSessionUnlocked) return;
     const trackChanged = settings.ambientTrack !== prevTrackRef.current;
     const enabledChanged = settings.musicEnabled !== prevMusicEnabledRef.current;
     prevTrackRef.current = settings.ambientTrack;
@@ -616,7 +703,7 @@ export default function App() {
     } else if (enabledChanged) {
       void music.setPlaying(settings.musicEnabled);
     }
-  }, [settings.ambientTrack, settings.musicEnabled]);
+  }, [settings.ambientTrack, settings.musicEnabled, isSessionUnlocked]);
 
   // Keep avatar behavior state & voice-aware music auto-ducking synced
   useEffect(() => {
@@ -808,9 +895,10 @@ export default function App() {
     void refreshMemory();
   }, [refreshPresets, refreshMemory]);
 
-  // Keyboard shortcut 'H' for Zen / Cinema dock collapse
+  // Keyboard shortcut 'H' for Zen / Cinema dock collapse (disabled while auth gate is locked)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (!isSessionUnlockedRef.current) return;
       if (
         e.key.toLowerCase() === 'h' &&
         !(
@@ -896,7 +984,9 @@ export default function App() {
   useEffect(() => {
     const onPopState = () => {
       const parsed = parseAuthRouteFromLocation();
-      setAuthRouteMode(parsed.authMode);
+      if (parsed.authMode) {
+        setAuthRouteMode(parsed.authMode);
+      }
       setAuthRedirectTarget(parsed.redirectTarget);
     };
     window.addEventListener('popstate', onPopState);
@@ -908,12 +998,16 @@ export default function App() {
     const unsubscribeSession = subscribeToAuthSession((fbUser, mapped) => {
       setFirebaseUser(fbUser);
       setAccountUser(mapped);
+      setAuthHydrated(true);
       if (fbUser && mapped?.provider === 'google') {
         setGoogleUser(fbUser);
       } else if (!fbUser) {
+        hasUnlockedOnceRef.current = false;
         setGoogleUser(null);
         setGoogleConnected(false);
         setCloudSyncActive(false);
+        setVerificationNote(null);
+        setAuthRouteMode((prev) => prev ?? 'login');
       }
     });
 
@@ -923,6 +1017,7 @@ export default function App() {
         setGoogleConnected(true);
         setFirebaseUser(user);
         setAccountUser(mapFirebaseUserToAccount(user));
+        setAuthHydrated(true);
         void syncGoogleWorkspaceData();
       },
       () => {
@@ -936,7 +1031,7 @@ export default function App() {
     };
   }, [syncGoogleWorkspaceData]);
 
-  // Firestore real-time cloud sync for authenticated & email-verified Firebase users
+  // Strict Firestore initialization & real-time cloud sync for authenticated & email-verified Firebase users
   useEffect(() => {
     if (!firebaseUser || !firebaseUser.emailVerified) {
       setCloudSyncActive(false);
@@ -948,19 +1043,33 @@ export default function App() {
       setLoginHistory([]);
       setLocationHistory([]);
       setLocationError(null);
+      setSessionInitProgress({
+        profileReady: false,
+        loginRecorded: false,
+        locationInitialized: false,
+        error: null,
+      });
       profileReadyPromiseRef.current = null;
       hasAutoSelectedInitialThreadRef.current = false;
       return;
     }
 
     let cancelled = false;
+    const unsubs: Array<() => void> = [];
     setChatThreadsLoading(true);
     hasAutoSelectedInitialThreadRef.current = false;
+    setSessionInitProgress({
+      profileReady: false,
+      loginRecorded: false,
+      locationInitialized: false,
+      error: null,
+    });
 
-    const profilePromise = upsertUserProfile(firebaseUser, settingsRef.current)
-      .then((cloudPatch) => {
+    const initPromise = (async () => {
+      try {
+        // 1. Ensure owner profile exists in Firestore (/users/{uid})
+        const cloudPatch = await upsertUserProfile(firebaseUser, settingsRef.current);
         if (cancelled) return;
-        setCloudSyncActive(true);
         if (cloudPatch && Object.keys(cloudPatch).length > 0) {
           applyingCloudPatchRef.current = true;
           setSettings((prev) => ({ ...prev, ...cloudPatch }));
@@ -968,8 +1077,9 @@ export default function App() {
             applyingCloudPatchRef.current = false;
           }, 0);
         }
+        setSessionInitProgress((prev) => ({ ...prev, profileReady: true }));
 
-        // Persist login details history once per tab session (or immediately on explicit sign-in/sign-up)
+        // 2. Initialize immutable login record in Firestore (/users/{uid}/loginHistory/{eventId})
         const loginKey = `${LOGIN_LOGGED_SESSION_PREFIX}${firebaseUser.uid}`;
         const pendingEvent = pendingAuthEventRef.current;
         let alreadyLoggedThisTab = false;
@@ -981,12 +1091,12 @@ export default function App() {
 
         if (pendingEvent) {
           pendingAuthEventRef.current = null;
+          await recordLoginHistoryToCloud(firebaseUser, pendingEvent);
           try {
             window.sessionStorage.setItem(loginKey, '1');
           } catch {
             // ignore sessionStorage errors
           }
-          void recordLoginHistoryToCloud(firebaseUser, pendingEvent);
         } else if (!alreadyLoggedThisTab) {
           const inferredProvider: LoginHistoryProvider = firebaseUser.providerData?.some(
             (p) => p?.providerId === 'google.com'
@@ -995,18 +1105,26 @@ export default function App() {
             : firebaseUser.providerData?.some((p) => p?.providerId === 'password')
               ? 'email'
               : 'session_resume';
+          await recordLoginHistoryToCloud(firebaseUser, {
+            provider: inferredProvider,
+            eventType: 'session_resume',
+          });
           try {
             window.sessionStorage.setItem(loginKey, '1');
           } catch {
             // ignore sessionStorage errors
           }
-          void recordLoginHistoryToCloud(firebaseUser, {
-            provider: inferredProvider,
-            eventType: 'session_resume',
-          });
         }
+        if (cancelled) return;
+        setSessionInitProgress((prev) => ({ ...prev, loginRecorded: true }));
 
-        // Persist location consent flag and auto-capture precise geolocation once per tab session
+        // 3. Initialize location consent metadata & capture precise geolocation in Firestore
+        await saveLocationConsentToCloud(firebaseUser, locationAutoCaptureRef.current).catch(
+          () => {
+            // Non-fatal fallback; profile already exists
+          }
+        );
+
         const locKey = `${LOCATION_CAPTURED_SESSION_PREFIX}${firebaseUser.uid}`;
         let alreadyCapturedLocationThisTab = false;
         try {
@@ -1021,104 +1139,151 @@ export default function App() {
           } catch {
             // ignore sessionStorage errors
           }
-          void captureHighAccuracyPosition()
+          const geoCapturePromise = captureHighAccuracyPosition(10000)
             .then((coords) => {
               if (cancelled) return;
               return recordLocationHistoryToCloud(firebaseUser, {
                 ...coords,
                 source: 'login_capture',
+              }).catch(() => {
+                // Non-fatal if background write interrupted
               });
             })
             .catch(() => {
-              // Permission may not be granted yet; user can capture manually in Data History modal
+              // Permission may be denied or unavailable; consent record is already saved
             });
+
+          // Wait briefly for instant GPS fixes without permanently blocking if user ignores browser prompt
+          await Promise.race([
+            geoCapturePromise,
+            new Promise<void>((resolve) => {
+              window.setTimeout(resolve, 2600);
+            }),
+          ]);
         }
-      })
-      .catch(() => {
-        if (!cancelled) setCloudSyncActive(false);
-      });
-    profileReadyPromiseRef.current = profilePromise;
 
-    const unsubProfile = subscribeUserProfile(
-      firebaseUser,
-      (patch: Partial<EonSettings>) => {
         if (cancelled) return;
         setCloudSyncActive(true);
-        applyingCloudPatchRef.current = true;
-        setSettings((prev) => ({ ...prev, ...patch }));
-        window.setTimeout(() => {
-          applyingCloudPatchRef.current = false;
-        }, 0);
-      },
-      () => {
-        if (!cancelled) setCloudSyncActive(false);
-      }
-    );
-
-    const unsubPresets = subscribeUserPresets(
-      firebaseUser,
-      (cloudPresets: HologramPreset[]) => {
-        if (cancelled || cloudPresets.length === 0) return;
-        setPresets((prev) => {
-          const cloudIds = new Set(cloudPresets.map((p) => p.id));
-          return [...cloudPresets, ...prev.filter((p) => !cloudIds.has(p.id))];
+        setSessionInitProgress({
+          profileReady: true,
+          loginRecorded: true,
+          locationInitialized: true,
+          error: null,
         });
-      },
-      () => {
-        // Error already reported via handleFirestoreError
-      }
-    );
 
-    const unsubChatThreads = subscribeUserChatThreads(
-      firebaseUser,
-      (threads: ChatThread[]) => {
-        if (cancelled) return;
-        setChatThreads(threads);
-        setChatThreadsLoading(false);
-        setCloudSyncActive(true);
-
-        if (!hasAutoSelectedInitialThreadRef.current) {
-          hasAutoSelectedInitialThreadRef.current = true;
-          if (!activeChatThreadIdRef.current && threads.length > 0) {
-            let preferredId: string | null = null;
-            try {
-              preferredId = window.localStorage.getItem(
-                `${ACTIVE_CHAT_THREAD_STORAGE_PREFIX}${firebaseUser.uid}`
-              );
-            } catch {
-              preferredId = null;
+        // 4. Attach real-time Firestore listeners only after profile & login record are initialized
+        unsubs.push(
+          subscribeUserProfile(
+            firebaseUser,
+            (patch: Partial<EonSettings>) => {
+              if (cancelled) return;
+              setCloudSyncActive(true);
+              applyingCloudPatchRef.current = true;
+              setSettings((prev) => ({ ...prev, ...patch }));
+              window.setTimeout(() => {
+                applyingCloudPatchRef.current = false;
+              }, 0);
+            },
+            () => {
+              if (!cancelled) setCloudSyncActive(false);
             }
-            const matched = preferredId ? threads.find((t) => t.id === preferredId) : null;
-            const targetId = matched ? matched.id : threads[0].id;
-            activeChatThreadIdRef.current = targetId;
-            setActiveChatThreadId(targetId);
+          )
+        );
+
+        unsubs.push(
+          subscribeUserPresets(
+            firebaseUser,
+            (cloudPresets: HologramPreset[]) => {
+              if (cancelled || cloudPresets.length === 0) return;
+              setPresets((prev) => {
+                const cloudIds = new Set(cloudPresets.map((p) => p.id));
+                return [...cloudPresets, ...prev.filter((p) => !cloudIds.has(p.id))];
+              });
+            },
+            () => {
+              // Error already reported via handleFirestoreError
+            }
+          )
+        );
+
+        unsubs.push(
+          subscribeUserChatThreads(
+            firebaseUser,
+            (threads: ChatThread[]) => {
+              if (cancelled) return;
+              setChatThreads(threads);
+              setChatThreadsLoading(false);
+              setCloudSyncActive(true);
+
+              if (!hasAutoSelectedInitialThreadRef.current) {
+                hasAutoSelectedInitialThreadRef.current = true;
+                if (!activeChatThreadIdRef.current && threads.length > 0) {
+                  let preferredId: string | null = null;
+                  try {
+                    preferredId = window.localStorage.getItem(
+                      `${ACTIVE_CHAT_THREAD_STORAGE_PREFIX}${firebaseUser.uid}`
+                    );
+                  } catch {
+                    preferredId = null;
+                  }
+                  const matched = preferredId ? threads.find((t) => t.id === preferredId) : null;
+                  const targetId = matched ? matched.id : threads[0].id;
+                  activeChatThreadIdRef.current = targetId;
+                  setActiveChatThreadId(targetId);
+                }
+              }
+            },
+            () => {
+              if (!cancelled) {
+                setChatThreadsLoading(false);
+              }
+            }
+          )
+        );
+
+        unsubs.push(
+          subscribeUserLoginHistory(firebaseUser.uid, (entries) => {
+            if (!cancelled) setLoginHistory(entries);
+          })
+        );
+
+        unsubs.push(
+          subscribeUserLocationHistory(firebaseUser.uid, (entries) => {
+            if (!cancelled) setLocationHistory(entries);
+          })
+        );
+      } catch (err) {
+        if (cancelled) return;
+        setCloudSyncActive(false);
+        setChatThreadsLoading(false);
+        let friendlyMessage =
+          'Could not initialize your Firestore session record. Check your connection and retry.';
+        if (err instanceof Error && err.message) {
+          try {
+            const parsed = JSON.parse(err.message) as { error?: string };
+            if (parsed?.error) {
+              friendlyMessage = parsed.error.includes('Missing or insufficient permissions')
+                ? 'Firestore permission check failed. Please verify your account email or sign in again.'
+                : parsed.error;
+            }
+          } catch {
+            friendlyMessage = err.message;
           }
         }
-      },
-      () => {
-        if (!cancelled) {
-          setChatThreadsLoading(false);
-        }
+        setSessionInitProgress((prev) => ({
+          ...prev,
+          error: friendlyMessage,
+        }));
       }
-    );
+    })();
 
-    const unsubLoginHistory = subscribeUserLoginHistory(firebaseUser.uid, (entries) => {
-      if (!cancelled) setLoginHistory(entries);
-    });
-
-    const unsubLocationHistory = subscribeUserLocationHistory(firebaseUser.uid, (entries) => {
-      if (!cancelled) setLocationHistory(entries);
-    });
+    profileReadyPromiseRef.current = initPromise;
 
     return () => {
       cancelled = true;
-      unsubProfile();
-      unsubPresets();
-      unsubChatThreads();
-      unsubLoginHistory();
-      unsubLocationHistory();
+      unsubs.forEach((fn) => fn());
     };
-  }, [firebaseUser]);
+  }, [firebaseUser, firebaseUser?.emailVerified, verificationNonce, sessionInitNonce]);
 
   // Real-time Firestore subscription for the active AI chat thread's messages
   useEffect(() => {
@@ -1211,8 +1376,10 @@ export default function App() {
       } catch {
         // ignore storage errors
       }
-      if (firebaseUser && firebaseUser.emailVerified) {
-        void saveLocationConsentToCloud(firebaseUser, enabled);
+      if (firebaseUser && firebaseUser.emailVerified && isSessionUnlockedRef.current) {
+        void saveLocationConsentToCloud(firebaseUser, enabled).catch(() => {
+          // Structured error already logged by handleFirestoreError
+        });
       }
       showToast(
         enabled
@@ -1253,11 +1420,16 @@ export default function App() {
 
   const handleResendVerification = async () => {
     setVerificationBusy(true);
+    setVerificationNote(null);
     try {
       await resendVerificationEmail();
+      setVerificationNote('Verification email sent — check your inbox and spam folder.');
       showToast('Verification email sent — check your inbox');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Could not send verification email.');
+      const msg =
+        err instanceof Error ? err.message : 'Could not send verification email right now.';
+      setVerificationNote(msg);
+      showToast(msg);
     } finally {
       setVerificationBusy(false);
     }
@@ -1265,16 +1437,23 @@ export default function App() {
 
   const handleRefreshVerification = async () => {
     setVerificationBusy(true);
+    setVerificationNote(null);
     try {
       const { user, account } = await refreshAuthVerificationStatus();
       setFirebaseUser(user);
       setAccountUser(account);
+      setVerificationNonce((n) => n + 1);
       if (user?.emailVerified) {
-        showToast('Email verified — Firebase Cloud Sync is now active');
+        setVerificationNote(null);
+        showToast('Email verified — initializing your Firestore session');
       } else {
+        setVerificationNote(
+          'Email is not verified yet — please click the verification link in your inbox first.'
+        );
         showToast('Email not verified yet — please click the link in your inbox');
       }
     } catch {
+      setVerificationNote('Unable to refresh verification status right now. Please try again.');
       showToast('Unable to refresh verification status right now.');
     } finally {
       setVerificationBusy(false);
@@ -1282,12 +1461,26 @@ export default function App() {
   };
 
   const handleGoogleSignOut = async () => {
-    await Promise.all([signOutGoogleWorkspace(), logoutEmailAccount()]);
+    try {
+      liveVoiceRef.current?.disconnect();
+      await Promise.all([signOutGoogleWorkspace(), logoutEmailAccount()]);
+    } catch {
+      // Proceed with local session cleanup even if sign-out network request fails
+    }
+    hasUnlockedOnceRef.current = false;
     setFirebaseUser(null);
     setGoogleUser(null);
     setGoogleConnected(false);
     setCloudSyncActive(false);
     setAccountUser(null);
+    setVerificationNote(null);
+    setAuthRouteMode('login');
+    setSessionInitProgress({
+      profileReady: false,
+      loginRecorded: false,
+      locationInitialized: false,
+      error: null,
+    });
     setAccountMenuOpen(false);
     setSpreadsheetUrl(null);
     setSpreadsheetTitle(null);
@@ -2136,8 +2329,12 @@ export default function App() {
     ]
   );
 
-  // Collaborative Room WebSocket Lifecycle
+  // Collaborative Room WebSocket Lifecycle (connects only after strict verified session unlock)
   useEffect(() => {
+    if (!isSessionUnlocked) {
+      setParticipants([]);
+      return;
+    }
     const client = new RoomSocketClient({
       onInit: (_selfId, state) => {
         setParticipants(state.participants);
@@ -2165,7 +2362,7 @@ export default function App() {
       client.disconnect();
       roomSocketRef.current = null;
     };
-  }, [roomId, initialPresetParam]);
+  }, [roomId, initialPresetParam, isSessionUnlocked]);
 
   // Live Voice Client Lifecycle (gemini-3.8-live + shared TTS audio bus)
   useEffect(() => {
@@ -2185,6 +2382,7 @@ export default function App() {
         setLiveAgentLine((prev) => `${prev}${text}`.slice(-240));
       },
       onToolCall: (call) => {
+        if (!isSessionUnlockedRef.current) return;
         const logs = applyAiToolCalls([call]);
         if (logs.length > 0) {
           showToast(`EON: ${logs[0].summary}`);
@@ -2204,6 +2402,7 @@ export default function App() {
   }, [applyAiToolCalls, showToast]);
 
   const handleToggleVoice = async () => {
+    if (!isSessionUnlockedRef.current) return;
     if (
       voiceStatus === 'listening' ||
       voiceStatus === 'speaking' ||
@@ -2216,11 +2415,18 @@ export default function App() {
     }
     setLiveUserLine('');
     setLiveAgentLine('');
-    await liveVoiceRef.current?.connect(
-      roomId,
-      settings.voiceName,
-      settings.micDeviceId || undefined
-    );
+    try {
+      await liveVoiceRef.current?.connect(
+        roomId,
+        settings.voiceName,
+        settings.micDeviceId || undefined
+      );
+    } catch (err) {
+      setVoiceStatus('error');
+      setVoiceStatusText(
+        err instanceof Error ? err.message : 'Unable to start Live Voice right now.'
+      );
+    }
   };
 
   const handleToggleMute = () => {
@@ -2242,6 +2448,7 @@ export default function App() {
       messageId?: string,
       options?: { silentError?: boolean }
     ) => {
+      if (!isSessionUnlockedRef.current) return;
       const voiceName = voiceOverride || settingsRef.current.voiceName;
       const cacheKey = `${voiceName}::${text.trim().toLowerCase()}`;
 
@@ -2330,6 +2537,7 @@ export default function App() {
   // Pointer click on open space in 3D cosmos -> local ripple + WebSocket room broadcast
   const handleSpawnRipple = useCallback(
     (coords: { x: number; y: number; z: number; colorHex: string }) => {
+      if (!isSessionUnlockedRef.current) return;
       const ripple: ParticleRipple = {
         id: `rip-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
         x: coords.x,
@@ -2346,6 +2554,7 @@ export default function App() {
   );
 
   const handleLocalCursorMove = useCallback((coords: { x: number; y: number; z: number }) => {
+    if (!isSessionUnlockedRef.current) return;
     roomSocketRef.current?.emitCursor(coords.x, coords.y, coords.z);
   }, []);
 
@@ -2356,7 +2565,7 @@ export default function App() {
   }, []);
 
   const handleIntroGreetingCue = useCallback(() => {
-    if (introGreetingSpokenRef.current || musicAutoplayBlockedRef.current) return;
+    if (!isSessionUnlockedRef.current || introGreetingSpokenRef.current || musicAutoplayBlockedRef.current) return;
     introGreetingSpokenRef.current = true;
     void synthesizeAndPlaySpeech(
       'Welcome back. I am EON. Your universe is ready.',
@@ -2517,6 +2726,7 @@ export default function App() {
 
   // Send message to Multi-Turn Chat, Quick Command Bar, or One-Tap Pulse Format
   const sendChatRequest = async (text: string, modeOverride?: ChatMode) => {
+    if (!isSessionUnlockedRef.current) return;
     const effectiveMode = modeOverride || chatMode;
     const nowMs = Date.now();
     const userMsg: ChatMessage = {
@@ -2667,6 +2877,7 @@ export default function App() {
   };
 
   const handleOpenOrbFeature = (target: NonNullable<SpatialNode['actionTarget']>) => {
+    if (!isSessionUnlockedRef.current) return;
     setSelectedNode(null);
     setActivePopover('none');
     if (target === 'pulse_format') {
@@ -2771,6 +2982,7 @@ export default function App() {
   ];
 
   const handleSelectTopNav = useCallback((key: TopNavKey) => {
+    if (!isSessionUnlockedRef.current) return;
     setAuthRouteMode(null);
     setAccountMenuOpen(false);
     setMobileMoreOpen(false);
@@ -2851,7 +3063,8 @@ export default function App() {
   return (
     <MotionConfig reducedMotion="user">
     <div className="h-[100dvh] w-full flex flex-col bg-[#060609] text-[#F5F3FF] overflow-hidden">
-      {/* Top Bar: Obsidian Glass Header + Unified 8-Studio Spring Navigation */}
+      {/* Top Bar: Rendered exclusively after verified sign-in & Firestore initialization */}
+      {isSessionUnlocked && (
       <header className="relative h-[52px] md:h-[60px] shrink-0 px-3 sm:px-5 lg:px-7 pt-[env(safe-area-inset-top)] uai-header-surface flex items-center justify-between gap-2 lg:gap-4 z-40">
         {/* Luminous Pink-Orchid Bottom Hairline Accent */}
         <div
@@ -3093,16 +3306,22 @@ export default function App() {
           </button>
         </div>
       </header>
+      )}
 
       {/* Offline Status Strip (auto-hidden when online) */}
-      <OfflineIndicator />
+      {isSessionUnlocked && <OfflineIndicator />}
 
-      {/* Full-Width 100% Unobstructed 3D Hologram Universe Stage */}
+      {/* Full-Width 100% Unobstructed 3D Hologram Universe Stage (dimmed & blurred behind Auth Gate when locked) */}
       <div className="flex-1 min-h-0 flex relative overflow-hidden bg-[#060609]">
         <main className="flex-1 min-w-0 relative h-full">
           <div
-            className={`absolute inset-0 transition-[transform,opacity] duration-300 ease-out will-change-transform ${
-              isStudioOverlayOpen ? 'scale-[0.985] opacity-40 pointer-events-none' : 'scale-100 opacity-100'
+            aria-hidden={!isSessionUnlocked}
+            className={`absolute inset-0 transition-[transform,opacity,filter] duration-500 ease-out will-change-transform ${
+              !isSessionUnlocked
+                ? 'scale-[1.03] blur-[14px] brightness-[0.38] saturate-[0.85] pointer-events-none select-none'
+                : isStudioOverlayOpen
+                  ? 'scale-[0.985] opacity-40 pointer-events-none'
+                  : 'scale-100 opacity-100'
             }`}
           >
             <HologramCanvas
@@ -3116,17 +3335,21 @@ export default function App() {
               visualMode={visualMode}
               settings={settings}
               customGlbUrl={customGlbUrl}
-              selectedNodeId={selectedNode?.id ?? null}
-              introActive={introActive}
+              selectedNodeId={isSessionUnlocked ? (selectedNode?.id ?? null) : null}
+              introActive={isSessionUnlocked && introActive}
               skipIntroNonce={skipIntroNonce}
               replayIntroNonce={replayIntroNonce}
               cameraActionRef={cameraActionRef}
-              onSelectNode={setSelectedNode}
+              onSelectNode={(node) => {
+                if (isSessionUnlockedRef.current) setSelectedNode(node);
+              }}
               onLodChange={setLodTier}
-              onIdleOrbitInterrupted={() => updateSettings({ idleOrbit: false })}
+              onIdleOrbitInterrupted={() => {
+                if (isSessionUnlockedRef.current) updateSettings({ idleOrbit: false });
+              }}
               onGlbError={(msg) => {
                 setGlbError(msg);
-                showToast(msg);
+                if (isSessionUnlockedRef.current) showToast(msg);
               }}
               onAvatarMorphInfo={setAvatarMorphInfo}
               onSpawnRipple={handleSpawnRipple}
@@ -3155,20 +3378,22 @@ export default function App() {
             className="pointer-events-none absolute inset-0 z-[1] uai-landing-aurora-secondary"
           />
 
-          {/* 7-Second Live Three.js EON Awakening Intro Overlay */}
-          <AwakeningOverlay
-            visible={introActive}
-            progress={introProgress}
-            phaseLabel={introPhaseLabel}
-            autoplayBlocked={musicAutoplayBlocked}
-            skipOnLaunch={settings.skipIntroOnLaunch}
-            onSkip={handleSkipIntro}
-            onUnlockAudio={() => void handleUnlockAudio()}
-            onToggleSkipOnLaunch={(skip) => updateSettings({ skipIntroOnLaunch: skip })}
-          />
+          {/* 7-Second Live Three.js EON Awakening Intro Overlay (Unlocked Sessions Only) */}
+          {isSessionUnlocked && (
+            <AwakeningOverlay
+              visible={introActive}
+              progress={introProgress}
+              phaseLabel={introPhaseLabel}
+              autoplayBlocked={musicAutoplayBlocked}
+              skipOnLaunch={settings.skipIntroOnLaunch}
+              onSkip={handleSkipIntro}
+              onUnlockAudio={() => void handleUnlockAudio()}
+              onToggleSkipOnLaunch={(skip) => updateSettings({ skipIntroOnLaunch: skip })}
+            />
+          )}
 
           {/* Contextual 3D Orb Feature Guide (top-right inside stage) */}
-          {selectedNode && activeTopNav === 'assistant' && (
+          {isSessionUnlocked && selectedNode && activeTopNav === 'assistant' && (
             <div className="pointer-events-none absolute top-3 right-3 left-3 sm:left-auto sm:top-5 sm:right-6 z-20 flex justify-end">
               <NodeInspectorHud
                 node={selectedNode}
@@ -3188,7 +3413,7 @@ export default function App() {
           )}
 
           {/* Feedback Toast */}
-          {toast && (
+          {isSessionUnlocked && toast && (
             <div
               role="status"
               className="pointer-events-none absolute top-14 right-5 z-30 max-w-xs rounded-xl uai-panel-strong border-[rgba(232,121,249,0.45)] px-3.5 py-2 text-xs text-[#F5F3FF]"
@@ -3197,28 +3422,36 @@ export default function App() {
             </div>
           )}
 
-          {/* Full-Page Login / Sign Up Redirect Flow */}
-          {authRouteMode && (
+          {/* Strict Obsidian Glass Authentication Gate Modal (Locks all 8 Studios & Live Voice) */}
+          {authGateStage !== null && (
             <AuthPage
-              mode={authRouteMode}
+              gateStage={authGateStage}
+              mode={authRouteMode ?? 'login'}
               redirectTarget={authRedirectTarget}
               defaultVoice={settings.voiceName}
+              accountUser={accountUser}
               googleBusy={authLoading}
+              verificationBusy={verificationBusy}
+              verificationNote={verificationNote}
+              initProgress={sessionInitProgress}
               onSwitchMode={(nextMode) => {
                 setAuthRouteMode(nextMode);
                 pushAuthRoute(nextMode, authRedirectTarget);
               }}
               onGoogleAuthenticate={handleGoogleSignIn}
               onEmailAuthenticated={handleEmailAuthenticated}
-              onCompleteRedirect={(target) => handleSelectTopNav(target)}
-              onBackGuest={() => handleSelectTopNav(authRedirectTarget)}
+              onResendVerification={handleResendVerification}
+              onRefreshVerification={handleRefreshVerification}
+              onRetrySessionInit={() => setSessionInitNonce((n) => n + 1)}
+              onSignOut={handleGoogleSignOut}
             />
           )}
 
-          {/* GPU-Composited Studio Transitions */}
+          {/* GPU-Composited Studio Transitions (Strictly Unlocked Sessions Only) */}
+          {isSessionUnlocked && (
           <AnimatePresence mode="wait">
             {/* Full-Page Gmail Command Center */}
-            {gmailOpen && !authRouteMode && (
+            {gmailOpen && (
               <motion.div
                 key="studio-gmail"
                 initial={{ opacity: 0, y: 12 }}
@@ -3362,10 +3595,12 @@ export default function App() {
               </motion.div>
             )}
           </AnimatePresence>
+          )}
 
           {/* Full-Page AI Chat & Pulse Format Studio */}
+          {isSessionUnlocked && (
           <ChatDrawer
-            open={chatOpen && !authRouteMode}
+            open={chatOpen}
             messages={messages}
             threads={chatThreads}
             activeThreadId={activeChatThreadId}
@@ -3394,10 +3629,12 @@ export default function App() {
             onOpenSheets={() => handleSelectTopNav('sheets')}
             onClose={() => handleSelectTopNav('assistant')}
           />
+          )}
 
           {/* Full-Page Neural Soundscapes Studio */}
+          {isSessionUnlocked && (
           <MusicEnvironmentPopover
-            open={soundOpen && !authRouteMode}
+            open={soundOpen}
             activeTrack={settings.ambientTrack}
             musicEnabled={settings.musicEnabled}
             musicMuted={settings.musicMuted}
@@ -3421,9 +3658,10 @@ export default function App() {
             onUnlockAudio={() => void handleUnlockAudio()}
             onClose={() => handleSelectTopNav('assistant')}
           />
+          )}
 
-          {/* Clear Labeled Action Buttons + Streamlined Scene Bar (3D Assistant Stage Only) */}
-          {!introActive && !authRouteMode && activeTopNav === 'assistant' && (
+          {/* Clear Labeled Action Buttons + Streamlined Scene Bar (3D Assistant Stage Only, Unlocked) */}
+          {isSessionUnlocked && !introActive && activeTopNav === 'assistant' && (
             <BottomControlDock
               activePreset={activePreset}
               collapsed={dockCollapsed}
@@ -3465,7 +3703,11 @@ export default function App() {
                       <div className="flex items-center gap-2 sm:gap-3 shrink-0">
                         {isVoiceLive && (
                           <div className="hidden sm:block w-28">
-                            <AudioSpectrumBar audioSpectrumRef={audioSpectrumRef} active={isVoiceLive} />
+                            <AudioSpectrumBar
+                              audioSpectrumRef={audioSpectrumRef}
+                              active={isVoiceLive}
+                              speaking={voiceStatus === 'speaking'}
+                            />
                           </div>
                         )}
                         {isVoiceLive && (
@@ -3487,7 +3729,11 @@ export default function App() {
 
                     {isVoiceLive && (
                       <div className="sm:hidden">
-                        <AudioSpectrumBar audioSpectrumRef={audioSpectrumRef} active={isVoiceLive} />
+                        <AudioSpectrumBar
+                          audioSpectrumRef={audioSpectrumRef}
+                          active={isVoiceLive}
+                          speaking={voiceStatus === 'speaking'}
+                        />
                       </div>
                     )}
 
@@ -3556,14 +3802,17 @@ export default function App() {
       </div>
 
       {/* Explicit Confirmation Modal for Every Calendar / Task Mutation */}
+      {isSessionUnlocked && (
       <ConfirmMutationModal
         mutation={pendingMutation}
         busy={mutationBusy}
         onConfirm={executeConfirmedMutation}
         onCancel={() => setPendingMutation(null)}
       />
+      )}
 
       {/* Centralized HELLO EON Settings Modal */}
+      {isSessionUnlocked && (
       <SettingsModal
         open={settingsOpen}
         settings={settings}
@@ -3584,11 +3833,15 @@ export default function App() {
         onResetGlb={handleResetGlb}
         onOpenDataHistory={() => setDataHistoryOpen(true)}
       />
+      )}
 
       {/* Embedded Web Skills Portal */}
-      <SkillsPortalModal open={skillsOpen} onClose={() => setSkillsOpen(false)} />
+      {isSessionUnlocked && (
+        <SkillsPortalModal open={skillsOpen} onClose={() => setSkillsOpen(false)} />
+      )}
 
       {/* User Login & Precise Location Data Collection History Modal */}
+      {isSessionUnlocked && (
       <DataHistoryModal
         open={dataHistoryOpen}
         firebaseUser={firebaseUser}
@@ -3607,9 +3860,10 @@ export default function App() {
         onNotify={showToast}
         onClose={() => setDataHistoryOpen(false)}
       />
+      )}
 
       {/* Mobile Fixed Thumb-Zone Bottom Tab Dock (Stage, Chat, Room, Planner, More) */}
-      {!authRouteMode && (
+      {isSessionUnlocked && (
         <nav
           aria-label="Mobile navigation"
           className="md:hidden fixed bottom-0 inset-x-0 z-40 obsidian-mobile-dock"
@@ -3651,7 +3905,7 @@ export default function App() {
 
       {/* Mobile "More" Bottom Sheet (Gmail, Explore, Brain, Sound, Web Skills) */}
       <AnimatePresence>
-        {mobileMoreOpen && (
+        {isSessionUnlocked && mobileMoreOpen && (
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
