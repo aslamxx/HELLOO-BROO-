@@ -33,12 +33,12 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
         onClick={() => void handleClick()}
         aria-label="Install EON App"
         title="Install EON"
-        className={`h-9 ${
-          compact ? 'px-2.5' : 'px-3'
-        } rounded-lg bg-[rgba(54,18,64,0.68)] border border-[rgba(244,114,182,0.42)] text-[#FFF5FC] hover:bg-[rgba(217,70,239,0.24)] hover:border-[#F472B6] flex items-center justify-center gap-1.5 text-xs font-medium transition-all shrink-0 whitespace-nowrap touch-manipulation ${className}`}
+        className={`h-7 sm:h-8 ${
+          compact ? 'px-2' : 'px-2.5'
+        } rounded-lg uai-watercolor-chip text-[#FFF5FC] uai-text-shadow flex items-center justify-center gap-1.5 text-[11px] font-medium transition-all shrink-0 whitespace-nowrap touch-manipulation ${className}`}
       >
-        <Download className="w-3.5 h-3.5 text-[#F472B6]" />
-        <span className={compact ? 'hidden sm:inline' : ''}>Install App</span>
+        <Download className="w-3.5 h-3.5 text-[#F472B6] drop-shadow-[0_1px_6px_rgba(244,114,182,0.55)]" />
+        <span className={compact ? 'hidden sm:inline' : ''}>Install</span>
       </button>
 
       {showIOSGuide && (

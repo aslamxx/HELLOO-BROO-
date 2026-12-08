@@ -818,10 +818,10 @@ export const ChatDrawer: React.FC<ChatDrawerProps> = ({
               )}
             </div>
 
-            {/* Elevated Composer */}
+            {/* Seamless Watercolor-Blended Composer */}
             <form
               onSubmit={handleSubmit}
-              className="p-4 border-t border-[rgba(244,114,182,0.2)] bg-[#0A0912] flex items-center gap-2.5"
+              className="p-4 bg-[linear-gradient(180deg,rgba(10,9,18,0)_0%,rgba(10,9,18,0.72)_100%)] flex items-center gap-2.5"
             >
               <button
                 type="button"
@@ -829,10 +829,10 @@ export const ChatDrawer: React.FC<ChatDrawerProps> = ({
                 disabled={transcribing}
                 title={recording ? 'Stop voice dictation' : 'Dictate your message by voice'}
                 aria-label={recording ? 'Stop voice dictation' : 'Dictate message'}
-                className={`h-11 w-11 rounded-xl border flex items-center justify-center shrink-0 transition-colors ${
+                className={`h-11 w-11 rounded-xl flex items-center justify-center shrink-0 transition-all ${
                   recording
-                    ? 'bg-[#F43F5E] border-[#F43F5E] text-white'
-                    : 'bg-[#060609] border-[rgba(244,114,182,0.3)] text-[#F472B6] hover:border-[#F472B6]'
+                    ? 'bg-[#F43F5E] text-white shadow-[0_0_22px_rgba(244,63,94,0.48)]'
+                    : 'uai-watercolor-chip text-[#F472B6] hover:text-[#FFF5FC]'
                 }`}
               >
                 {recording ? <Square className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
@@ -848,14 +848,14 @@ export const ChatDrawer: React.FC<ChatDrawerProps> = ({
                       ? 'Paste or speed-type messy text to polish...'
                       : 'Message EON, draft a Gmail reply, Pulse Format text, or log a task...'
                 }
-                className="flex-1 min-w-0 h-11 px-4 rounded-xl bg-[#060609] border border-[rgba(244,114,182,0.24)] text-sm text-[#FFF5FC] placeholder:text-[#8E87A8] focus:outline-none focus:border-[#F472B6]"
+                className="flex-1 min-w-0 h-11 px-4 rounded-xl uai-watercolor-input text-sm text-[#FFF5FC] uai-text-shadow placeholder:text-[#9E96B8]"
               />
               <button
                 type="submit"
                 disabled={busy || !input.trim()}
                 title={isPulseMode ? 'Pulse Format text' : 'Send message'}
                 aria-label={isPulseMode ? 'Pulse Format text' : 'Send message'}
-                className="h-11 px-5 rounded-xl uai-btn-primary disabled:opacity-45 text-xs font-semibold flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap"
+                className="h-11 px-5 rounded-xl uai-btn-primary uai-text-shadow disabled:opacity-45 text-xs font-semibold flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap"
               >
                 {isPulseMode ? (
                   <>

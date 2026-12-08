@@ -6,6 +6,7 @@ import {
   Captions,
   ChevronDown,
   ChevronUp,
+  Ear,
   Image as ImageIcon,
   Layers,
   Loader2,
@@ -25,6 +26,7 @@ import type {
   VoiceSessionStatus,
 } from '../types/eon';
 import type { CosmicEventType } from '../engine/cosmos/cosmicEventDirector';
+import type { WakeWordStatus } from '../services/alwaysOnWakeWord';
 import { VisualModeBar } from './VisualModeBar';
 
 export type DockPopoverId = 'none' | 'music' | 'modes';
@@ -48,6 +50,8 @@ interface BottomControlDockProps {
   voiceMuted: boolean;
   isEonSpeaking: boolean;
   liveTranscriptEnabled: boolean;
+  alwaysOnHearing: boolean;
+  wakeWordStatus: WakeWordStatus;
   chatOpen: boolean;
   voiceDialogueSlot?: React.ReactNode;
   avatarScreenPosRef?: React.MutableRefObject<AvatarScreenPosition>;
@@ -59,6 +63,7 @@ interface BottomControlDockProps {
   onToggleVoice: () => void;
   onToggleVoiceMute: () => void;
   onToggleLiveTranscript: () => void;
+  onToggleAlwaysOnHearing: () => void;
   onTriggerVoiceDemo: () => void;
   onToggleMotionBlur: () => void;
   onSelectBackdropScene: (scene: BackdropSceneId) => void;
@@ -97,6 +102,8 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
   voiceMuted,
   isEonSpeaking,
   liveTranscriptEnabled,
+  alwaysOnHearing,
+  wakeWordStatus,
   chatOpen,
   voiceDialogueSlot,
   avatarScreenPosRef,
@@ -108,6 +115,7 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
   onToggleVoice,
   onToggleVoiceMute,
   onToggleLiveTranscript,
+  onToggleAlwaysOnHearing,
   onTriggerVoiceDemo,
   onToggleMotionBlur,
   onSelectBackdropScene,
@@ -338,8 +346,8 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
                 <div
                   className={`flex flex-col items-center justify-center gap-1.5 rounded-full px-4 py-3 text-center transition-all duration-150 ${
                     magneticLocked
-                      ? 'bg-[#0C0918]/88 border border-[#67E8F9]/75 text-[#FFF5FC] scale-105'
-                      : 'bg-[#080612]/72 border border-[#E879F9]/35 text-[#E5E0F5]'
+                      ? 'bg-[radial-gradient(ellipse_at_50%_50%,rgba(34,211,238,0.28)_0%,rgba(12,9,24,0.82)_76%)] text-[#FFF5FC] scale-105 shadow-[0_8px_28px_rgba(34,211,238,0.3)]'
+                      : 'bg-[radial-gradient(ellipse_at_50%_50%,rgba(217,70,239,0.22)_0%,rgba(8,6,18,0.68)_78%)] text-[#E5E0F5] shadow-[0_6px_22px_rgba(0,0,0,0.45)]'
                   }`}
                 >
                   <MessageSquare
@@ -347,7 +355,11 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
                       magneticLocked ? 'text-[#67E8F9]' : 'text-[#E879F9]'
                     }`}
                   />
-                  <span className="font-mono text-[10px] font-semibold tracking-[0.16em] uppercase whitespace-nowrap">
+                  <span
+                    className={`font-mono text-[10px] font-semibold tracking-[0.16em] uppercase whitespace-nowrap ${
+                      magneticLocked ? 'uai-text-shadow-cyan' : 'uai-text-shadow'
+                    }`}
+                  >
                     {magneticLocked ? 'Release for Chat' : 'Drop on EON'}
                   </span>
                 </div>
@@ -384,15 +396,15 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
               onClick={onToggleChat}
               aria-label="Open AI Chat"
               title="Open AI Chat"
-              className={`h-[52px] w-[52px] sm:h-16 sm:w-16 rounded-full border flex items-center justify-center shadow-2xl transition-all duration-200 active:scale-95 touch-manipulation select-none ${
+              className={`h-[52px] w-[52px] sm:h-16 sm:w-16 rounded-full flex items-center justify-center transition-all duration-200 active:scale-95 touch-manipulation select-none ${
                 chatOpen
-                  ? 'uai-btn-primary'
-                  : 'bg-[rgba(14,14,22,0.9)] border-[rgba(217,70,239,0.3)] text-[#F5F3FF] hover:border-[#E879F9] hover:text-[#E879F9] hover:shadow-[0_0_24px_rgba(217,70,239,0.34)]'
+                  ? 'uai-btn-primary shadow-[0_0_30px_rgba(217,70,239,0.48)]'
+                  : 'uai-panel text-[#F5F3FF] hover:text-[#F0ABFC] hover:shadow-[0_0_26px_rgba(217,70,239,0.36)]'
               }`}
             >
-              <MessageCircle className="w-6 h-6 sm:w-7 sm:h-7" />
+              <MessageCircle className="w-6 h-6 sm:w-7 sm:h-7 drop-shadow-[0_2px_8px_rgba(0,0,0,0.75)]" />
             </button>
-            <span className="font-mono text-[10px] sm:text-[11px] tracking-[0.14em] sm:tracking-[0.16em] uppercase text-[#D8D2EC] leading-none">
+            <span className="font-mono text-[10px] sm:text-[11px] tracking-[0.14em] sm:tracking-[0.16em] uppercase text-[#E5DFF8] uai-text-shadow leading-none">
               Chat
             </span>
           </div>
@@ -477,18 +489,20 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
                 )}
               </motion.button>
             </div>
-            <span className="font-mono text-[10.5px] sm:text-[11px] font-semibold tracking-[0.16em] sm:tracking-[0.18em] uppercase text-[#E879F9] leading-none whitespace-nowrap">
+            <span className="font-mono text-[10.5px] sm:text-[11px] font-semibold tracking-[0.16em] sm:tracking-[0.18em] uppercase text-[#F0ABFC] uai-text-shadow-active leading-none whitespace-nowrap">
               {magneticLocked
                 ? 'Snap Chat'
                 : isDraggingMic
                   ? 'Drag to EON'
                   : isVoiceConnecting
-                    ? 'Syncing'
+                    ? 'Waking AEON'
                     : isMicActivelyListening
                       ? 'Listening'
                       : isVoiceLive
                         ? 'End Talk'
-                        : 'Talk'}
+                        : alwaysOnHearing && wakeWordStatus === 'listening'
+                          ? 'Say "AEON"'
+                          : 'Talk'}
             </span>
           </div>
 
@@ -518,34 +532,34 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
                       : 'Mute Mic'
                     : 'Hear EON Speak'
                 }
-                className={`relative h-[52px] w-[52px] sm:h-16 sm:w-16 rounded-full border flex items-center justify-center shadow-2xl transition-all duration-200 active:scale-95 touch-manipulation select-none ${
+                className={`relative h-[52px] w-[52px] sm:h-16 sm:w-16 rounded-full flex items-center justify-center transition-all duration-200 active:scale-95 touch-manipulation select-none ${
                   isVoiceLive && voiceMuted
-                    ? 'bg-[#F43F5E]/22 border-[#F43F5E] text-[#FDA4AF]'
+                    ? 'bg-[radial-gradient(ellipse_at_50%_40%,rgba(244,63,94,0.34)_0%,rgba(16,8,18,0.82)_78%)] text-[#FDA4AF] shadow-[0_0_24px_rgba(244,63,94,0.36)]'
                     : isMicActivelyListening
-                      ? 'bg-[rgba(34,14,46,0.92)] border-[#F472B6] text-[#FBCFE8] shadow-[0_0_24px_rgba(244,114,182,0.44)]'
+                      ? 'bg-[radial-gradient(ellipse_at_50%_40%,rgba(244,114,182,0.36)_0%,rgba(24,10,36,0.84)_78%)] text-[#FBCFE8] shadow-[0_0_26px_rgba(244,114,182,0.46)]'
                       : isEonSpeaking
-                        ? 'bg-[#A855F7]/26 border-[#E879F9] text-[#E879F9] shadow-[0_0_24px_rgba(232,121,249,0.42)]'
-                        : 'bg-[rgba(14,14,22,0.9)] border-[rgba(217,70,239,0.3)] text-[#F5F3FF] hover:border-[#E879F9] hover:text-[#E879F9] hover:shadow-[0_0_24px_rgba(217,70,239,0.34)]'
+                        ? 'bg-[radial-gradient(ellipse_at_50%_40%,rgba(217,70,239,0.36)_0%,rgba(18,10,32,0.84)_78%)] text-[#F0ABFC] shadow-[0_0_26px_rgba(232,121,249,0.44)]'
+                        : 'uai-panel text-[#F5F3FF] hover:text-[#F0ABFC] hover:shadow-[0_0_26px_rgba(217,70,239,0.36)]'
                 }`}
               >
                 {isVoiceLive ? (
                   voiceMuted ? (
-                    <MicOff className="w-6 h-6 sm:w-7 sm:h-7" />
+                    <MicOff className="w-6 h-6 sm:w-7 sm:h-7 drop-shadow-[0_2px_8px_rgba(0,0,0,0.75)]" />
                   ) : (
                     <Mic
                       className={`w-6 h-6 sm:w-7 sm:h-7 ${
                         isMicActivelyListening
-                          ? 'text-[#F9A8D4] uai-mic-icon-breath drop-shadow-[0_0_8px_rgba(244,114,182,0.75)]'
-                          : 'text-[#E879F9]'
+                          ? 'text-[#F9A8D4] uai-mic-icon-breath drop-shadow-[0_0_10px_rgba(244,114,182,0.8)]'
+                          : 'text-[#E879F9] drop-shadow-[0_2px_8px_rgba(0,0,0,0.75)]'
                       }`}
                     />
                   )
                 ) : (
-                  <Volume2 className="w-6 h-6 sm:w-7 sm:h-7" />
+                  <Volume2 className="w-6 h-6 sm:w-7 sm:h-7 drop-shadow-[0_2px_8px_rgba(0,0,0,0.75)]" />
                 )}
               </button>
             </div>
-            <span className="font-mono text-[10px] sm:text-[11px] tracking-[0.14em] sm:tracking-[0.16em] uppercase text-[#D8D2EC] leading-none whitespace-nowrap">
+            <span className="font-mono text-[10px] sm:text-[11px] tracking-[0.14em] sm:tracking-[0.16em] uppercase text-[#E5DFF8] uai-text-shadow leading-none whitespace-nowrap">
               {isVoiceLive ? (voiceMuted ? 'Unmute' : 'Mute') : 'Voice'}
             </span>
           </div>
@@ -560,22 +574,22 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 8, scale: 0.98 }}
               transition={{ type: 'spring', stiffness: 400, damping: 32 }}
-              className="pointer-events-auto mb-1.5 w-full max-w-[700px] rounded-xl uai-panel-strong px-3 sm:px-3.5 py-2 sm:py-2.5 space-y-2"
+              className="pointer-events-auto mb-1.5 w-full max-w-[700px] rounded-2xl uai-panel-strong px-3.5 sm:px-4 py-2.5 space-y-2"
             >
               {/* Relocated EON Core & Nebula Node Inspection Guide inside Lower Box */}
-              <div className="flex items-center justify-between gap-2 pb-1.5 sm:pb-2 border-b border-white/8 text-[11px] min-w-0">
-                <span className="font-mono text-[10px] tracking-[0.16em] uppercase text-[#E879F9] shrink-0">
+              <div className="flex items-center justify-between gap-2 pb-1 text-[11px] min-w-0">
+                <span className="font-mono text-[10px] tracking-[0.16em] uppercase text-[#F0ABFC] uai-text-shadow-active shrink-0">
                   {isVoiceLive ? 'Vocal Flow Active' : 'EON Core'}
                 </span>
-                <span className="text-[#C7C3D8] truncate text-right">
+                <span className="text-[#D4CEE8] uai-text-shadow truncate text-right">
                   Drag Mic to EON for Archive · Scroll to tilt Earth
                 </span>
               </div>
 
               <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-1.5 sm:gap-2">
-                {/* Background Switcher with Shared-Element layoutId Highlight */}
-                <div className="flex items-center gap-1 bg-[#060609]/80 p-1 rounded-lg border border-white/8 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-                  <span className="inline-flex items-center gap-1 font-mono text-[10px] tracking-[0.14em] uppercase text-[#C7C3D8] px-1.5 shrink-0">
+                {/* Background Switcher with Shared-Element layoutId Watercolor Bloom */}
+                <div className="flex items-center gap-1 bg-[radial-gradient(ellipse_at_50%_50%,rgba(168,85,247,0.09)_0%,rgba(6,6,9,0.52)_100%)] p-1 rounded-full overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                  <span className="inline-flex items-center gap-1 font-mono text-[10px] tracking-[0.14em] uppercase text-[#D4CEE8] uai-text-shadow px-2 shrink-0">
                     <ImageIcon className="w-3.5 h-3.5 text-[#D946EF]" />
                     Scene
                   </span>
@@ -586,8 +600,10 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
                         key={b.id}
                         type="button"
                         onClick={() => onSelectBackdropScene(b.id)}
-                        className={`relative min-h-[32px] sm:min-h-0 px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 touch-manipulation ${
-                          active ? 'text-[#F5F3FF]' : 'text-[#B8B0CE] hover:text-[#E879F9]'
+                        className={`relative min-h-[32px] sm:min-h-0 px-2.5 py-1 text-xs font-medium rounded-full transition-colors whitespace-nowrap shrink-0 touch-manipulation ${
+                          active
+                            ? 'text-[#FFF5FC] uai-text-shadow-active'
+                            : 'text-[#C4BDD9] uai-text-shadow hover:text-[#F0ABFC]'
                         }`}
                       >
                         {active && (
@@ -595,7 +611,7 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
                             layoutId="dock-scene-highlight"
                             transition={{ type: 'spring', stiffness: 460, damping: 34 }}
                             aria-hidden="true"
-                            className="absolute inset-0 rounded-md bg-gradient-to-r from-[#A855F7]/30 to-[#D946EF]/30 border border-[#E879F9]/50"
+                            className="absolute inset-0 rounded-full uai-watercolor-tab-active"
                           />
                         )}
                         <span className="relative z-10">{b.label}</span>
@@ -604,9 +620,9 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
                   })}
                 </div>
 
-                {/* Camera & Motion Controls with Shared-Element layoutId View Highlight */}
-                <div className="flex items-center gap-1 bg-[#060609]/80 p-1 rounded-lg border border-white/8 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-                  <span className="inline-flex items-center gap-1 font-mono text-[10px] tracking-[0.14em] uppercase text-[#C7C3D8] px-1.5 shrink-0">
+                {/* Camera & Motion Controls with Shared-Element layoutId Watercolor View Highlight */}
+                <div className="flex items-center gap-1 bg-[radial-gradient(ellipse_at_50%_50%,rgba(217,70,239,0.08)_0%,rgba(6,6,9,0.52)_100%)] p-1 rounded-full overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                  <span className="inline-flex items-center gap-1 font-mono text-[10px] tracking-[0.14em] uppercase text-[#D4CEE8] uai-text-shadow px-2 shrink-0">
                     <Camera className="w-3.5 h-3.5 text-[#A855F7]" />
                     View
                   </span>
@@ -617,8 +633,10 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
                         key={c.id}
                         type="button"
                         onClick={() => onPatchPreset({ cameraPreset: c.id })}
-                        className={`relative min-h-[32px] sm:min-h-0 px-2.5 sm:px-2 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 touch-manipulation ${
-                          active ? 'text-[#F5F3FF]' : 'text-[#B8B0CE] hover:text-[#E879F9]'
+                        className={`relative min-h-[32px] sm:min-h-0 px-2.5 sm:px-2 py-1 text-xs font-medium rounded-full transition-colors whitespace-nowrap shrink-0 touch-manipulation ${
+                          active
+                            ? 'text-[#FFF5FC] uai-text-shadow-active'
+                            : 'text-[#C4BDD9] uai-text-shadow hover:text-[#F0ABFC]'
                         }`}
                       >
                         {active && (
@@ -626,7 +644,7 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
                             layoutId="dock-view-highlight"
                             transition={{ type: 'spring', stiffness: 460, damping: 34 }}
                             aria-hidden="true"
-                            className="absolute inset-0 rounded-md bg-[#A855F7]/30 border border-[#E879F9]/45"
+                            className="absolute inset-0 rounded-full uai-watercolor-tab-active"
                           />
                         )}
                         <span className="relative z-10">{c.label}</span>
@@ -637,10 +655,10 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
                     type="button"
                     onClick={onToggleIdleOrbit}
                     title="Slowly rotate camera around EON"
-                    className={`min-h-[32px] sm:min-h-0 px-2.5 sm:px-2 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 touch-manipulation ${
+                    className={`min-h-[32px] sm:min-h-0 px-2.5 sm:px-2 py-1 text-xs font-medium rounded-full transition-colors whitespace-nowrap shrink-0 touch-manipulation ${
                       idleOrbit
-                        ? 'bg-[#D946EF]/25 text-[#E879F9] border border-[#E879F9]/45'
-                        : 'text-[#B8B0CE] hover:text-[#E879F9] border border-transparent'
+                        ? 'uai-watercolor-tab-active text-[#FFF5FC] uai-text-shadow-active'
+                        : 'text-[#C4BDD9] uai-text-shadow hover:text-[#F0ABFC]'
                     }`}
                   >
                     Orbit
@@ -649,10 +667,10 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
                     type="button"
                     onClick={onToggleMotionBlur}
                     title="Toggle smooth camera motion blur"
-                    className={`min-h-[32px] sm:min-h-0 px-2.5 sm:px-2 py-1 text-xs font-medium rounded-md flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 touch-manipulation ${
+                    className={`min-h-[32px] sm:min-h-0 px-2.5 sm:px-2 py-1 text-xs font-medium rounded-full flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 touch-manipulation ${
                       motionBlurEnabled
-                        ? 'bg-[#D946EF]/25 text-[#E879F9] border border-[#E879F9]/45'
-                        : 'text-[#B8B0CE] hover:text-[#E879F9] border border-transparent'
+                        ? 'uai-watercolor-tab-active text-[#FFF5FC] uai-text-shadow-active'
+                        : 'text-[#C4BDD9] uai-text-shadow hover:text-[#F0ABFC]'
                     }`}
                   >
                     <Wind className="w-3 h-3" />
@@ -663,7 +681,7 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
                     onClick={onResetCamera}
                     title="Reset view to front center"
                     aria-label="Reset Camera View"
-                    className="min-h-[32px] sm:min-h-0 px-2.5 sm:px-2 py-1 rounded-md text-xs text-[#B8B0CE] hover:text-[#E879F9] flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 touch-manipulation"
+                    className="min-h-[32px] sm:min-h-0 px-2.5 sm:px-2 py-1 rounded-full text-xs text-[#C4BDD9] uai-text-shadow hover:text-[#F0ABFC] flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 touch-manipulation"
                   >
                     <RotateCcw className="w-3.5 h-3.5" />
                     Reset
@@ -674,16 +692,64 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
           )}
         </AnimatePresence>
 
-        {/* Extreme Lower-Middle Compact Controls, Live Transcription & Visual Modes Trigger Row */}
-        <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-1.5">
+        {/* Extreme Lower-Middle Compact Always-On Hearing, Visual Modes, Live Transcription & Controls Row */}
+        <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-2">
+          <button
+            type="button"
+            onClick={onToggleAlwaysOnHearing}
+            aria-pressed={alwaysOnHearing}
+            title={
+              wakeWordStatus === 'listening'
+                ? 'Always-On Hearing active — say "AEON" anytime to start a spoken conversation'
+                : wakeWordStatus === 'needs_gesture' || wakeWordStatus === 'permission_denied'
+                  ? 'Tap to arm Always-On "AEON" Hearing'
+                  : alwaysOnHearing
+                    ? 'Always-On Hearing enabled (pauses automatically while talking)'
+                    : 'Enable Always-On Hearing so saying "AEON" wakes the assistant'
+            }
+            className={`min-h-[32px] md:min-h-0 px-3.5 py-1 rounded-full font-mono text-[10px] tracking-[0.15em] uppercase flex items-center gap-1.5 transition-all whitespace-nowrap shrink-0 touch-manipulation ${
+              wakeWordStatus === 'waking' || (isVoiceLive && alwaysOnHearing)
+                ? 'uai-btn-primary uai-text-shadow-active'
+                : alwaysOnHearing && wakeWordStatus === 'listening'
+                  ? 'bg-[radial-gradient(ellipse_at_50%_50%,rgba(34,211,238,0.32)_0%,rgba(168,85,247,0.16)_65%,transparent_100%)] text-[#CFFAFE] uai-text-shadow-cyan hover:text-white'
+                  : alwaysOnHearing &&
+                      (wakeWordStatus === 'needs_gesture' || wakeWordStatus === 'permission_denied')
+                    ? 'bg-[radial-gradient(ellipse_at_50%_50%,rgba(244,114,182,0.28)_0%,rgba(168,85,247,0.14)_68%,transparent_100%)] text-[#FBCFE8] uai-text-shadow hover:text-white'
+                    : 'uai-watercolor-chip text-[#C7C0DD] uai-text-shadow hover:text-[#F5D0FE]'
+            }`}
+          >
+            {alwaysOnHearing && wakeWordStatus === 'listening' && (
+              <span
+                aria-hidden="true"
+                className="w-1.5 h-1.5 rounded-full bg-[#22D3EE] shadow-[0_0_8px_#22D3EE] animate-pulse shrink-0"
+              />
+            )}
+            <Ear className="w-3.5 h-3.5 shrink-0" />
+            <span>
+              {!alwaysOnHearing
+                ? 'Hear Off'
+                : wakeWordStatus === 'waking'
+                  ? 'Waking AEON'
+                  : isVoiceLive
+                    ? 'AEON Live'
+                    : wakeWordStatus === 'listening'
+                      ? 'Say "AEON"'
+                      : wakeWordStatus === 'needs_gesture' || wakeWordStatus === 'permission_denied'
+                        ? 'Arm "AEON"'
+                        : wakeWordStatus === 'unsupported'
+                          ? 'Ear N/A'
+                          : 'AEON Ready'}
+            </span>
+          </button>
+
           <button
             type="button"
             onClick={() => onChangePopover(activePopover === 'modes' ? 'none' : 'modes')}
             aria-expanded={activePopover === 'modes'}
-            className={`min-h-[34px] md:min-h-0 px-3.5 py-1 rounded-t-lg rounded-b-md font-mono text-[10px] tracking-[0.16em] uppercase flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 touch-manipulation ${
+            className={`min-h-[32px] md:min-h-0 px-3.5 py-1 rounded-full font-mono text-[10px] tracking-[0.16em] uppercase flex items-center gap-1.5 transition-all whitespace-nowrap shrink-0 touch-manipulation ${
               activePopover === 'modes'
-                ? 'uai-btn-primary'
-                : 'uai-panel text-[#E5E0F5] hover:border-[#E879F9] hover:text-[#E879F9]'
+                ? 'uai-btn-primary uai-text-shadow-active'
+                : 'uai-watercolor-chip text-[#EDE8FA] uai-text-shadow hover:text-[#F5D0FE]'
             }`}
           >
             <Layers className="w-3.5 h-3.5" />
@@ -704,12 +770,12 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
                 ? 'Real-time voice transcription is on — click to hide what EON hears'
                 : 'Show real-time transcription of what EON hears'
             }
-            className={`min-h-[34px] md:min-h-0 px-3.5 py-1 rounded-t-lg rounded-b-md font-mono text-[10px] tracking-[0.16em] uppercase flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 touch-manipulation ${
+            className={`min-h-[32px] md:min-h-0 px-3.5 py-1 rounded-full font-mono text-[10px] tracking-[0.16em] uppercase flex items-center gap-1.5 transition-all whitespace-nowrap shrink-0 touch-manipulation ${
               liveTranscriptEnabled && isVoiceLive
-                ? 'uai-btn-primary'
+                ? 'uai-btn-primary uai-text-shadow-active'
                 : liveTranscriptEnabled
-                  ? 'uai-panel border-[rgba(103,232,249,0.45)] text-[#CFFAFE] hover:border-[#67E8F9] hover:text-white'
-                  : 'uai-panel text-[#B8B0CE] hover:border-[#E879F9] hover:text-[#E879F9]'
+                  ? 'bg-[radial-gradient(ellipse_at_50%_50%,rgba(34,211,238,0.28)_0%,rgba(168,85,247,0.14)_65%,transparent_100%)] text-[#CFFAFE] uai-text-shadow-cyan hover:text-white'
+                  : 'uai-watercolor-chip text-[#C7C0DD] uai-text-shadow hover:text-[#F5D0FE]'
             }`}
           >
             <Captions className="w-3.5 h-3.5 shrink-0" />
@@ -720,7 +786,11 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
             type="button"
             onClick={onToggleCollapse}
             aria-expanded={!collapsed}
-            className="min-h-[34px] md:min-h-0 px-4 sm:px-3.5 py-1 rounded-t-lg rounded-b-md uai-panel font-mono text-[10px] tracking-[0.16em] uppercase text-[#C7C3D8] hover:border-[#E879F9] hover:text-[#E879F9] flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 touch-manipulation"
+            className={`min-h-[32px] md:min-h-0 px-4 sm:px-3.5 py-1 rounded-full font-mono text-[10px] tracking-[0.16em] uppercase flex items-center gap-1.5 transition-all whitespace-nowrap shrink-0 touch-manipulation ${
+              !collapsed
+                ? 'uai-watercolor-tab-active text-[#FFF5FC] uai-text-shadow-active'
+                : 'uai-watercolor-chip text-[#D4CEE8] uai-text-shadow hover:text-[#F5D0FE]'
+            }`}
           >
             {collapsed ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
             {collapsed ? 'Controls' : 'Hide Controls'}

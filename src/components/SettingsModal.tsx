@@ -14,10 +14,12 @@ import {
   Bell,
   Smartphone,
   Database,
+  Ear,
 } from 'lucide-react';
 import type {
   AmbientTrackId,
   AvatarMorphSyncInfo,
+  ConversationToneMode,
   EonSettings,
   EonVoiceName,
   GraphicsTier,
@@ -60,6 +62,13 @@ const GRAPHICS_TIERS: Array<{ id: GraphicsTier; label: string }> = [
   { id: 'high', label: 'High (12k)' },
   { id: 'balanced', label: 'Balanced (8k)' },
   { id: 'low', label: 'Low (4k)' },
+];
+
+const TONE_OPTIONS: Array<{ id: ConversationToneMode; label: string; desc: string }> = [
+  { id: 'adaptive', label: 'Auto Situational', desc: 'Funny, Gen-Z, or serious based on context' },
+  { id: 'funny', label: 'Funny & Witty', desc: 'Playful banter & sharp comedic timing' },
+  { id: 'genz', label: 'Gen-Z Vibe', desc: 'Chill modern energy, zero cringe' },
+  { id: 'serious', label: 'Serious & Focused', desc: 'Direct, calm, executive precision' },
 ];
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
@@ -240,6 +249,64 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </option>
                 ))}
               </select>
+            </div>
+
+            {/* Always-On Hearing ("AEON" Wake Word) */}
+            <div className="rounded-xl bg-[radial-gradient(ellipse_at_0%_50%,rgba(34,211,238,0.14)_0%,rgba(11,11,17,0.85)_72%)] px-3.5 py-3 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-[#F5F3FF]">
+                  <Ear className="h-3.5 w-3.5 text-[#67E8F9]" />
+                  <span>Always-On Hearing (&ldquo;AEON&rdquo; Wake Word)</span>
+                </div>
+                <p className="mt-0.5 text-[11px] text-[#C7C3D8]">
+                  Stays ready in standby and speaks back as soon as you say &ldquo;AEON&rdquo;.
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={settings.alwaysOnHearing}
+                onClick={() => onUpdateSettings({ alwaysOnHearing: !settings.alwaysOnHearing })}
+                className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${
+                  settings.alwaysOnHearing ? 'bg-[#22D3EE]' : 'bg-white/15'
+                }`}
+              >
+                <span
+                  className={`block h-5 w-5 rounded-full bg-white shadow transition-transform ${
+                    settings.alwaysOnHearing ? 'translate-x-[22px]' : 'translate-x-0.5'
+                  }`}
+                />
+              </button>
+            </div>
+
+            {/* Situational Personality & Tone */}
+            <div className="space-y-2 pt-1">
+              <div className="flex items-center justify-between text-xs text-[#C7C3D8]">
+                <span>Conversation Personality</span>
+                <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-[#67E8F9]">
+                  Zero-Hallucination Active
+                </span>
+              </div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {TONE_OPTIONS.map((t) => {
+                  const selected = (settings.conversationTone || 'adaptive') === t.id;
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => onUpdateSettings({ conversationTone: t.id })}
+                      className={`rounded-xl px-3 py-2 text-left transition ${
+                        selected
+                          ? 'uai-watercolor-tab-active text-white'
+                          : 'bg-[#0B0B11]/85 text-[#E4DFF2] hover:bg-[#191229]'
+                      }`}
+                    >
+                      <div className="text-xs font-semibold">{t.label}</div>
+                      <div className="mt-0.5 text-[11px] text-[#C7C3D8]">{t.desc}</div>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </section>
 

@@ -12,11 +12,15 @@ import type {
   GroundingMapPlace,
   GroundingWebSource,
   PendingWorkspaceMutation,
+  PrivacySettings,
 } from '../types/eon';
+import { buildPrivacyRequestHeaders } from '../services/privateVault';
 import { ExploreCompassEmblem } from './StudioEmblems';
 
 interface ExplorePanelProps {
   googleConnected: boolean;
+  privacySettings?: PrivacySettings;
+  onOpenPrivacyShield?: () => void;
   onStageMutation: (mutation: Omit<PendingWorkspaceMutation, 'id'>) => void;
   onClose: () => void;
 }
@@ -44,6 +48,8 @@ function isSafeExternalHref(uri: string): boolean {
 
 export const ExplorePanel: React.FC<ExplorePanelProps> = ({
   googleConnected,
+  privacySettings,
+  onOpenPrivacyShield,
   onStageMutation,
   onClose,
 }) => {
@@ -57,7 +63,15 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
   const [coords, setCoords] = useState<{ latitude: number; longitude: number } | null>(null);
   const [locating, setLocating] = useState(false);
 
+  const searchBlockedByPrivacy = Boolean(
+    privacySettings &&
+      (privacySettings.posture === 'airgapped_local' || !privacySettings.allowWebSearchAndMaps)
+  );
+
   const requestLocation = (): Promise<{ latitude: number; longitude: number } | null> => {
+    if (privacySettings && !privacySettings.allowLocationCapture) {
+      return Promise.resolve(null);
+    }
     return new Promise((resolve) => {
       if (!navigator.geolocation) {
         resolve(null);
@@ -88,16 +102,29 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
     const targetMode = overrideMode ?? mode;
     if (!targetQuery || loading) return;
 
+    if (searchBlockedByPrivacy) {
+      setError(
+        'Blocked by Private JARVIS Shield: External Web Search & Maps are turned off so your queries never leave your private space. Open Privacy Shield to enable them when needed.'
+      );
+      onOpenPrivacyShield?.();
+      return;
+    }
+
     setQuery(targetQuery);
     setMode(targetMode);
     setLoading(true);
     setError(null);
 
+    const privacyHeaders = privacySettings ? buildPrivacyRequestHeaders(privacySettings) : {};
+
     try {
       if (targetMode === 'search') {
         const resp = await fetch('/api/search', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            ...privacyHeaders,
+          },
           body: JSON.stringify({ query: targetQuery }),
         });
         const data = (await resp.json()) as {
@@ -113,7 +140,10 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
         const loc = coords || (await requestLocation());
         const resp = await fetch('/api/maps', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            ...privacyHeaders,
+          },
           body: JSON.stringify({
             query: targetQuery,
             latitude: loc?.latitude,

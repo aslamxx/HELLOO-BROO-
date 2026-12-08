@@ -71,28 +71,121 @@
   -webkit-mask-image: radial-gradient(ellipse 72% 72% at 50% 50%, rgba(0, 0, 0, 0.1) 0%, rgba(0, 0, 0, 0.85) 100%);
 }
 
-/* Cohesive Pinkish-Orchid Obsidian Header Surface */
+/* Seamless Watercolor-Wash Header Surface — melts smoothly into the obsidian cosmos with zero dividing lines */
 .uai-header-surface {
   background:
-    radial-gradient(54% 190% at 50% 0%, rgba(236, 72, 153, 0.28) 0%, rgba(217, 70, 239, 0.14) 46%, rgba(17, 10, 26, 0) 80%),
-    radial-gradient(36% 160% at 10% 50%, rgba(217, 70, 239, 0.24) 0%, rgba(76, 29, 149, 0) 74%),
-    radial-gradient(34% 160% at 90% 50%, rgba(244, 114, 182, 0.22) 0%, rgba(112, 26, 117, 0) 74%),
-    linear-gradient(90deg, rgba(16, 9, 24, 0.96) 0%, rgba(32, 12, 42, 0.94) 34%, rgba(40, 14, 48, 0.94) 66%, rgba(16, 9, 24, 0.96) 100%);
-  box-shadow:
-    0 8px 34px rgba(217, 70, 239, 0.18),
-    inset 0 1px 0 rgba(249, 168, 212, 0.14);
+    radial-gradient(48% 180% at 50% -15%, rgba(236, 72, 153, 0.22) 0%, rgba(168, 85, 247, 0.11) 44%, rgba(6, 6, 9, 0) 80%),
+    radial-gradient(34% 170% at 10% 10%, rgba(168, 85, 247, 0.2) 0%, rgba(76, 29, 149, 0.06) 52%, rgba(6, 6, 9, 0) 82%),
+    radial-gradient(32% 170% at 90% 10%, rgba(217, 70, 239, 0.18) 0%, rgba(56, 189, 248, 0.06) 54%, rgba(6, 6, 9, 0) 82%),
+    linear-gradient(
+      180deg,
+      rgba(8, 6, 15, 0.84) 0%,
+      rgba(12, 8, 22, 0.56) 58%,
+      rgba(8, 6, 14, 0.18) 88%,
+      rgba(6, 6, 9, 0) 100%
+    );
 }
 
-.uai-header-hairline {
-  background: linear-gradient(
-    90deg,
-    rgba(168, 85, 247, 0.16) 0%,
-    rgba(244, 114, 182, 0.62) 28%,
-    rgba(232, 121, 249, 0.82) 50%,
-    rgba(244, 114, 182, 0.62) 72%,
-    rgba(168, 85, 247, 0.16) 100%
+.uai-header-surface::after {
+  content: "";
+  pointer-events: none;
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 100%;
+  height: 30px;
+  background:
+    radial-gradient(60% 100% at 50% 0%, rgba(168, 85, 247, 0.09) 0%, rgba(6, 6, 9, 0) 78%),
+    linear-gradient(180deg, rgba(8, 6, 14, 0.16) 0%, rgba(6, 6, 9, 0) 100%);
+}
+
+/* Crisp layered text shadows for high legibility over translucent watercolor overlays */
+.uai-text-shadow {
+  text-shadow:
+    0 1px 3px rgba(4, 3, 10, 0.94),
+    0 2px 12px rgba(6, 6, 9, 0.78);
+}
+
+.uai-text-shadow-display {
+  text-shadow:
+    0 2px 6px rgba(4, 3, 10, 0.96),
+    0 4px 18px rgba(6, 6, 9, 0.82),
+    0 0 22px rgba(217, 70, 239, 0.32);
+}
+
+.uai-text-shadow-active {
+  text-shadow:
+    0 1px 4px rgba(4, 3, 10, 0.95),
+    0 0 14px rgba(244, 114, 182, 0.65);
+}
+
+.uai-text-shadow-cyan {
+  text-shadow:
+    0 1px 4px rgba(4, 3, 10, 0.95),
+    0 0 14px rgba(103, 232, 249, 0.45);
+}
+
+/* Soft watercolor pill-free active tab mist & subtle button washes */
+.uai-watercolor-tab-active {
+  background: radial-gradient(
+    75% 110% at 50% 55%,
+    rgba(236, 72, 153, 0.28) 0%,
+    rgba(168, 85, 247, 0.15) 52%,
+    rgba(6, 6, 9, 0) 100%
   );
-  box-shadow: 0 0 14px rgba(236, 72, 153, 0.45);
+}
+
+.uai-watercolor-chip {
+  background: radial-gradient(
+    110% 130% at 50% 0%,
+    rgba(217, 70, 239, 0.16) 0%,
+    rgba(24, 14, 38, 0.36) 62%,
+    rgba(10, 8, 18, 0.22) 100%
+  );
+  box-shadow: 0 4px 18px rgba(4, 3, 10, 0.36);
+}
+
+.uai-watercolor-chip:hover {
+  background: radial-gradient(
+    110% 130% at 50% 0%,
+    rgba(236, 72, 153, 0.28) 0%,
+    rgba(168, 85, 247, 0.18) 65%,
+    rgba(16, 10, 28, 0.35) 100%
+  );
+  box-shadow: 0 4px 22px rgba(217, 70, 239, 0.22);
+}
+
+/* Borderless watercolor-blended text input & composer field */
+.uai-watercolor-input {
+  background:
+    radial-gradient(85% 140% at 15% 0%, rgba(168, 85, 247, 0.14) 0%, rgba(6, 6, 9, 0) 70%),
+    radial-gradient(80% 140% at 88% 100%, rgba(236, 72, 153, 0.11) 0%, rgba(6, 6, 9, 0) 72%),
+    linear-gradient(135deg, rgba(19, 14, 30, 0.72) 0%, rgba(10, 8, 17, 0.82) 100%);
+  border: 1px solid transparent;
+  box-shadow:
+    inset 0 1px 12px rgba(4, 3, 10, 0.45),
+    0 6px 24px rgba(4, 3, 10, 0.35);
+  transition: background 200ms ease, box-shadow 200ms ease;
+}
+
+.uai-watercolor-input:focus {
+  outline: none;
+  box-shadow:
+    inset 0 0 22px rgba(168, 85, 247, 0.15),
+    0 0 26px rgba(217, 70, 239, 0.24),
+    0 6px 24px rgba(4, 3, 10, 0.48);
+}
+
+/* Dreamy watercolor-overlay live voice caption wash (zero borders, dissolves into stage) */
+.uai-watercolor-caption {
+  background:
+    radial-gradient(68% 130% at 50% 0%, rgba(217, 70, 239, 0.22) 0%, rgba(168, 85, 247, 0.08) 46%, rgba(6, 6, 9, 0) 80%),
+    radial-gradient(52% 110% at 14% 85%, rgba(56, 189, 248, 0.11) 0%, rgba(6, 6, 9, 0) 72%),
+    radial-gradient(52% 110% at 88% 85%, rgba(236, 72, 153, 0.14) 0%, rgba(6, 6, 9, 0) 72%),
+    linear-gradient(180deg, rgba(16, 11, 26, 0.68) 0%, rgba(9, 7, 16, 0.56) 65%, rgba(6, 6, 9, 0.36) 100%);
+  box-shadow:
+    0 20px 54px rgba(4, 3, 10, 0.52),
+    0 0 42px rgba(168, 85, 247, 0.14);
 }
 
 /* Ambient radial rose-pink & violet-magenta atmospheric glows for the landing stage */
@@ -293,66 +386,75 @@
   will-change: transform, opacity;
 }
 
-/* Elevated translucent charcoal UAI panel surface (no backdrop-blur over WebGL) */
+/* Watercolor-blended translucent obsidian overlay surfaces (zero hard borders, no backdrop-blur over WebGL) */
 .uai-panel {
-  background-color: rgba(17, 17, 24, 0.78);
-  border: 1px solid rgba(217, 70, 239, 0.22);
+  background:
+    radial-gradient(80% 130% at 20% 0%, rgba(168, 85, 247, 0.16) 0%, rgba(6, 6, 9, 0) 70%),
+    radial-gradient(70% 120% at 85% 100%, rgba(236, 72, 153, 0.12) 0%, rgba(6, 6, 9, 0) 72%),
+    linear-gradient(180deg, rgba(16, 12, 26, 0.64) 0%, rgba(9, 8, 16, 0.54) 100%);
+  border: 0;
   box-shadow:
-    0 20px 56px rgba(0, 0, 0, 0.72),
-    inset 0 1px 0 rgba(232, 121, 249, 0.08);
+    0 14px 40px rgba(4, 3, 10, 0.52),
+    0 0 28px rgba(168, 85, 247, 0.1);
 }
 
 .uai-panel-strong {
-  background-color: rgba(17, 17, 24, 0.92);
-  border: 1px solid rgba(217, 70, 239, 0.24);
+  background:
+    radial-gradient(72% 110% at 18% 0%, rgba(217, 70, 239, 0.18) 0%, rgba(168, 85, 247, 0.05) 48%, rgba(6, 6, 9, 0) 78%),
+    radial-gradient(64% 110% at 86% 95%, rgba(236, 72, 153, 0.14) 0%, rgba(56, 189, 248, 0.05) 52%, rgba(6, 6, 9, 0) 80%),
+    linear-gradient(180deg, rgba(17, 12, 28, 0.82) 0%, rgba(9, 8, 16, 0.76) 100%);
+  border: 0;
   box-shadow:
-    0 24px 64px rgba(0, 0, 0, 0.78),
-    inset 0 1px 0 rgba(232, 121, 249, 0.1);
+    0 22px 58px rgba(4, 3, 10, 0.68),
+    0 0 38px rgba(168, 85, 247, 0.14);
 }
 
-/* Obsidian Glass Spatial OS Surfaces — crisp 1px specular rose-violet top rim + dual-layer depth */
+/* Watercolor Obsidian Studio Surfaces — blended ambient washes without rigid box lines */
 .obsidian-studio {
   background:
-    radial-gradient(62% 38% at 14% 0%, rgba(217, 70, 239, 0.14) 0%, rgba(168, 85, 247, 0.04) 48%, rgba(6, 6, 9, 0) 78%),
-    radial-gradient(54% 34% at 88% 6%, rgba(244, 114, 182, 0.12) 0%, rgba(112, 26, 117, 0.04) 50%, rgba(6, 6, 9, 0) 78%),
-    linear-gradient(180deg, rgba(10, 9, 18, 0.97) 0%, rgba(6, 6, 9, 0.98) 100%);
+    radial-gradient(64% 40% at 14% 0%, rgba(217, 70, 239, 0.16) 0%, rgba(168, 85, 247, 0.05) 48%, rgba(6, 6, 9, 0) 78%),
+    radial-gradient(56% 36% at 88% 8%, rgba(244, 114, 182, 0.14) 0%, rgba(56, 189, 248, 0.04) 50%, rgba(6, 6, 9, 0) 78%),
+    radial-gradient(60% 42% at 50% 100%, rgba(168, 85, 247, 0.1) 0%, rgba(6, 6, 9, 0) 76%),
+    linear-gradient(180deg, rgba(9, 7, 16, 0.94) 0%, rgba(6, 6, 9, 0.97) 100%);
 }
 
 .obsidian-card {
   position: relative;
-  background: linear-gradient(180deg, rgba(22, 19, 34, 0.92) 0%, rgba(14, 13, 22, 0.94) 100%);
-  border: 1px solid rgba(217, 70, 239, 0.22);
+  background:
+    radial-gradient(75% 110% at 12% 0%, rgba(217, 70, 239, 0.14) 0%, rgba(6, 6, 9, 0) 68%),
+    radial-gradient(65% 100% at 90% 100%, rgba(168, 85, 247, 0.11) 0%, rgba(6, 6, 9, 0) 70%),
+    linear-gradient(180deg, rgba(20, 15, 32, 0.76) 0%, rgba(11, 9, 19, 0.82) 100%);
+  border: 0;
   box-shadow:
-    0 18px 44px rgba(0, 0, 0, 0.62),
-    0 2px 10px rgba(0, 0, 0, 0.44),
-    inset 0 1px 0 rgba(249, 168, 212, 0.18);
+    0 18px 46px rgba(4, 3, 10, 0.56),
+    0 0 32px rgba(168, 85, 247, 0.09);
 }
 
 .obsidian-card-subtle {
-  background: rgba(18, 16, 29, 0.74);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  box-shadow:
-    0 10px 26px rgba(0, 0, 0, 0.42),
-    inset 0 1px 0 rgba(244, 114, 182, 0.1);
+  background:
+    radial-gradient(80% 120% at 20% 0%, rgba(168, 85, 247, 0.1) 0%, rgba(6, 6, 9, 0) 70%),
+    linear-gradient(180deg, rgba(16, 13, 27, 0.58) 0%, rgba(10, 9, 18, 0.64) 100%);
+  border: 0;
+  box-shadow: 0 10px 28px rgba(4, 3, 10, 0.36);
 }
 
 .obsidian-specular-rim {
   background: linear-gradient(
     90deg,
     rgba(168, 85, 247, 0) 0%,
-    rgba(244, 114, 182, 0.55) 35%,
-    rgba(232, 121, 249, 0.78) 50%,
-    rgba(244, 114, 182, 0.55) 65%,
+    rgba(244, 114, 182, 0.28) 35%,
+    rgba(232, 121, 249, 0.42) 50%,
+    rgba(244, 114, 182, 0.28) 65%,
     rgba(168, 85, 247, 0) 100%
   );
 }
 
 .obsidian-mobile-dock {
-  background: linear-gradient(180deg, rgba(16, 11, 26, 0.96) 0%, rgba(8, 7, 14, 0.98) 100%);
-  border-top: 1px solid rgba(244, 114, 182, 0.28);
-  box-shadow:
-    0 -10px 30px rgba(0, 0, 0, 0.72),
-    inset 0 1px 0 rgba(249, 168, 212, 0.14);
+  background:
+    radial-gradient(60% 150% at 50% 100%, rgba(217, 70, 239, 0.22) 0%, rgba(168, 85, 247, 0.08) 54%, rgba(6, 6, 9, 0) 86%),
+    linear-gradient(180deg, rgba(6, 6, 9, 0) 0%, rgba(10, 8, 18, 0.78) 28%, rgba(6, 6, 9, 0.94) 100%);
+  border-top: 0;
+  box-shadow: 0 -14px 36px rgba(4, 3, 10, 0.48);
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 

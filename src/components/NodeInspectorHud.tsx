@@ -34,18 +34,18 @@ export const NodeInspectorHud: React.FC<NodeInspectorHudProps> = ({
   return (
     <aside
       aria-label="Orb Feature Guide"
-      className="pointer-events-auto w-[min(90vw,330px)] rounded-xl uai-panel-strong p-4 text-[#F5F3FF]"
+      className="pointer-events-auto w-[min(90vw,330px)] rounded-2xl uai-panel-strong p-4 text-[#F5F3FF]"
     >
       <div className="flex items-start justify-between gap-3">
         <div>
-          <div className="flex items-center gap-2 font-mono text-[10px] tracking-[0.18em] uppercase text-[#E879F9]">
+          <div className="flex items-center gap-2 font-mono text-[10px] tracking-[0.18em] uppercase text-[#F0ABFC] uai-text-shadow-active">
             <span
               className="h-2 w-2 rounded-full shrink-0"
               style={{ backgroundColor: node.colorHex }}
             />
             <span>{node.cluster}</span>
           </div>
-          <h3 className="mt-1 font-display text-base font-semibold tracking-tight text-[#F5F3FF]">
+          <h3 className="mt-1 font-display text-base font-semibold tracking-tight text-[#FFF5FC] uai-text-shadow-display">
             {node.label}
           </h3>
         </div>
@@ -55,27 +55,29 @@ export const NodeInspectorHud: React.FC<NodeInspectorHudProps> = ({
           onClick={onClose}
           aria-label="Close feature guide"
           title="Close"
-          className="rounded-lg border border-[rgba(217,70,239,0.22)] p-1 text-[#B8B0CE] transition hover:border-[#E879F9] hover:text-[#E879F9]"
+          className="rounded-lg uai-watercolor-chip p-1.5 text-[#D4CBE6] transition hover:text-white"
         >
           <X className="h-3.5 w-3.5" />
         </button>
       </div>
 
-      <p className="mt-2.5 text-xs leading-relaxed text-[#C7C3D8]">{node.summary}</p>
+      <p className="mt-2.5 text-xs leading-relaxed text-[#D8D2EC] uai-text-shadow">
+        {node.summary}
+      </p>
 
       {node.statusNote && (
-        <div className="mt-2.5 rounded-lg border border-[rgba(232,121,249,0.28)] bg-[#140D22]/85 px-2.5 py-2 text-[11px] leading-snug text-[#E4DFF2]">
+        <div className="mt-2.5 rounded-xl bg-[radial-gradient(90%_130%_at_20%_0%,rgba(217,70,239,0.16)_0%,rgba(12,10,22,0.42)_100%)] px-3 py-2 text-[11px] leading-snug text-[#EFEAFD] uai-text-shadow">
           {node.statusNote}
         </div>
       )}
 
-      <div className="mt-3 grid grid-cols-2 gap-2.5 border-y border-[rgba(217,70,239,0.18)] py-2.5">
+      <div className="mt-3 grid grid-cols-2 gap-2.5 rounded-xl bg-[#080612]/42 px-3 py-2.5">
         {node.metrics.map((metric) => (
           <div key={metric.label}>
-            <div className="font-mono text-[10px] uppercase tracking-[0.14em] text-[#9B95B3]">
+            <div className="font-mono text-[10px] uppercase tracking-[0.14em] text-[#B5AEC9] uai-text-shadow">
               {metric.label}
             </div>
-            <div className="mt-0.5 text-xs font-semibold text-[#F5F3FF]">
+            <div className="mt-0.5 text-xs font-semibold text-[#FFF5FC] uai-text-shadow">
               {metric.value}
             </div>
           </div>
@@ -86,7 +88,7 @@ export const NodeInspectorHud: React.FC<NodeInspectorHudProps> = ({
         <button
           type="button"
           onClick={() => onOpenFeature(node.actionTarget!)}
-          className="mt-3 w-full inline-flex items-center justify-center gap-1.5 rounded-lg uai-btn-primary px-3 py-2 text-xs font-semibold"
+          className="mt-3 w-full inline-flex items-center justify-center gap-1.5 rounded-xl uai-btn-primary uai-text-shadow px-3 py-2 text-xs font-semibold"
         >
           <span>{node.actionLabel || `Open ${node.label}`}</span>
           <ArrowRight className="h-3.5 w-3.5" />
@@ -95,7 +97,7 @@ export const NodeInspectorHud: React.FC<NodeInspectorHudProps> = ({
 
       {connectedNodes.length > 0 && (
         <div className="mt-3">
-          <div className="font-mono text-[10px] uppercase tracking-[0.16em] text-[#9B95B3]">
+          <div className="font-mono text-[10px] uppercase tracking-[0.16em] text-[#B5AEC9] uai-text-shadow">
             Linked Nodes
           </div>
           <div className="mt-1.5 flex flex-wrap gap-1.5">
@@ -104,7 +106,7 @@ export const NodeInspectorHud: React.FC<NodeInspectorHudProps> = ({
                 key={conn.id}
                 type="button"
                 onClick={() => onSelectConnected(conn)}
-                className="inline-flex items-center gap-1.5 rounded-md border border-[rgba(217,70,239,0.2)] bg-[#060609]/80 px-2 py-1 text-[11px] text-[#E4DFF2] transition hover:border-[#E879F9] hover:text-[#E879F9]"
+                className="inline-flex items-center gap-1.5 rounded-lg uai-watercolor-chip px-2.5 py-1 text-[11px] text-[#EFEAFD] uai-text-shadow transition hover:text-white"
               >
                 <span
                   className="h-2 w-2 rounded-full shrink-0"
@@ -122,7 +124,7 @@ export const NodeInspectorHud: React.FC<NodeInspectorHudProps> = ({
         <button
           type="button"
           onClick={() => onFocusCloser(node.id)}
-          className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-[rgba(217,70,239,0.22)] bg-[#060609]/80 px-3 py-1.5 text-xs font-medium text-[#E4DFF2] transition hover:border-[#E879F9] hover:text-[#E879F9]"
+          className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl uai-watercolor-chip px-3 py-1.5 text-xs font-medium text-[#EFEAFD] uai-text-shadow transition hover:text-white"
         >
           <Crosshair className="h-3.5 w-3.5" />
           Focus Node
@@ -130,7 +132,7 @@ export const NodeInspectorHud: React.FC<NodeInspectorHudProps> = ({
         <button
           type="button"
           onClick={onReturnOverview}
-          className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-[rgba(217,70,239,0.22)] bg-[#060609]/80 px-3 py-1.5 text-xs font-medium text-[#E4DFF2] transition hover:border-[#E879F9] hover:text-[#E879F9]"
+          className="inline-flex items-center justify-center gap-1.5 rounded-xl uai-watercolor-chip px-3 py-1.5 text-xs font-medium text-[#EFEAFD] uai-text-shadow transition hover:text-white"
         >
           <RotateCcw className="h-3.5 w-3.5" />
           Reset

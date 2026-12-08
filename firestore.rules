@@ -584,7 +584,25 @@ service cloud.firestore {
             'musicVolume',
             'voiceVolume',
             'updatedAt'
-          ])
+          ]) ||
+          // Action: Schema Normalization (repairs legacy/drifted owner doc strictly into valid UserProfile)
+          (
+            !isValidUserProfile(existing(), userId) &&
+            incoming().diff(existing()).addedKeys().hasOnly([
+              'displayName',
+              'email',
+              'photoURL',
+              'voiceName',
+              'backdropScene',
+              'graphicsTier',
+              'ambientTrack',
+              'userHandle',
+              'musicEnabled',
+              'musicVolume',
+              'voiceVolume',
+              'updatedAt'
+            ])
+          )
         );
 
       allow delete: if isVerifiedUser() && isOwner(userId) && isValidId(userId);
@@ -594,7 +612,7 @@ service cloud.firestore {
         allow get: if isOwner(userId) &&
           isValidId(userId) &&
           isValidId(presetId) &&
-          existing().ownerId == request.auth.uid;
+          (resource == null || existing().ownerId == request.auth.uid);
 
         // Pillar 8: Secure List Enforcer (no get/exists, no isValidId on queried doc ID)
         allow list: if isOwner(userId) &&
@@ -651,7 +669,7 @@ service cloud.firestore {
         allow get: if isOwner(userId) &&
           isValidId(userId) &&
           isValidId(noteId) &&
-          existing().ownerId == request.auth.uid;
+          (resource == null || existing().ownerId == request.auth.uid);
 
         // Pillar 8: Secure List Enforcer (no get/exists, no isValidId on queried doc ID)
         allow list: if isOwner(userId) &&
@@ -710,7 +728,7 @@ service cloud.firestore {
         allow get: if isOwner(userId) &&
           isValidId(userId) &&
           isValidId(threadId) &&
-          existing().ownerId == request.auth.uid;
+          (resource == null || existing().ownerId == request.auth.uid);
 
         // Pillar 8: Secure List Enforcer (no get/exists, no isValidId on queried doc ID)
         allow list: if isOwner(userId) &&
@@ -761,7 +779,7 @@ service cloud.firestore {
             isValidId(userId) &&
             isValidId(threadId) &&
             isValidId(messageId) &&
-            existing().ownerId == request.auth.uid;
+            (resource == null || existing().ownerId == request.auth.uid);
 
           // Pillar 8: Secure List Enforcer (no get/exists, no isValidId on queried messageId)
           allow list: if isOwner(userId) &&
@@ -798,7 +816,7 @@ service cloud.firestore {
           isOwner(userId) &&
           isValidId(userId) &&
           isValidId(eventId) &&
-          existing().ownerId == request.auth.uid
+          (resource == null || existing().ownerId == request.auth.uid)
         ) || (
           isBootstrapAdmin() &&
           isValidId(userId) &&
@@ -846,7 +864,7 @@ service cloud.firestore {
           isOwner(userId) &&
           isValidId(userId) &&
           isValidId(entryId) &&
-          existing().ownerId == request.auth.uid
+          (resource == null || existing().ownerId == request.auth.uid)
         ) || (
           isBootstrapAdmin() &&
           isValidId(userId) &&

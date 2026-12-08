@@ -1,4 +1,9 @@
-import type { AudioSpectrumFrame, EonVoiceName, VoiceSessionStatus } from '../types/eon';
+import type {
+  AudioSpectrumFrame,
+  ConversationToneMode,
+  EonVoiceName,
+  VoiceSessionStatus,
+} from '../types/eon';
 import { MultiBandFftAnalyzer } from './audio/fftAnalyzer';
 
 export interface LiveVoiceCallbacks {
@@ -127,6 +132,7 @@ export class LiveVoiceClient {
   private muted = false;
   private liveReady = false;
   private hadSessionError = false;
+  private pendingInitialPrompt: string | null = null;
   private volume = 0.92;
   private browserSpeechActive = false;
   private browserSpeechStartedMs = 0;
@@ -312,11 +318,17 @@ export class LiveVoiceClient {
   async connect(
     roomId: string,
     voiceName: EonVoiceName = 'Kore',
-    micDeviceId?: string
+    micDeviceId?: string,
+    options?: {
+      tone?: ConversationToneMode;
+      initialWakePrompt?: string;
+      privateMode?: boolean;
+    }
   ): Promise<void> {
     this.disconnect();
     this.hadSessionError = false;
-    this.callbacks.onStatusChange('connecting', 'Linking microphone & awakening EON...');
+    this.pendingInitialPrompt = options?.initialWakePrompt?.trim() || null;
+    this.callbacks.onStatusChange('connecting', 'Linking microphone & awakening AEON...');
 
     // Unlock audio output synchronously inside the user tap stack BEFORE awaiting getUserMedia (iOS Safari requirement)
     const outputUnlockPromise = this.unlockOutputAudio();
@@ -369,9 +381,13 @@ export class LiveVoiceClient {
     }
 
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const toneParam = options?.tone || 'adaptive';
+    const privateParam = options?.privateMode === false ? '0' : '1';
     const wsUrl = `${protocol}//${window.location.host}/ws/live?room=${encodeURIComponent(
       roomId
-    )}&voice=${encodeURIComponent(voiceName)}`;
+    )}&voice=${encodeURIComponent(voiceName)}&tone=${encodeURIComponent(
+      toneParam
+    )}&private=${privateParam}`;
 
     try {
       this.inputCtx = createSafeAudioContext(16000);
@@ -473,7 +489,12 @@ export class LiveVoiceClient {
         if (msg.type === 'ready') {
           this.liveReady = true;
           this.hadSessionError = false;
-          this.callbacks.onStatusChange('listening', 'Say "EON" — live voice active');
+          this.callbacks.onStatusChange('listening', 'AEON is awake — speak naturally');
+          if (this.pendingInitialPrompt) {
+            const promptToSend = this.pendingInitialPrompt;
+            this.pendingInitialPrompt = null;
+            this.sendTextPrompt(promptToSend);
+          }
         } else if (msg.type === 'audio' && msg.audio) {
           this.callbacks.onStatusChange('speaking');
           this.schedulePcmPlayback(msg.audio);
@@ -687,6 +708,7 @@ export class LiveVoiceClient {
         // ignore
       }
     }
+    this.pendingInitialPrompt = null;
     this.stopOutputPlayback();
     this.cleanupInputOnly();
     if (this.levelRaf) {

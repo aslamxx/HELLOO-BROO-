@@ -106,6 +106,181 @@ function isVerifiedFirebaseUser(user: User | null): user is User {
   return Boolean(user && user.uid && user.email && user.emailVerified);
 }
 
+const verifiedTokenClaimUids = new Set<string>();
+
+/**
+ * Ensures the Firebase Auth ID token sent to Firestore carries `email_verified: true`.
+ * After clicking a verification link and calling `reload(user)`, the client SDK can have
+ * `user.emailVerified === true` while the cached JWT still has `email_verified: false`.
+ */
+async function ensureFreshVerifiedToken(user: User): Promise<boolean> {
+  if (!isVerifiedFirebaseUser(user)) return false;
+  if (verifiedTokenClaimUids.has(user.uid)) return true;
+
+  try {
+    const tokenResult = await user.getIdTokenResult();
+    if (tokenResult?.claims?.email_verified === true) {
+      verifiedTokenClaimUids.add(user.uid);
+      return true;
+    }
+    await user.getIdToken(true);
+    const refreshedResult = await user.getIdTokenResult();
+    if (refreshedResult?.claims?.email_verified === true) {
+      verifiedTokenClaimUids.add(user.uid);
+      return true;
+    }
+    return false;
+  } catch {
+    return user.emailVerified;
+  }
+}
+
+const ALLOWED_USER_PROFILE_KEYS = new Set<string>([
+  'uid',
+  'displayName',
+  'email',
+  'photoURL',
+  'voiceName',
+  'backdropScene',
+  'graphicsTier',
+  'ambientTrack',
+  'userHandle',
+  'musicEnabled',
+  'musicVolume',
+  'voiceVolume',
+  'lastLoginAt',
+  'lastLoginProvider',
+  'lastLatitude',
+  'lastLongitude',
+  'lastLocationAccuracy',
+  'locationConsentEnabled',
+  'createdAt',
+  'updatedAt',
+]);
+
+function isFirestoreTimestampValue(value: unknown): boolean {
+  return Boolean(
+    value &&
+      typeof value === 'object' &&
+      'toDate' in value &&
+      typeof (value as { toDate?: unknown }).toDate === 'function'
+  );
+}
+
+function isExistingUserProfileSchemaValid(
+  data: Record<string, unknown>,
+  uid: string
+): boolean {
+  const keys = Object.keys(data);
+  if (keys.some((k) => !ALLOWED_USER_PROFILE_KEYS.has(k))) return false;
+  if (data.uid !== uid) return false;
+  if (
+    typeof data.displayName !== 'string' ||
+    data.displayName.length < 1 ||
+    data.displayName.length > 80
+  ) {
+    return false;
+  }
+  if (typeof data.email !== 'string' || data.email.length < 3 || data.email.length > 254) {
+    return false;
+  }
+  if (
+    'photoURL' in data &&
+    (typeof data.photoURL !== 'string' || data.photoURL.length > 1024)
+  ) {
+    return false;
+  }
+  if (
+    typeof data.voiceName !== 'string' ||
+    !VALID_VOICES.includes(data.voiceName as EonVoiceName)
+  ) {
+    return false;
+  }
+  if (
+    typeof data.backdropScene !== 'string' ||
+    !VALID_BACKDROPS.includes(data.backdropScene as BackdropSceneId)
+  ) {
+    return false;
+  }
+  if (
+    typeof data.graphicsTier !== 'string' ||
+    !VALID_TIERS.includes(data.graphicsTier as GraphicsTier)
+  ) {
+    return false;
+  }
+  if (
+    typeof data.ambientTrack !== 'string' ||
+    !VALID_TRACKS.includes(data.ambientTrack as AmbientTrackId)
+  ) {
+    return false;
+  }
+  if (
+    typeof data.userHandle !== 'string' ||
+    data.userHandle.length < 1 ||
+    data.userHandle.length > 40
+  ) {
+    return false;
+  }
+  if (typeof data.musicEnabled !== 'boolean') return false;
+  if (
+    typeof data.musicVolume !== 'number' ||
+    !Number.isFinite(data.musicVolume) ||
+    data.musicVolume < 0 ||
+    data.musicVolume > 1
+  ) {
+    return false;
+  }
+  if (
+    typeof data.voiceVolume !== 'number' ||
+    !Number.isFinite(data.voiceVolume) ||
+    data.voiceVolume < 0 ||
+    data.voiceVolume > 1
+  ) {
+    return false;
+  }
+  if ('lastLoginAt' in data && !isFirestoreTimestampValue(data.lastLoginAt)) return false;
+  if (
+    'lastLoginProvider' in data &&
+    (typeof data.lastLoginProvider !== 'string' ||
+      !VALID_LOGIN_PROVIDERS.includes(data.lastLoginProvider as LoginHistoryProvider))
+  ) {
+    return false;
+  }
+  if (
+    'lastLatitude' in data &&
+    (typeof data.lastLatitude !== 'number' ||
+      !Number.isFinite(data.lastLatitude) ||
+      data.lastLatitude < -90 ||
+      data.lastLatitude > 90)
+  ) {
+    return false;
+  }
+  if (
+    'lastLongitude' in data &&
+    (typeof data.lastLongitude !== 'number' ||
+      !Number.isFinite(data.lastLongitude) ||
+      data.lastLongitude < -180 ||
+      data.lastLongitude > 180)
+  ) {
+    return false;
+  }
+  if (
+    'lastLocationAccuracy' in data &&
+    (typeof data.lastLocationAccuracy !== 'number' ||
+      !Number.isFinite(data.lastLocationAccuracy) ||
+      data.lastLocationAccuracy < 0 ||
+      data.lastLocationAccuracy > 1000000)
+  ) {
+    return false;
+  }
+  if ('locationConsentEnabled' in data && typeof data.locationConsentEnabled !== 'boolean') {
+    return false;
+  }
+  if (!isFirestoreTimestampValue(data.createdAt)) return false;
+  if (!isFirestoreTimestampValue(data.updatedAt)) return false;
+  return true;
+}
+
 function extractCloudPreferences(data: Record<string, unknown>): Partial<EonSettings> {
   const patch: Partial<EonSettings> = {};
   if (typeof data.voiceName === 'string' && VALID_VOICES.includes(data.voiceName as EonVoiceName)) {
@@ -153,6 +328,7 @@ export async function upsertUserProfile(
   localSettings: EonSettings
 ): Promise<Partial<EonSettings> | null> {
   if (!isVerifiedFirebaseUser(user)) return null;
+  await ensureFreshVerifiedToken(user);
 
   const path = `users/${user.uid}`;
   const ref = doc(db, 'users', user.uid);
@@ -208,6 +384,85 @@ export async function upsertUserProfile(
   }
 
   const existingData = snap.data() as Record<string, unknown>;
+  const cloudPatch = extractCloudPreferences(existingData);
+
+  if (!isExistingUserProfileSchemaValid(existingData, user.uid)) {
+    const normalizedProfile: Record<string, unknown> = {
+      uid: user.uid,
+      displayName: safeDisplayName,
+      email: safeEmail,
+      voiceName:
+        cloudPatch.voiceName ??
+        (VALID_VOICES.includes(localSettings.voiceName) ? localSettings.voiceName : 'Kore'),
+      backdropScene:
+        cloudPatch.backdropScene ??
+        (VALID_BACKDROPS.includes(localSettings.backdropScene)
+          ? localSettings.backdropScene
+          : 'cosmos_nebula'),
+      graphicsTier:
+        cloudPatch.graphicsTier ??
+        (VALID_TIERS.includes(localSettings.graphicsTier) ? localSettings.graphicsTier : 'auto'),
+      ambientTrack:
+        cloudPatch.ambientTrack ??
+        (VALID_TRACKS.includes(localSettings.ambientTrack)
+          ? localSettings.ambientTrack
+          : 'neural_cosmos'),
+      userHandle: cloudPatch.userHandle ?? safeHandle,
+      musicEnabled: cloudPatch.musicEnabled ?? Boolean(localSettings.musicEnabled),
+      musicVolume: cloudPatch.musicVolume ?? clamp(localSettings.musicVolume, 0, 1),
+      voiceVolume: cloudPatch.voiceVolume ?? clamp(localSettings.voiceVolume, 0, 1),
+      createdAt: isFirestoreTimestampValue(existingData.createdAt)
+        ? existingData.createdAt
+        : serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    if (safePhoto) {
+      normalizedProfile.photoURL = safePhoto;
+    } else if (
+      typeof existingData.photoURL === 'string' &&
+      existingData.photoURL.length <= 1024
+    ) {
+      normalizedProfile.photoURL = existingData.photoURL;
+    }
+    if (isFirestoreTimestampValue(existingData.lastLoginAt)) {
+      normalizedProfile.lastLoginAt = existingData.lastLoginAt;
+    }
+    if (
+      typeof existingData.lastLoginProvider === 'string' &&
+      VALID_LOGIN_PROVIDERS.includes(existingData.lastLoginProvider as LoginHistoryProvider)
+    ) {
+      normalizedProfile.lastLoginProvider = existingData.lastLoginProvider;
+    }
+    if (
+      typeof existingData.lastLatitude === 'number' &&
+      Number.isFinite(existingData.lastLatitude)
+    ) {
+      normalizedProfile.lastLatitude = clamp(existingData.lastLatitude, -90, 90);
+    }
+    if (
+      typeof existingData.lastLongitude === 'number' &&
+      Number.isFinite(existingData.lastLongitude)
+    ) {
+      normalizedProfile.lastLongitude = clamp(existingData.lastLongitude, -180, 180);
+    }
+    if (
+      typeof existingData.lastLocationAccuracy === 'number' &&
+      Number.isFinite(existingData.lastLocationAccuracy)
+    ) {
+      normalizedProfile.lastLocationAccuracy = clamp(existingData.lastLocationAccuracy, 0, 1000000);
+    }
+    if (typeof existingData.locationConsentEnabled === 'boolean') {
+      normalizedProfile.locationConsentEnabled = existingData.locationConsentEnabled;
+    }
+
+    try {
+      await setDoc(ref, normalizedProfile);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    }
+    return cloudPatch;
+  }
+
   const identityChanged =
     existingData.displayName !== safeDisplayName ||
     existingData.email !== safeEmail ||
@@ -229,7 +484,7 @@ export async function upsertUserProfile(
     }
   }
 
-  return extractCloudPreferences(existingData);
+  return cloudPatch;
 }
 
 /**
@@ -661,9 +916,12 @@ export function subscribeChatThreadMessages(
   );
 }
 
+const pendingThreadWriteQueue = new Map<string, Promise<unknown>>();
+
 /**
  * Atomically persists a chat message and creates or updates its parent chat thread
  * in a single Firestore batch, enforcing all blueprint size and schema constraints.
+ * Serializes writes per thread to prevent create/update collisions during rapid turns.
  */
 export async function persistChatMessageToCloud(
   user: User,
@@ -676,101 +934,116 @@ export async function persistChatMessageToCloud(
   if (!isVerifiedFirebaseUser(user)) return false;
 
   const safeThreadId = sanitizeId(input.threadId, 'thread');
-  const safeMsgId = sanitizeId(input.message.id, 'msg');
-  const threadPath = `users/${user.uid}/chatThreads/${safeThreadId}`;
-  const msgPath = `${threadPath}/messages/${safeMsgId}`;
+  const queueKey = `${user.uid}:${safeThreadId}`;
+  const prevTask = pendingThreadWriteQueue.get(queueKey) ?? Promise.resolve();
 
-  const threadRef = doc(db, 'users', user.uid, 'chatThreads', safeThreadId);
-  const msgRef = doc(db, 'users', user.uid, 'chatThreads', safeThreadId, 'messages', safeMsgId);
+  const runPersist = async (): Promise<boolean> => {
+    const safeMsgId = sanitizeId(input.message.id, 'msg');
+    const threadPath = `users/${user.uid}/chatThreads/${safeThreadId}`;
+    const msgPath = `${threadPath}/messages/${safeMsgId}`;
 
-  let threadSnap;
-  try {
-    threadSnap = await getDoc(threadRef);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.GET, threadPath);
-  }
+    const threadRef = doc(db, 'users', user.uid, 'chatThreads', safeThreadId);
+    const msgRef = doc(db, 'users', user.uid, 'chatThreads', safeThreadId, 'messages', safeMsgId);
 
-  const safeMode = sanitizeChatMode(input.message.mode);
-  const safeText = (input.message.text || '').trim().slice(0, MAX_MESSAGE_TEXT_LEN) || '...';
-  const safePreview = safeText.replace(/\s+/g, ' ').slice(0, MAX_THREAD_PREVIEW_LEN);
-  const safeSequence = clamp(
-    typeof input.message.sequence === 'number' ? input.message.sequence : Date.now(),
-    0,
-    MAX_SEQUENCE
-  );
+    let threadSnap;
+    try {
+      threadSnap = await getDoc(threadRef);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.GET, threadPath);
+    }
 
-  const actionSummaries = (input.message.actions ?? [])
-    .map((a) => (a.summary || '').trim().slice(0, MAX_ACTION_SUMMARY_LEN))
-    .filter((s) => s.length > 0)
-    .slice(0, MAX_ACTION_SUMMARIES);
+    const safeMode = sanitizeChatMode(input.message.mode);
+    const safeText = (input.message.text || '').trim().slice(0, MAX_MESSAGE_TEXT_LEN) || '...';
+    const safePreview = safeText.replace(/\s+/g, ' ').slice(0, MAX_THREAD_PREVIEW_LEN);
+    const safeSequence = clamp(
+      typeof input.message.sequence === 'number' ? input.message.sequence : Date.now(),
+      0,
+      MAX_SEQUENCE
+    );
 
-  const msgPayload: Record<string, unknown> = {
-    ownerId: user.uid,
-    threadId: safeThreadId,
-    role: input.message.role === 'user' ? 'user' : 'assistant',
-    text: safeText,
-    mode: safeMode,
-    sequence: safeSequence,
-    createdAt: serverTimestamp(),
+    const actionSummaries = (input.message.actions ?? [])
+      .map((a) => (a.summary || '').trim().slice(0, MAX_ACTION_SUMMARY_LEN))
+      .filter((s) => s.length > 0)
+      .slice(0, MAX_ACTION_SUMMARIES);
+
+    const msgPayload: Record<string, unknown> = {
+      ownerId: user.uid,
+      threadId: safeThreadId,
+      role: input.message.role === 'user' ? 'user' : 'assistant',
+      text: safeText,
+      mode: safeMode,
+      sequence: safeSequence,
+      createdAt: serverTimestamp(),
+    };
+
+    if (
+      typeof input.message.latencyMs === 'number' &&
+      Number.isFinite(input.message.latencyMs) &&
+      input.message.latencyMs >= 0
+    ) {
+      msgPayload.latencyMs = Math.round(clamp(input.message.latencyMs, 0, MAX_LATENCY_MS));
+    }
+
+    if (actionSummaries.length > 0) {
+      msgPayload.actionSummaries = actionSummaries;
+    }
+
+    const batch = writeBatch(db);
+
+    if (threadSnap.exists()) {
+      const existingData = threadSnap.data() as Record<string, unknown>;
+      const currentCount =
+        typeof existingData.messageCount === 'number' && Number.isFinite(existingData.messageCount)
+          ? Math.max(0, Math.floor(existingData.messageCount))
+          : 0;
+      const nextCount = Math.min(MAX_MESSAGE_COUNT, currentCount + 1);
+      const existingTitle = typeof existingData.title === 'string' ? existingData.title : '';
+      const updatePayload: Record<string, unknown> = {
+        lastMode: safeMode,
+        lastMessagePreview: safePreview,
+        messageCount: nextCount,
+        updatedAt: serverTimestamp(),
+      };
+      if (
+        (!existingTitle || existingTitle === 'New Conversation') &&
+        input.message.role === 'user'
+      ) {
+        updatePayload.title = buildChatThreadTitle(input.titleHint || safeText);
+      }
+      batch.update(threadRef, updatePayload);
+    } else {
+      const initialTitle = buildChatThreadTitle(
+        input.titleHint || (input.message.role === 'user' ? safeText : 'New Conversation')
+      );
+      batch.set(threadRef, {
+        ownerId: user.uid,
+        title: initialTitle,
+        lastMode: safeMode,
+        lastMessagePreview: safePreview,
+        messageCount: 1,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    batch.set(msgRef, msgPayload);
+
+    try {
+      await batch.commit();
+      return true;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, msgPath);
+    }
   };
 
-  if (
-    typeof input.message.latencyMs === 'number' &&
-    Number.isFinite(input.message.latencyMs) &&
-    input.message.latencyMs >= 0
-  ) {
-    msgPayload.latencyMs = Math.round(clamp(input.message.latencyMs, 0, MAX_LATENCY_MS));
-  }
-
-  if (actionSummaries.length > 0) {
-    msgPayload.actionSummaries = actionSummaries;
-  }
-
-  const batch = writeBatch(db);
-
-  if (threadSnap.exists()) {
-    const existingData = threadSnap.data() as Record<string, unknown>;
-    const currentCount =
-      typeof existingData.messageCount === 'number' && Number.isFinite(existingData.messageCount)
-        ? Math.max(0, Math.floor(existingData.messageCount))
-        : 0;
-    const nextCount = Math.min(MAX_MESSAGE_COUNT, currentCount + 1);
-    const existingTitle = typeof existingData.title === 'string' ? existingData.title : '';
-    const updatePayload: Record<string, unknown> = {
-      lastMode: safeMode,
-      lastMessagePreview: safePreview,
-      messageCount: nextCount,
-      updatedAt: serverTimestamp(),
-    };
-    if (
-      (!existingTitle || existingTitle === 'New Conversation') &&
-      input.message.role === 'user'
-    ) {
-      updatePayload.title = buildChatThreadTitle(input.titleHint || safeText);
-    }
-    batch.update(threadRef, updatePayload);
-  } else {
-    const initialTitle = buildChatThreadTitle(
-      input.titleHint || (input.message.role === 'user' ? safeText : 'New Conversation')
-    );
-    batch.set(threadRef, {
-      ownerId: user.uid,
-      title: initialTitle,
-      lastMode: safeMode,
-      lastMessagePreview: safePreview,
-      messageCount: 1,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-  }
-
-  batch.set(msgRef, msgPayload);
-
+  const nextTask = prevTask.catch(() => undefined).then(runPersist);
+  pendingThreadWriteQueue.set(queueKey, nextTask);
   try {
-    await batch.commit();
-    return true;
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, msgPath);
+    return await nextTask;
+  } finally {
+    if (pendingThreadWriteQueue.get(queueKey) === nextTask) {
+      pendingThreadWriteQueue.delete(queueKey);
+    }
   }
 }
 
@@ -996,12 +1269,14 @@ export async function recordLoginHistoryToCloud(
   }
 ): Promise<string | null> {
   if (!isVerifiedFirebaseUser(user)) return null;
+  await ensureFreshVerifiedToken(user);
 
   const eventId = sanitizeId(
     `login-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
     'login'
   );
   const path = `users/${user.uid}/loginHistory/${eventId}`;
+  const userPath = `users/${user.uid}`;
   const userRef = doc(db, 'users', user.uid);
   const eventRef = doc(db, 'users', user.uid, 'loginHistory', eventId);
 
@@ -1018,39 +1293,42 @@ export async function recordLoginHistoryToCloud(
     (user.displayName || user.email?.split('@')[0] || 'Explorer').trim().slice(0, 80) ||
     'Explorer';
 
-  const batch = writeBatch(db);
-  batch.set(eventRef, {
-    ownerId: user.uid,
-    email: safeEmail,
-    displayName: safeName || 'Explorer',
-    provider: safeProvider,
-    eventType: safeEvent,
-    deviceType: env.deviceType,
-    platform: env.platform,
-    userAgent: env.userAgent,
-    timezone: env.timezone,
-    language: env.language,
-    screenResolution: env.screenResolution,
-    sequence: clamp(Date.now(), 0, MAX_SEQUENCE),
-    createdAt: serverTimestamp(),
-  });
-  batch.update(userRef, {
-    lastLoginAt: serverTimestamp(),
-    lastLoginProvider: safeProvider,
-    updatedAt: serverTimestamp(),
-  });
+  try {
+    await setDoc(eventRef, {
+      ownerId: user.uid,
+      email: safeEmail,
+      displayName: safeName || 'Explorer',
+      provider: safeProvider,
+      eventType: safeEvent,
+      deviceType: env.deviceType,
+      platform: env.platform,
+      userAgent: env.userAgent,
+      timezone: env.timezone,
+      language: env.language,
+      screenResolution: env.screenResolution,
+      sequence: clamp(Date.now(), 0, MAX_SEQUENCE),
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
 
   try {
-    await batch.commit();
-    return eventId;
+    await updateDoc(userRef, {
+      lastLoginAt: serverTimestamp(),
+      lastLoginProvider: safeProvider,
+      updatedAt: serverTimestamp(),
+    });
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
+    handleFirestoreError(error, OperationType.UPDATE, userPath);
   }
+
+  return eventId;
 }
 
 /**
  * Persists an immutable precise location capture under /users/{uid}/locationHistory/{entryId}
- * and atomically updates latest location summary on /users/{uid}.
+ * and updates latest location summary on /users/{uid}.
  */
 export async function recordLocationHistoryToCloud(
   user: User,
@@ -1059,12 +1337,14 @@ export async function recordLocationHistoryToCloud(
   }
 ): Promise<string | null> {
   if (!isVerifiedFirebaseUser(user)) return null;
+  await ensureFreshVerifiedToken(user);
 
   const entryId = sanitizeId(
     `loc-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
     'loc'
   );
   const path = `users/${user.uid}/locationHistory/${entryId}`;
+  const userPath = `users/${user.uid}`;
   const userRef = doc(db, 'users', user.uid);
   const entryRef = doc(db, 'users', user.uid, 'locationHistory', entryId);
 
@@ -1099,21 +1379,24 @@ export async function recordLocationHistoryToCloud(
     entryPayload.speedMps = clamp(input.speedMps, 0, 500);
   }
 
-  const batch = writeBatch(db);
-  batch.set(entryRef, entryPayload);
-  batch.update(userRef, {
-    lastLatitude: safeLat,
-    lastLongitude: safeLng,
-    lastLocationAccuracy: safeAcc,
-    updatedAt: serverTimestamp(),
-  });
+  try {
+    await setDoc(entryRef, entryPayload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
 
   try {
-    await batch.commit();
-    return entryId;
+    await updateDoc(userRef, {
+      lastLatitude: safeLat,
+      lastLongitude: safeLng,
+      lastLocationAccuracy: safeAcc,
+      updatedAt: serverTimestamp(),
+    });
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
+    handleFirestoreError(error, OperationType.UPDATE, userPath);
   }
+
+  return entryId;
 }
 
 export async function saveLocationConsentToCloud(user: User, enabled: boolean): Promise<void> {

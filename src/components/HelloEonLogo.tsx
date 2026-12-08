@@ -446,12 +446,12 @@ export const HelloEonLogo: React.FC<HelloEonLogoProps> = ({
   const isHero = variant === 'hero';
   const isModal = variant === 'modal';
 
-  const markSize = isHero ? 64 : isModal ? 50 : 38;
+  const markSize = isHero ? 64 : isModal ? 50 : 30;
   const markSizeClasses = isHero
     ? 'w-12 h-12 sm:w-16 sm:h-16'
     : isModal
       ? 'w-11 h-11 sm:w-12 sm:h-12'
-      : 'w-8 h-8 sm:w-9 sm:h-9';
+      : 'w-[26px] h-[26px] sm:w-[30px] sm:h-[30px]';
 
   return (
     <span
@@ -460,7 +460,7 @@ export const HelloEonLogo: React.FC<HelloEonLogoProps> = ({
           ? 'gap-3 sm:gap-5'
           : isModal
             ? 'gap-2.5 sm:gap-3.5'
-            : 'gap-2 sm:gap-2.5'
+            : 'gap-1.5 sm:gap-2'
       } ${className}`}
     >
       <HelloEonMark
@@ -475,8 +475,8 @@ export const HelloEonLogo: React.FC<HelloEonLogoProps> = ({
             : isModal
               ? 'drop-shadow-[0_0_14px_rgba(217,70,239,0.52)]'
               : voiceActive
-                ? 'drop-shadow-[0_0_14px_rgba(232,121,249,0.68)]'
-                : 'drop-shadow-[0_0_10px_rgba(217,70,239,0.44)]'
+                ? 'drop-shadow-[0_2px_12px_rgba(232,121,249,0.72)]'
+                : 'drop-shadow-[0_2px_10px_rgba(217,70,239,0.48)]'
         }`}
       />
 
@@ -485,8 +485,8 @@ export const HelloEonLogo: React.FC<HelloEonLogoProps> = ({
         <span
           className={`inline-block ${
             isHero
-              ? 'drop-shadow-[0_0_16px_rgba(217,70,239,0.62)]'
-              : 'drop-shadow-[0_0_10px_rgba(217,70,239,0.48)]'
+              ? 'drop-shadow-[0_2px_16px_rgba(217,70,239,0.62)]'
+              : 'drop-shadow-[0_2px_10px_rgba(4,3,10,0.92)] drop-shadow-[0_0_12px_rgba(217,70,239,0.45)]'
           }`}
         >
           <span
@@ -495,7 +495,7 @@ export const HelloEonLogo: React.FC<HelloEonLogoProps> = ({
                 ? 'text-2xl sm:text-5xl'
                 : isModal
                   ? 'text-[22px] sm:text-[28px]'
-                  : 'text-[19px] sm:text-[24px]'
+                  : 'text-[15px] sm:text-[17px]'
             }`}
           >
             EON

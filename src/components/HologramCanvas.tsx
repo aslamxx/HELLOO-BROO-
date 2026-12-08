@@ -45,6 +45,7 @@ import {
 import { VisualModeController } from '../engine/modes/visualModeController';
 import { AwakeningIntroController } from '../engine/intro/awakeningIntroController';
 import { HybridCameraController } from '../engine/camera/hybridCameraController';
+import { TouchGestureHandler } from '../engine/camera/touchGestureHandler';
 import { SelectiveBloomPipeline } from '../engine/postProcessing';
 import {
   createEonParticleMaterial,
@@ -784,12 +785,18 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
       avatarDragPointerId = -1;
       // Smoothly return avatar to front-facing pose so accidental clicks or releases never leave her stuck at an odd angle
       avatarHandleRef.current?.resetPose();
-      cameraCtrl.controls.enabled = !settingsRef.current.cameraLocked;
+      cameraCtrl.controls.enabled =
+        !settingsRef.current.cameraLocked && !touchGestureHandler.isMultiTouchActive();
       renderer.domElement.style.cursor = settingsRef.current.cameraLocked ? 'default' : 'grab';
     };
 
     // Capture phase ensures dragging directly on EON takes priority cleanly over OrbitControls
     const onPointerDown = (e: PointerEvent) => {
+      if (touchGestureHandler.isMultiTouchActive()) {
+        pointerDownActive = false;
+        return;
+      }
+
       pointerDownX = e.clientX;
       pointerDownY = e.clientY;
       pointerDownActive = true;
@@ -821,7 +828,7 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
 
     let lastBeaconEmitMs = 0;
     const onPointerMove = (e: PointerEvent) => {
-      if (introCtrl.isActive()) return;
+      if (introCtrl.isActive() || touchGestureHandler.isMultiTouchActive()) return;
 
       // Active manual EON avatar rotation drag (only engages after intentional horizontal drag deadzone)
       if (isDraggingAvatar && e.pointerId === avatarDragPointerId) {
@@ -894,7 +901,7 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
 
       if (!pointerDownActive) return;
       pointerDownActive = false;
-      if (introCtrl.isActive()) return;
+      if (introCtrl.isActive() || touchGestureHandler.isMultiTouchActive()) return;
       const distMoved = Math.hypot(e.clientX - pointerDownX, e.clientY - pointerDownY);
       if (distMoved > 8) return; // User was rotating EON or orbiting/panning camera
       if (wasDraggingAvatar) return; // Simple tap directly on EON keeps pose calm without spawning behind-her ripple
@@ -981,6 +988,44 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
         dy * 0.14 + dx * 0.12
       );
     };
+
+    // Dedicated touch-gesture handler for 2-finger pinch-to-zoom, camera panning, and double-tap reset
+    const touchGestureHandler = new TouchGestureHandler(renderer.domElement, {
+      canHandle: () => !introCtrl.isActive() && !settingsRef.current.cameraLocked,
+      onGestureStart: () => {
+        endAvatarDrag();
+        pointerDownActive = false;
+        cameraCtrl.beginTouchGesture();
+      },
+      onPinchPan: (zoomScale, panDeltaX, panDeltaY, viewportHeight) => {
+        cameraCtrl.applyTouchPinchPan(zoomScale, panDeltaX, panDeltaY, viewportHeight);
+        // Couple touch pan/pinch subtly with holographic Earth horizon parallax
+        const normX = THREE.MathUtils.clamp(panDeltaX / Math.max(1, viewportHeight), -0.25, 0.25);
+        const normY = THREE.MathUtils.clamp(panDeltaY / Math.max(1, viewportHeight), -0.25, 0.25);
+        const zoomDelta = THREE.MathUtils.clamp(zoomScale - 1, -0.2, 0.2);
+        wheelParallaxOffset = THREE.MathUtils.clamp(
+          wheelParallaxOffset - normY * 1.4 - zoomDelta * 0.9,
+          -1.25,
+          1.25
+        );
+        wheelOrbitalTilt = THREE.MathUtils.clamp(
+          wheelOrbitalTilt + normX * 0.45,
+          -0.22,
+          0.22
+        );
+        cosmos.setScrollParallax(
+          wheelParallaxOffset,
+          wheelOrbitalTilt,
+          normX * 0.65
+        );
+      },
+      onGestureEnd: () => {
+        cameraCtrl.endTouchGesture();
+      },
+      onDoubleTap: () => {
+        onDoubleClick();
+      },
+    });
 
     renderer.domElement.addEventListener('pointerdown', onPointerDown, { capture: true });
     renderer.domElement.addEventListener('pointermove', onPointerMove);
@@ -1330,6 +1375,7 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
       window.clearTimeout(timerId);
       resizeObserver.disconnect();
 
+      touchGestureHandler.dispose();
       renderer.domElement.removeEventListener('pointerdown', onPointerDown, { capture: true });
       renderer.domElement.removeEventListener('pointermove', onPointerMove);
       renderer.domElement.removeEventListener('pointerup', onPointerUp);

@@ -3,6 +3,8 @@ import {
   CheckCircle2,
   Eye,
   EyeOff,
+  HardDrive,
+  KeyRound,
   Loader2,
   Lock,
   LogOut,
@@ -11,7 +13,6 @@ import {
   RefreshCw,
   ShieldCheck,
   Sparkles,
-  User as UserIcon,
 } from 'lucide-react';
 import type {
   AuthRedirectTarget,
@@ -22,15 +23,16 @@ import { HelloEonLogo } from './HelloEonLogo';
 import {
   getRedirectLabel,
   loginWithEmail,
-  signUpWithEmail,
 } from '../services/accountAuth';
+import { PRIVATE_OWNER_EMAIL } from '../services/privateVault';
 
-export type AuthPageMode = 'login' | 'signup';
+export type AuthPageMode = 'vault' | 'login' | 'signup';
 
 export type AuthGateStage =
   | 'hydrating'
   | 'unauthenticated'
   | 'unverified'
+  | 'unauthorized_owner'
   | 'initializing';
 
 export interface SessionInitProgress {
@@ -50,7 +52,9 @@ interface AuthPageProps {
   verificationBusy: boolean;
   verificationNote: string | null;
   initProgress: SessionInitProgress;
+  hasExistingLocalVault: boolean;
   onSwitchMode: (next: AuthPageMode) => void;
+  onUnlockLocalVault: (passphrase: string, airGapped: boolean) => Promise<void>;
   onGoogleAuthenticate: () => Promise<EonAccountUser | null>;
   onEmailAuthenticated: (user: EonAccountUser, isNewAccount: boolean) => void;
   onResendVerification: () => Promise<void>;
@@ -59,25 +63,18 @@ interface AuthPageProps {
   onSignOut: () => Promise<void>;
 }
 
-const VOICE_OPTIONS: Array<{ id: EonVoiceName; label: string; tone: string }> = [
-  { id: 'Kore', label: 'Kore', tone: 'Warm & Calm' },
-  { id: 'Zephyr', label: 'Zephyr', tone: 'Bright & Airy' },
-  { id: 'Puck', label: 'Puck', tone: 'Crisp & Energetic' },
-  { id: 'Charon', label: 'Charon', tone: 'Deep & Steady' },
-  { id: 'Fenrir', label: 'Fenrir', tone: 'Bold & Resonant' },
-];
-
 export const AuthPage: React.FC<AuthPageProps> = ({
   gateStage,
   mode,
   redirectTarget,
-  defaultVoice,
   accountUser,
   googleBusy,
   verificationBusy,
   verificationNote,
   initProgress,
+  hasExistingLocalVault,
   onSwitchMode,
+  onUnlockLocalVault,
   onGoogleAuthenticate,
   onEmailAuthenticated,
   onResendVerification,
@@ -85,10 +82,10 @@ export const AuthPage: React.FC<AuthPageProps> = ({
   onRetrySessionInit,
   onSignOut,
 }) => {
-  const [displayName, setDisplayName] = useState('');
+  const [vaultPassphrase, setVaultPassphrase] = useState('');
+  const [startAirGapped, setStartAirGapped] = useState(false);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [preferredVoice, setPreferredVoice] = useState<EonVoiceName>(defaultVoice);
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -97,14 +94,25 @@ export const AuthPage: React.FC<AuthPageProps> = ({
     setError(null);
   }, [mode, gateStage]);
 
-  const passwordStrength =
-    password.length === 0
-      ? null
-      : password.length < 8
-        ? { label: 'Needs at least 8 characters', color: 'text-[#FDA4AF]' }
-        : password.length >= 12 && /[A-Z]/.test(password) && /\d/.test(password)
-          ? { label: 'Strong password', color: 'text-[#86EFAC]' }
-          : { label: 'Good password', color: 'text-[#F9A8D4]' };
+  const effectiveMode: 'vault' | 'login' = mode === 'login' ? 'login' : 'vault';
+
+  const handleVaultSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    if (vaultPassphrase.trim().length < 4) {
+      setError('Enter a vault passphrase or PIN with at least 4 characters.');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      await onUnlockLocalVault(vaultPassphrase.trim(), startAirGapped);
+      setVaultPassphrase('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to unlock private vault.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
   const handleGoogleClick = async () => {
     setError(null);
@@ -128,39 +136,22 @@ export const AuthPage: React.FC<AuthPageProps> = ({
       setError('Please enter a valid email address.');
       return;
     }
-
-    if (mode === 'signup') {
-      const trimmedName = displayName.trim();
-      if (!trimmedName) {
-        setError('Please enter your name to start your account.');
-        return;
-      }
-      if (password.length < 8) {
-        setError('Please choose a password with at least 8 characters.');
-        return;
-      }
-    } else if (!password) {
+    if (trimmedEmail.toLowerCase() !== PRIVATE_OWNER_EMAIL.toLowerCase()) {
+      setError('Private JARVIS Mode is locked to the authorized owner account only.');
+      return;
+    }
+    if (!password) {
       setError('Please enter your password.');
       return;
     }
 
     setSubmitting(true);
     try {
-      if (mode === 'signup') {
-        const user = await signUpWithEmail({
-          displayName: displayName.trim(),
-          email: trimmedEmail,
-          password,
-          preferredVoice,
-        });
-        onEmailAuthenticated(user, true);
-      } else {
-        const user = await loginWithEmail({
-          email: trimmedEmail,
-          password,
-        });
-        onEmailAuthenticated(user, false);
-      }
+      const user = await loginWithEmail({
+        email: trimmedEmail,
+        password,
+      });
+      onEmailAuthenticated(user, false);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Authentication failed. Please try again.');
     } finally {
@@ -175,20 +166,20 @@ export const AuthPage: React.FC<AuthPageProps> = ({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="EON Authentication Gate"
-      className="fixed inset-0 z-50 overflow-y-auto custom-scroll flex items-center justify-center p-4 sm:p-6 bg-[#05040A]/58 backdrop-blur-xl uai-page-enter"
+      aria-label="AEON Private Vault Access"
+      className="fixed inset-0 z-50 overflow-y-auto custom-scroll flex items-center justify-center p-4 sm:p-6 bg-[#05040A]/78 uai-page-enter"
     >
-      {/* Subtle Obsidian Atmospheric Vignette over Blurred Live 3D Stage */}
+      {/* Subtle Obsidian Atmospheric Vignette */}
       <div aria-hidden="true" className="pointer-events-none fixed inset-0 overflow-hidden">
         <div
-          className="absolute -top-28 left-1/2 -translate-x-1/2 w-[580px] h-[340px] rounded-full opacity-50"
+          className="absolute -top-28 left-1/2 -translate-x-1/2 w-[580px] h-[340px] rounded-full opacity-45"
           style={{
             background:
-              'radial-gradient(circle, rgba(236,72,153,0.24) 0%, rgba(168,85,247,0.12) 48%, rgba(6,6,9,0) 76%)',
+              'radial-gradient(circle, rgba(34,211,238,0.18) 0%, rgba(168,85,247,0.14) 48%, rgba(6,6,9,0) 76%)',
           }}
         />
         <div
-          className="absolute -bottom-24 right-0 w-[440px] h-[320px] rounded-full opacity-40"
+          className="absolute -bottom-24 right-0 w-[440px] h-[320px] rounded-full opacity-38"
           style={{
             background:
               'radial-gradient(circle, rgba(217,70,239,0.2) 0%, rgba(112,26,117,0.08) 52%, rgba(6,6,9,0) 78%)',
@@ -196,12 +187,12 @@ export const AuthPage: React.FC<AuthPageProps> = ({
         />
       </div>
 
-      {/* Centered Obsidian Glass Auth Modal */}
-      <div className="relative z-10 w-full max-w-[448px] my-auto rounded-2xl uai-panel-strong border border-[rgba(244,114,182,0.28)] shadow-[0_28px_80px_rgba(3,2,8,0.82),0_0_40px_rgba(217,70,239,0.14)] overflow-hidden">
+      {/* Centered Private Vault Modal */}
+      <div className="relative z-10 w-full max-w-[448px] my-auto rounded-2xl bg-[#0B0A14] border border-[rgba(34,211,238,0.26)] shadow-[0_28px_80px_rgba(3,2,8,0.9),0_0_40px_rgba(34,211,238,0.1)] overflow-hidden">
         {/* Specular Top Hairline */}
         <div
           aria-hidden="true"
-          className="h-[1.5px] w-full bg-gradient-to-r from-transparent via-[#F472B6]/80 to-transparent"
+          className="h-[1.5px] w-full bg-gradient-to-r from-[#22D3EE]/75 via-[#A855F7]/75 to-[#F472B6]/80"
         />
 
         <div className="p-6 sm:p-7 space-y-5">
@@ -215,10 +206,10 @@ export const AuthPage: React.FC<AuthPageProps> = ({
             {gateStage === 'hydrating' && (
               <div className="space-y-1">
                 <h1 className="font-display text-xl font-semibold text-[#FFF5FC] text-balance">
-                  Checking your session
+                  Checking private vault
                 </h1>
                 <p className="text-xs sm:text-sm text-[#C7C3D8] leading-relaxed">
-                  Verifying your credentials before unlocking the 3D stage and studios.
+                  Verifying owner credentials before unlocking AEON.
                 </p>
               </div>
             )}
@@ -226,12 +217,27 @@ export const AuthPage: React.FC<AuthPageProps> = ({
             {gateStage === 'unauthenticated' && (
               <div className="space-y-1">
                 <h1 className="font-display text-xl sm:text-2xl font-semibold text-[#FFF5FC] text-balance">
-                  {mode === 'signup' ? 'Create your EON account' : 'Sign in to EON'}
+                  {effectiveMode === 'vault'
+                    ? hasExistingLocalVault
+                      ? 'Unlock Private AEON Vault'
+                      : 'Create Private JARVIS Vault'
+                    : 'Private Owner Sign-In'}
                 </h1>
                 <p className="text-xs sm:text-sm text-[#C7C3D8] leading-relaxed">
-                  {mode === 'signup'
-                    ? `Verify your identity to unlock Live Voice and all 8 studios, starting at ${destinationLabel}.`
-                    : `Sign in with a verified account to unlock Live Voice and all 8 studios.`}
+                  {effectiveMode === 'vault'
+                    ? `Encrypted locally on this device with AES-256-GCM. Zero cloud sync or external sharing, opening ${destinationLabel}.`
+                    : 'Single-owner access only. Other accounts and public sign-ups are blocked.'}
+                </p>
+              </div>
+            )}
+
+            {gateStage === 'unauthorized_owner' && (
+              <div className="space-y-1">
+                <h1 className="font-display text-xl font-semibold text-[#FFF5FC] text-balance">
+                  Private Assistant Locked
+                </h1>
+                <p className="text-xs sm:text-sm text-[#FECDD3] leading-relaxed">
+                  This AEON instance is locked strictly to its private owner. Unauthorized accounts cannot access or sync data here.
                 </p>
               </div>
             )}
@@ -242,7 +248,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                   Verify your email to enter
                 </h1>
                 <p className="text-xs sm:text-sm text-[#C7C3D8] leading-relaxed">
-                  All 8 studios and Live Voice remain locked until your email address is verified.
+                  All studios and Live Voice remain locked until your owner email address is verified.
                 </p>
               </div>
             )}
@@ -252,16 +258,35 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                 <h1 className="font-display text-xl font-semibold text-[#FFF5FC] text-balance">
                   {initProgress.error
                     ? 'Cloud initialization paused'
-                    : `Welcome, ${accountUser?.displayName || 'Explorer'}`}
+                    : `Welcome back, ${accountUser?.displayName || 'Owner'}`}
                 </h1>
                 <p className="text-xs sm:text-sm text-[#C7C3D8] leading-relaxed">
                   {initProgress.error
-                    ? 'We could not finish initializing your Firestore login record.'
-                    : 'Initializing your Firestore profile, login audit log, and location record...'}
+                    ? 'We could not finish initializing your owner cloud session.'
+                    : 'Securing your private owner workspace...'}
                 </p>
               </div>
             )}
           </div>
+
+          {gateStage === 'unauthorized_owner' && (
+            <div className="space-y-3">
+              <div className="rounded-xl bg-[#1A0B12] border border-[#F43F5E]/40 p-4 text-center space-y-1.5">
+                <p className="text-xs font-medium text-[#FDA4AF]">Signed in as</p>
+                <p className="text-sm font-semibold text-[#FFF5FC] break-all">
+                  {accountUser?.email || 'Unauthorized account'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void onSignOut()}
+                className="uai-btn-primary w-full min-h-[44px] px-4 rounded-xl text-sm font-semibold inline-flex items-center justify-center gap-2 touch-manipulation"
+              >
+                <LogOut className="w-4 h-4" />
+                <span>Sign Out</span>
+              </button>
+            </div>
+          )}
 
           {/* STAGE 1: Hydrating Auth Session */}
           {gateStage === 'hydrating' && (
@@ -458,97 +483,43 @@ export const AuthPage: React.FC<AuthPageProps> = ({
             </div>
           )}
 
-          {/* STAGE 4: Unauthenticated Sign In / Sign Up Gate */}
+          {/* STAGE 4: Private Local Vault (Zero Cloud) or Owner Account Sign-In */}
           {gateStage === 'unauthenticated' && (
             <>
-              {/* Segmented Mode Switcher: Log In vs Sign Up */}
+              {/* Segmented Mode Switcher: Private Local Vault vs Owner Sign-In */}
               <div
                 role="tablist"
-                aria-label="Account mode"
+                aria-label="Private access mode"
                 className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#090910] border border-white/10"
               >
                 <button
                   type="button"
                   role="tab"
-                  aria-selected={mode === 'login'}
-                  onClick={() => onSwitchMode('login')}
-                  className={`min-h-[40px] rounded-lg text-xs sm:text-sm font-semibold transition-all whitespace-nowrap touch-manipulation ${
-                    mode === 'login'
-                      ? 'bg-gradient-to-r from-[#A855F7]/30 to-[#EC4899]/30 text-[#FFF5FC] border border-[#F472B6]/45'
+                  aria-selected={effectiveMode === 'vault'}
+                  onClick={() => onSwitchMode('vault')}
+                  className={`min-h-[40px] rounded-lg text-xs sm:text-sm font-semibold transition-all whitespace-nowrap inline-flex items-center justify-center gap-1.5 touch-manipulation ${
+                    effectiveMode === 'vault'
+                      ? 'bg-[#101C2B] text-[#E0F2FE] border border-[#22D3EE]/50'
                       : 'text-[#B8B0CE] hover:text-white border border-transparent'
                   }`}
                 >
-                  Log In
+                  <HardDrive className="w-3.5 h-3.5 text-[#22D3EE]" />
+                  <span>Local Vault</span>
                 </button>
                 <button
                   type="button"
                   role="tab"
-                  aria-selected={mode === 'signup'}
-                  onClick={() => onSwitchMode('signup')}
-                  className={`min-h-[40px] rounded-lg text-xs sm:text-sm font-semibold transition-all whitespace-nowrap touch-manipulation ${
-                    mode === 'signup'
+                  aria-selected={effectiveMode === 'login'}
+                  onClick={() => onSwitchMode('login')}
+                  className={`min-h-[40px] rounded-lg text-xs sm:text-sm font-semibold transition-all whitespace-nowrap inline-flex items-center justify-center gap-1.5 touch-manipulation ${
+                    effectiveMode === 'login'
                       ? 'bg-gradient-to-r from-[#A855F7]/30 to-[#EC4899]/30 text-[#FFF5FC] border border-[#F472B6]/45'
                       : 'text-[#B8B0CE] hover:text-white border border-transparent'
                   }`}
                 >
-                  Sign Up
+                  <ShieldCheck className="w-3.5 h-3.5 text-[#F472B6]" />
+                  <span>Owner Login</span>
                 </button>
-              </div>
-
-              {/* Primary Option: Continue with Google (Verified Firebase Auth + Workspace Sync) */}
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void handleGoogleClick()}
-                className="gsi-material-button w-full !h-12 !rounded-xl !text-sm !font-semibold disabled:opacity-60 touch-manipulation"
-              >
-                {googleBusy ? (
-                  <Loader2 className="w-4 h-4 animate-spin text-[#F472B6]" />
-                ) : (
-                  <span className="gsi-material-button-icon" aria-hidden="true">
-                    <svg
-                      version="1.1"
-                      xmlns="http://www.w3.org/2000/svg"
-                      viewBox="0 0 48 48"
-                      className="block w-[18px] h-[18px]"
-                    >
-                      <path
-                        fill="#EA4335"
-                        d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
-                      />
-                      <path
-                        fill="#4285F4"
-                        d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
-                      />
-                      <path
-                        fill="#FBBC05"
-                        d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"
-                      />
-                      <path
-                        fill="#34A853"
-                        d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
-                      />
-                    </svg>
-                  </span>
-                )}
-                <span>
-                  {googleBusy
-                    ? 'Connecting with Google...'
-                    : mode === 'signup'
-                      ? 'Sign up with Google'
-                      : 'Sign in with Google'}
-                </span>
-              </button>
-
-              <p className="text-[11.5px] text-center text-[#9B95B3] -mt-2">
-                Instant verified entry · Connects Gmail, Calendar, Tasks &amp; Sheets
-              </p>
-
-              {/* Hairline Divider */}
-              <div className="flex items-center gap-3 text-[11px] text-[#9B95B3]">
-                <div className="flex-1 h-px bg-white/10" />
-                <span>or continue with email</span>
-                <div className="flex-1 h-px bg-white/10" />
               </div>
 
               {/* Error Feedback */}
@@ -561,151 +532,212 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                 </div>
               )}
 
-              {/* Email & Password Auth Form */}
-              <form onSubmit={handleFormSubmit} className="space-y-3.5" noValidate>
-                {mode === 'signup' && (
+              {effectiveMode === 'vault' ? (
+                <form onSubmit={handleVaultSubmit} className="space-y-3.5" noValidate>
                   <div className="space-y-1.5">
                     <label
-                      htmlFor="auth-display-name"
+                      htmlFor="vault-passphrase-input"
                       className="block text-xs font-medium text-[#DECBE9]"
                     >
-                      Your Name
+                      {hasExistingLocalVault
+                        ? 'Vault Passphrase / PIN'
+                        : 'Set Private Vault Passphrase / PIN'}
                     </label>
                     <div className="relative">
-                      <UserIcon className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#9B95B3]" />
+                      <KeyRound className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#22D3EE]" />
                       <input
-                        id="auth-display-name"
-                        type="text"
-                        autoComplete="name"
-                        maxLength={64}
-                        value={displayName}
-                        onChange={(e) => setDisplayName(e.target.value)}
-                        placeholder="Alex Morgan"
+                        id="vault-passphrase-input"
+                        type={showPassword ? 'text' : 'password'}
+                        autoComplete={hasExistingLocalVault ? 'current-password' : 'new-password'}
+                        maxLength={128}
+                        value={vaultPassphrase}
+                        onChange={(e) => setVaultPassphrase(e.target.value)}
+                        placeholder={
+                          hasExistingLocalVault
+                            ? 'Enter your vault passphrase'
+                            : 'Choose at least 4 characters (stays on device)'
+                        }
                         disabled={busy}
-                        className="w-full min-h-[44px] pl-10 pr-3.5 rounded-xl bg-[#090910] border border-white/12 text-sm text-[#F5F3FF] placeholder:text-[#78728F] focus:border-[#E879F9] focus:outline-none transition-colors"
+                        className="w-full min-h-[44px] pl-10 pr-11 rounded-xl bg-[#090910] border border-white/12 text-sm text-[#F5F3FF] placeholder:text-[#78728F] focus:border-[#22D3EE] focus:outline-none transition-colors"
                       />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword((v) => !v)}
+                        aria-label={showPassword ? 'Hide passphrase' : 'Show passphrase'}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 h-9 w-9 rounded-lg flex items-center justify-center text-[#9B95B3] hover:text-[#F5F3FF] transition-colors touch-manipulation"
+                      >
+                        {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
                     </div>
                   </div>
-                )}
 
-                <div className="space-y-1.5">
-                  <label
-                    htmlFor="auth-email"
-                    className="block text-xs font-medium text-[#DECBE9]"
-                  >
-                    Email Address
-                  </label>
-                  <div className="relative">
-                    <Mail className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#9B95B3]" />
+                  <label className="flex items-start gap-2.5 rounded-xl bg-[#090C14] border border-white/8 p-3 cursor-pointer">
                     <input
-                      id="auth-email"
-                      type="email"
-                      autoComplete="email"
-                      inputMode="email"
-                      maxLength={120}
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder="you@example.com"
-                      disabled={busy}
-                      className="w-full min-h-[44px] pl-10 pr-3.5 rounded-xl bg-[#090910] border border-white/12 text-sm text-[#F5F3FF] placeholder:text-[#78728F] focus:border-[#E879F9] focus:outline-none transition-colors"
+                      type="checkbox"
+                      checked={startAirGapped}
+                      onChange={(e) => setStartAirGapped(e.target.checked)}
+                      className="mt-0.5 accent-[#22D3EE]"
                     />
+                    <span className="text-[11.5px] text-[#C7D2E4] leading-relaxed">
+                      <strong className="text-[#E0F2FE] font-semibold">Start in 100% Air-Gapped Local Mode</strong>
+                      {' '}— zero cloud AI calls; uses offline JARVIS commands &amp; optional local Ollama.
+                    </span>
+                  </label>
+
+                  <button
+                    type="submit"
+                    disabled={busy}
+                    className="w-full min-h-[46px] rounded-xl bg-gradient-to-r from-[#0891B2] via-[#7C3AED] to-[#C026D3] hover:brightness-110 text-sm font-semibold text-white inline-flex items-center justify-center gap-2 disabled:opacity-60 whitespace-nowrap transition-all touch-manipulation"
+                  >
+                    {submitting ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <span>Decrypting Vault...</span>
+                      </>
+                    ) : (
+                      <>
+                        <ShieldCheck className="w-4 h-4" />
+                        <span>
+                          {hasExistingLocalVault
+                            ? 'Unlock Private Vault'
+                            : 'Initialize Encrypted Vault'}
+                        </span>
+                      </>
+                    )}
+                  </button>
+
+                  <p className="text-[11px] text-center text-[#9B95B3] leading-relaxed">
+                    Zero cloud login · AES-256-GCM encryption · No multi-user rooms, GPS, or telemetry
+                  </p>
+                </form>
+              ) : (
+                <>
+                  {/* Owner Google Sign-In */}
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleGoogleClick()}
+                    className="gsi-material-button w-full !h-12 !rounded-xl !text-sm !font-semibold disabled:opacity-60 touch-manipulation"
+                  >
+                    {googleBusy ? (
+                      <Loader2 className="w-4 h-4 animate-spin text-[#F472B6]" />
+                    ) : (
+                      <span className="gsi-material-button-icon" aria-hidden="true">
+                        <svg
+                          version="1.1"
+                          xmlns="http://www.w3.org/2000/svg"
+                          viewBox="0 0 48 48"
+                          className="block w-[18px] h-[18px]"
+                        >
+                          <path
+                            fill="#EA4335"
+                            d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
+                          />
+                          <path
+                            fill="#4285F4"
+                            d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
+                          />
+                          <path
+                            fill="#FBBC05"
+                            d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"
+                          />
+                          <path
+                            fill="#34A853"
+                            d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
+                          />
+                        </svg>
+                      </span>
+                    )}
+                    <span>{googleBusy ? 'Verifying Owner...' : 'Sign in as Owner with Google'}</span>
+                  </button>
+
+                  <div className="flex items-center gap-3 text-[11px] text-[#9B95B3]">
+                    <div className="flex-1 h-px bg-white/10" />
+                    <span>or owner email login</span>
+                    <div className="flex-1 h-px bg-white/10" />
                   </div>
-                </div>
 
-                <div className="space-y-1.5">
-                  <label
-                    htmlFor="auth-password"
-                    className="block text-xs font-medium text-[#DECBE9]"
-                  >
-                    Password
-                  </label>
-                  <div className="relative">
-                    <Lock className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#9B95B3]" />
-                    <input
-                      id="auth-password"
-                      type={showPassword ? 'text' : 'password'}
-                      autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
-                      maxLength={128}
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder={mode === 'signup' ? 'At least 8 characters' : 'Enter your password'}
-                      disabled={busy}
-                      className="w-full min-h-[44px] pl-10 pr-11 rounded-xl bg-[#090910] border border-white/12 text-sm text-[#F5F3FF] placeholder:text-[#78728F] focus:border-[#E879F9] focus:outline-none transition-colors"
-                    />
+                  {/* Owner Email & Password Form */}
+                  <form onSubmit={handleFormSubmit} className="space-y-3.5" noValidate>
+                    <div className="space-y-1.5">
+                      <label
+                        htmlFor="auth-email"
+                        className="block text-xs font-medium text-[#DECBE9]"
+                      >
+                        Owner Email Address
+                      </label>
+                      <div className="relative">
+                        <Mail className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#9B95B3]" />
+                        <input
+                          id="auth-email"
+                          type="email"
+                          autoComplete="email"
+                          inputMode="email"
+                          maxLength={120}
+                          value={email}
+                          onChange={(e) => setEmail(e.target.value)}
+                          placeholder="Authorized owner email"
+                          disabled={busy}
+                          className="w-full min-h-[44px] pl-10 pr-3.5 rounded-xl bg-[#090910] border border-white/12 text-sm text-[#F5F3FF] placeholder:text-[#78728F] focus:border-[#E879F9] focus:outline-none transition-colors"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label
+                        htmlFor="auth-password"
+                        className="block text-xs font-medium text-[#DECBE9]"
+                      >
+                        Password
+                      </label>
+                      <div className="relative">
+                        <Lock className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#9B95B3]" />
+                        <input
+                          id="auth-password"
+                          type={showPassword ? 'text' : 'password'}
+                          autoComplete="current-password"
+                          maxLength={128}
+                          value={password}
+                          onChange={(e) => setPassword(e.target.value)}
+                          placeholder="Enter owner password"
+                          disabled={busy}
+                          className="w-full min-h-[44px] pl-10 pr-11 rounded-xl bg-[#090910] border border-white/12 text-sm text-[#F5F3FF] placeholder:text-[#78728F] focus:border-[#E879F9] focus:outline-none transition-colors"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowPassword((v) => !v)}
+                          aria-label={showPassword ? 'Hide password' : 'Show password'}
+                          className="absolute right-2 top-1/2 -translate-y-1/2 h-9 w-9 rounded-lg flex items-center justify-center text-[#9B95B3] hover:text-[#F5F3FF] transition-colors touch-manipulation"
+                        >
+                          {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                        </button>
+                      </div>
+                    </div>
+
                     <button
-                      type="button"
-                      onClick={() => setShowPassword((v) => !v)}
-                      aria-label={showPassword ? 'Hide password' : 'Show password'}
-                      className="absolute right-2 top-1/2 -translate-y-1/2 h-9 w-9 rounded-lg flex items-center justify-center text-[#9B95B3] hover:text-[#F5F3FF] transition-colors touch-manipulation"
-                    >
-                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                    </button>
-                  </div>
-                  {mode === 'signup' && passwordStrength && (
-                    <p className={`text-[11.5px] ${passwordStrength.color}`}>
-                      {passwordStrength.label}
-                    </p>
-                  )}
-                </div>
-
-                {mode === 'signup' && (
-                  <div className="space-y-1.5">
-                    <label
-                      htmlFor="auth-voice"
-                      className="block text-xs font-medium text-[#DECBE9]"
-                    >
-                      Preferred EON Voice
-                    </label>
-                    <select
-                      id="auth-voice"
-                      value={preferredVoice}
-                      onChange={(e) => setPreferredVoice(e.target.value as EonVoiceName)}
+                      type="submit"
                       disabled={busy}
-                      className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#090910] border border-white/12 text-sm text-[#F5F3FF] focus:border-[#E879F9] focus:outline-none transition-colors"
+                      className="uai-btn-primary w-full min-h-[46px] mt-1 rounded-xl text-sm font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-60 whitespace-nowrap touch-manipulation"
                     >
-                      {VOICE_OPTIONS.map((v) => (
-                        <option key={v.id} value={v.id} className="bg-[#111118] text-[#F5F3FF]">
-                          {v.label} · {v.tone}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                )}
+                      {submitting ? (
+                        <>
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                          <span>Verifying Owner...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Sparkles className="w-4 h-4" />
+                          <span>Unlock Owner Session</span>
+                        </>
+                      )}
+                    </button>
+                  </form>
 
-                <button
-                  type="submit"
-                  disabled={busy}
-                  className="uai-btn-primary w-full min-h-[46px] mt-1 rounded-xl text-sm font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-60 whitespace-nowrap touch-manipulation"
-                >
-                  {submitting ? (
-                    <>
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                      <span>{mode === 'signup' ? 'Creating Account...' : 'Signing In...'}</span>
-                    </>
-                  ) : (
-                    <>
-                      <Sparkles className="w-4 h-4" />
-                      <span>{mode === 'signup' ? 'Create Account & Verify' : 'Log In to EON'}</span>
-                    </>
-                  )}
-                </button>
-              </form>
-
-              {/* Footer Mode Switch + Clean Protected Access Notice (Zero Guest Bypass) */}
-              <div className="pt-3 border-t border-white/8 space-y-2 text-center">
-                <button
-                  type="button"
-                  onClick={() => onSwitchMode(mode === 'signup' ? 'login' : 'signup')}
-                  className="text-xs font-medium text-[#F9A8D4] hover:text-white transition-colors touch-manipulation"
-                >
-                  {mode === 'signup'
-                    ? 'Already have an account? Log in'
-                    : 'New to EON? Create an account'}
-                </button>
-                <p className="text-[11px] text-[#9B95B3] leading-relaxed">
-                  Verified sign-in required · Login &amp; location history save privately in Firestore
-                </p>
-              </div>
+                  <p className="text-[11px] text-center text-[#9B95B3] leading-relaxed pt-1 border-t border-white/8">
+                    Single-owner lockdown active · Public sign-ups &amp; third-party access disabled
+                  </p>
+                </>
+              )}
             </>
           )}
         </div>

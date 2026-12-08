@@ -32,6 +32,16 @@ export class HybridCameraController {
   private readonly orbitOffset = new THREE.Vector3();
   private readonly boundsSize = new THREE.Vector3();
   private readonly boundsCenter = new THREE.Vector3();
+  private isSoftwareGl: boolean;
+  private touchGestureActive = false;
+  private touchGoalActive = false;
+  private readonly touchGoalPos = new THREE.Vector3();
+  private readonly touchGoalTarget = new THREE.Vector3();
+  private readonly panLookOffset = new THREE.Vector3();
+  private readonly panCamForward = new THREE.Vector3();
+  private readonly panCamRight = new THREE.Vector3();
+  private readonly panCamUp = new THREE.Vector3();
+  private readonly panDeltaVec = new THREE.Vector3();
   private readonly presetViews: Record<
     CameraPreset,
     { pos: [number, number, number]; target: [number, number, number] }
@@ -53,6 +63,7 @@ export class HybridCameraController {
     }
   ) {
     this.camera = camera;
+    this.isSoftwareGl = isSoftwareGl;
     this.onLodChange = opts?.onLodChange;
     this.onManualOverride = opts?.onManualOverride;
 
@@ -77,6 +88,7 @@ export class HybridCameraController {
     this.controls.addEventListener('start', () => {
       this.manualActive = true;
       this.goal = null;
+      this.touchGoalActive = false;
       if (this.idleOrbit) {
         this.idleOrbit = false;
         this.onManualOverride?.();
@@ -90,6 +102,101 @@ export class HybridCameraController {
     this.camera.position.set(...initial.pos);
     this.controls.target.set(...initial.target);
     this.controls.update();
+  }
+
+  private syncControlsSilently() {
+    const prevDamping = this.controls.enableDamping;
+    this.controls.enableDamping = false;
+    this.controls.update();
+    this.controls.enableDamping = prevDamping;
+  }
+
+  /**
+   * Take temporary camera ownership for a 2-finger pinch-to-zoom & pan gesture.
+   * Cancels scripted transitions/idle orbit and pauses OrbitControls so two-finger
+   * gestures never double-apply or fight single-finger damping.
+   */
+  beginTouchGesture() {
+    if (this.locked) return;
+    this.touchGestureActive = true;
+    this.touchGoalActive = true;
+    this.manualActive = true;
+    this.goal = null;
+    if (this.idleOrbit) {
+      this.idleOrbit = false;
+      this.onManualOverride?.();
+    }
+    this.syncControlsSilently();
+    this.touchGoalPos.copy(this.camera.position);
+    this.touchGoalTarget.copy(this.controls.target);
+    this.controls.enabled = false;
+  }
+
+  /**
+   * Apply simultaneous pinch-to-zoom and screen-space camera panning within the
+   * 3D Neural Cosmos bounds. Zero allocations per event.
+   */
+  applyTouchPinchPan(
+    zoomScale: number,
+    panDeltaX: number,
+    panDeltaY: number,
+    viewportHeight: number
+  ) {
+    if (this.locked) return;
+    if (!this.touchGestureActive) {
+      this.beginTouchGesture();
+    }
+
+    // Offset vector from target -> camera
+    this.panLookOffset.copy(this.touchGoalPos).sub(this.touchGoalTarget);
+    const currentDist = Math.max(0.01, this.panLookOffset.length());
+
+    // Orthonormal screen-space camera basis derived from current goal pose
+    this.panCamForward.copy(this.panLookOffset).divideScalar(-currentDist);
+    this.panCamRight.crossVectors(this.panCamForward, this.upAxis);
+    if (this.panCamRight.lengthSq() < 1e-6) {
+      this.panCamRight.setFromMatrixColumn(this.camera.matrixWorld, 0);
+    }
+    this.panCamRight.normalize();
+    this.panCamUp.crossVectors(this.panCamRight, this.panCamForward).normalize();
+
+    // 1. Screen-space pan scaled proportionally to distance & vertical FOV
+    const fovRad = THREE.MathUtils.degToRad(this.camera.fov);
+    const worldPerPx =
+      (2 * currentDist * Math.tan(fovRad * 0.5)) / Math.max(1, viewportHeight);
+
+    this.panDeltaVec
+      .set(0, 0, 0)
+      .addScaledVector(this.panCamRight, -panDeltaX * worldPerPx * 1.05)
+      .addScaledVector(this.panCamUp, panDeltaY * worldPerPx * 1.05);
+
+    this.touchGoalTarget.add(this.panDeltaVec);
+
+    // Softly bound camera target within the 3D Neural Cosmos scene volume
+    this.touchGoalTarget.x = THREE.MathUtils.clamp(this.touchGoalTarget.x, -7.5, 7.5);
+    this.touchGoalTarget.y = THREE.MathUtils.clamp(this.touchGoalTarget.y, 0.6, 6.2);
+    this.touchGoalTarget.z = THREE.MathUtils.clamp(this.touchGoalTarget.z, -6.5, 6.5);
+
+    // 2. Pinch-to-zoom along camera look axis clamped to OrbitControls min/max distance
+    const safeScale = Math.max(0.5, Math.min(2.0, zoomScale || 1));
+    const nextDist = THREE.MathUtils.clamp(
+      currentDist / safeScale,
+      this.controls.minDistance,
+      this.controls.maxDistance
+    );
+
+    this.panLookOffset.divideScalar(currentDist).multiplyScalar(nextDist);
+    this.touchGoalPos.copy(this.touchGoalTarget).add(this.panLookOffset);
+    this.touchGoalActive = true;
+  }
+
+  /** Release 2-finger gesture ownership and hand control cleanly back to OrbitControls. */
+  endTouchGesture() {
+    if (!this.touchGestureActive) return;
+    this.touchGestureActive = false;
+    this.manualActive = false;
+    this.syncControlsSilently();
+    this.controls.enabled = !this.locked;
   }
 
   calibrateFromAvatarBounds(box: THREE.Box3, fovDeg = 46, aspect = 16 / 9) {
@@ -133,6 +240,7 @@ export class HybridCameraController {
 
   applyPreset(preset: CameraPreset) {
     const view = this.presetViews[preset] ?? this.presetViews.hero;
+    this.touchGoalActive = false;
     this.goal = {
       position: new THREE.Vector3(...view.pos),
       target: new THREE.Vector3(...view.target),
@@ -154,6 +262,7 @@ export class HybridCameraController {
       .add(new THREE.Vector3(0, 0.42, 0));
 
     this.idleOrbit = false;
+    this.touchGoalActive = false;
     this.goal = { position: pos, target };
   }
 
@@ -163,6 +272,7 @@ export class HybridCameraController {
 
   setImmediatePose(pos: THREE.Vector3, target: THREE.Vector3) {
     this.goal = null;
+    this.touchGoalActive = false;
     this.camera.position.copy(pos);
     this.controls.target.copy(target);
     this.controls.update();
@@ -172,12 +282,17 @@ export class HybridCameraController {
     this.idleOrbit = enabled;
     if (enabled) {
       this.goal = null;
+      this.touchGoalActive = false;
     }
   }
 
   setLocked(locked: boolean) {
     this.locked = locked;
-    this.controls.enabled = !locked;
+    if (locked) {
+      this.touchGestureActive = false;
+      this.touchGoalActive = false;
+    }
+    this.controls.enabled = !locked && !this.touchGestureActive;
   }
 
   getLodTier(): CameraLodTier {
@@ -190,7 +305,29 @@ export class HybridCameraController {
   update(dt: number, reducedMotion: boolean): CameraLodTier {
     const safeDt = Math.min(0.05, Math.max(0.001, dt));
 
-    if (this.goal && !this.manualActive) {
+    if (this.touchGoalActive) {
+      if (reducedMotion || this.isSoftwareGl) {
+        this.camera.position.copy(this.touchGoalPos);
+        this.controls.target.copy(this.touchGoalTarget);
+      } else {
+        const alpha = 1 - Math.exp(-18 * safeDt);
+        this.camera.position.lerp(this.touchGoalPos, alpha);
+        this.controls.target.lerp(this.touchGoalTarget, alpha);
+      }
+
+      this.camera.lookAt(this.controls.target);
+
+      if (
+        !this.touchGestureActive &&
+        this.camera.position.distanceToSquared(this.touchGoalPos) < 0.00015 &&
+        this.controls.target.distanceToSquared(this.touchGoalTarget) < 0.00015
+      ) {
+        this.camera.position.copy(this.touchGoalPos);
+        this.controls.target.copy(this.touchGoalTarget);
+        this.touchGoalActive = false;
+        this.syncControlsSilently();
+      }
+    } else if (this.goal && !this.manualActive) {
       const alpha = reducedMotion ? 0.35 : 1 - Math.exp(-4.8 * safeDt);
       this.camera.position.lerp(this.goal.position, alpha);
       this.controls.target.lerp(this.goal.target, alpha);
@@ -209,7 +346,9 @@ export class HybridCameraController {
       this.camera.position.copy(this.controls.target).add(this.orbitOffset);
     }
 
-    this.controls.update();
+    if (!this.touchGestureActive && !this.touchGoalActive) {
+      this.controls.update();
+    }
 
     const tier = this.getLodTier();
     if (tier !== this.lastLodTier) {

@@ -130,14 +130,10 @@ export const ChatOnlyOverlayWindow: React.FC<ChatOnlyOverlayWindowProps> = ({
             exit={{ opacity: 0, scale: 0.94, y: 18 }}
             transition={{ type: 'spring', stiffness: 360, damping: 30, mass: 0.85 }}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-4xl h-[84dvh] max-h-[820px] rounded-3xl uai-panel-strong border border-[rgba(232,121,249,0.34)] shadow-[0_32px_90px_rgba(0,0,0,0.82),0_0_54px_rgba(168,85,247,0.24)] flex flex-col overflow-hidden"
-            style={{
-              backgroundImage:
-                'radial-gradient(90% 60% at 50% 0%, rgba(168, 85, 247, 0.16) 0%, rgba(8, 7, 15, 0.97) 58%)',
-            }}
+            className="w-full max-w-4xl h-[84dvh] max-h-[820px] rounded-3xl uai-panel-strong shadow-[0_32px_90px_rgba(4,3,10,0.82),0_0_54px_rgba(168,85,247,0.22)] flex flex-col overflow-hidden"
           >
-            {/* Top Bar */}
-            <header className="px-4 sm:px-6 py-3.5 sm:py-4 border-b border-white/10 flex flex-wrap items-center justify-between gap-3 shrink-0">
+            {/* Borderless Watercolor Top Bar */}
+            <header className="px-4 sm:px-6 py-3 sm:py-3.5 bg-[linear-gradient(180deg,rgba(24,13,38,0.48)_0%,rgba(12,9,22,0)_100%)] flex flex-wrap items-center justify-between gap-3 shrink-0">
               <div className="flex items-center gap-3 min-w-0">
                 <HelloEonMark size={34} animated={false} />
                 <div className="min-w-0">
@@ -263,10 +259,10 @@ export const ChatOnlyOverlayWindow: React.FC<ChatOnlyOverlayWindowProps> = ({
                       className={`flex flex-col ${isUser ? 'items-end' : 'items-start'}`}
                     >
                       <div
-                        className={`max-w-[88%] sm:max-w-[78%] rounded-2xl px-4 py-3 space-y-1.5 border ${
+                        className={`max-w-[88%] sm:max-w-[78%] rounded-2xl px-4 py-3 space-y-1.5 ${
                           isUser
-                            ? 'bg-gradient-to-br from-[#34144D]/92 to-[#200E36]/92 border-[rgba(232,121,249,0.34)] text-[#FFF5FC]'
-                            : 'bg-[#0F0D1B]/95 border-white/10 text-[#EFEAFD]'
+                            ? 'bg-[radial-gradient(100%_140%_at_15%_0%,rgba(236,72,153,0.28)_0%,rgba(168,85,247,0.2)_55%,rgba(22,12,36,0.78)_100%)] text-[#FFF5FC] uai-text-shadow shadow-[0_10px_28px_rgba(4,3,10,0.42)]'
+                            : 'bg-[radial-gradient(100%_140%_at_10%_0%,rgba(56,189,248,0.12)_0%,rgba(20,15,34,0.68)_65%,rgba(11,9,20,0.62)_100%)] text-[#EFEAFD] uai-text-shadow shadow-[0_10px_28px_rgba(4,3,10,0.38)]'
                         }`}
                       >
                         <div className="flex items-center justify-between gap-4 text-[10px] font-mono uppercase tracking-[0.14em]">
@@ -353,10 +349,10 @@ export const ChatOnlyOverlayWindow: React.FC<ChatOnlyOverlayWindowProps> = ({
               <div ref={bottomRef} />
             </div>
 
-            {/* Direct Text Composer */}
+            {/* Direct Watercolor-Blended Text Composer */}
             <form
               onSubmit={(e) => void handleSubmit(e)}
-              className="p-3.5 sm:p-4 border-t border-white/10 bg-[#07060E]/92 flex items-center gap-2.5 shrink-0"
+              className="p-3.5 sm:p-4 bg-[linear-gradient(180deg,rgba(8,6,15,0)_0%,rgba(8,6,15,0.68)_100%)] flex items-center gap-2.5 shrink-0"
             >
               <input
                 ref={inputRef}
@@ -365,12 +361,12 @@ export const ChatOnlyOverlayWindow: React.FC<ChatOnlyOverlayWindowProps> = ({
                 onChange={(e) => setDraft(e.target.value)}
                 placeholder="Continue the conversation with EON..."
                 disabled={busy}
-                className="flex-1 min-w-0 h-11 px-4 rounded-xl bg-[#0D0B18] border border-white/12 focus:border-[#E879F9] text-sm text-[#FFF5FC] placeholder:text-[#8E87A8] focus:outline-none transition-colors"
+                className="flex-1 min-w-0 h-11 px-4 rounded-xl uai-watercolor-input text-sm text-[#FFF5FC] uai-text-shadow placeholder:text-[#9E96B8]"
               />
               <button
                 type="submit"
                 disabled={busy || !draft.trim()}
-                className="h-11 px-4 sm:px-5 rounded-xl uai-btn-primary text-xs sm:text-sm font-semibold inline-flex items-center gap-2 disabled:opacity-45 disabled:pointer-events-none shrink-0"
+                className="h-11 px-4 sm:px-5 rounded-xl uai-btn-primary uai-text-shadow text-xs sm:text-sm font-semibold inline-flex items-center gap-2 disabled:opacity-45 disabled:pointer-events-none shrink-0"
               >
                 <Send className="w-4 h-4" />
                 <span className="hidden sm:inline">{busy ? 'Sending' : 'Send'}</span>

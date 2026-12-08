@@ -245,6 +245,13 @@ export async function refreshAuthVerificationStatus(): Promise<{
   if (!user) return { user: null, account: null };
   await reload(user);
   const refreshed = auth.currentUser;
+  if (refreshed?.emailVerified) {
+    try {
+      await refreshed.getIdToken(true);
+    } catch {
+      // Non-fatal; firestoreSync will also verify token claims before writing
+    }
+  }
   return {
     user: refreshed,
     account: refreshed ? mapFirebaseUserToAccount(refreshed) : null,
