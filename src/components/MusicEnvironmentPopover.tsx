@@ -55,47 +55,40 @@ export const MusicEnvironmentPopover: React.FC<MusicEnvironmentPopoverProps> = (
   const isActivelyPlaying = musicEnabled && !musicMuted;
 
   return (
-    <section className="relative w-full h-full bg-[#060609] overflow-hidden flex flex-col">
-      {/* Animated Pink-Orchid Atmospheric Backdrop */}
+    <section className="relative w-full h-full bg-[#08080A] overflow-hidden flex flex-col">
+      {/* Subtle Monochrome Atmospheric Depth */}
       <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
         <div
-          className="absolute -top-24 left-1/3 h-[460px] w-[460px] rounded-full uai-orb-float"
+          className="absolute -top-28 left-1/3 h-[420px] w-[420px] rounded-full uai-orb-float"
           style={{
             background:
-              'radial-gradient(circle, rgba(236, 72, 153, 0.26) 0%, rgba(168, 85, 247, 0.1) 46%, transparent 72%)',
+              'radial-gradient(circle, rgba(168, 85, 247, 0.08) 0%, rgba(168, 85, 247, 0.02) 48%, transparent 74%)',
           }}
         />
-        <div
-          className="absolute -bottom-32 right-1/4 h-[500px] w-[500px] rounded-full uai-orb-float-delayed"
-          style={{
-            background:
-              'radial-gradient(circle, rgba(217, 70, 239, 0.24) 0%, rgba(76, 29, 149, 0.08) 50%, transparent 74%)',
-          }}
-        />
-        <div className="absolute inset-0 uai-grid-overlay opacity-70" />
+        <div className="absolute inset-0 uai-grid-overlay opacity-45" />
       </div>
 
       {/* Main Scrollable Full-Page Soundscapes Studio */}
-      <div className="relative z-10 flex-1 min-h-0 eon-tab-panel-scroll">
-        <div className="max-w-6xl mx-auto px-4 sm:px-8 pt-6 pb-12 space-y-6">
+      <div className="relative z-10 flex-1 min-h-0 tab-scroll-container">
+        <div className="max-w-6xl mx-auto px-4 sm:px-8 pt-[78px] pb-14 space-y-6">
           {/* Header Banner */}
-          <div className="rounded-2xl uai-panel-strong px-5 sm:px-7 py-5 flex flex-wrap items-center justify-between gap-4">
+          <div className="tab-scroll-item rounded-2xl eon-smoked-surface px-5 sm:px-7 py-5 flex flex-wrap items-center justify-between gap-4">
             <div className="flex items-center gap-3.5">
               <button
                 type="button"
                 onClick={onClose}
                 aria-label="Back to 3D Stage"
                 title="Back to 3D Stage"
-                className="h-10 w-10 rounded-xl bg-[#0B0912] border border-[rgba(244,114,182,0.3)] text-[#F8E7FA] hover:border-[#F472B6] hover:text-[#F472B6] flex items-center justify-center transition-colors shrink-0"
+                className="h-10 w-10 rounded-xl bg-white/[0.03] border border-white/[0.08] text-[#F4F4F6] hover:border-[#A855F7]/50 hover:text-[#C084FC] flex items-center justify-center transition-colors shrink-0"
               >
                 <ArrowLeft className="w-4 h-4" />
               </button>
               <div>
-                <div className="font-mono text-[11px] tracking-[0.18em] uppercase text-[#F472B6]">
+                <div className="font-mono text-[10px] tracking-[0.18em] uppercase text-[#C084FC]">
                   Spatial Audio Studio
                 </div>
-                <h1 className="font-display text-xl sm:text-2xl font-semibold text-[#FFF5FC] flex items-center gap-2">
-                  <Music className="w-5 h-5 text-[#F472B6]" />
+                <h1 className="font-display text-xl sm:text-2xl font-semibold text-[#F4F4F6] flex items-center gap-2">
+                  <Music className="w-5 h-5 text-[#A855F7]" />
                   Neural Soundscapes &amp; Voice Mix
                 </h1>
               </div>
@@ -106,7 +99,7 @@ export const MusicEnvironmentPopover: React.FC<MusicEnvironmentPopoverProps> = (
                 <button
                   type="button"
                   onClick={onUnlockAudio}
-                  className="h-9 px-4 rounded-lg uai-btn-primary text-xs font-semibold whitespace-nowrap"
+                  className="h-9 px-4 rounded-xl uai-btn-primary text-xs font-semibold whitespace-nowrap"
                 >
                   Unlock Audio
                 </button>
@@ -114,10 +107,10 @@ export const MusicEnvironmentPopover: React.FC<MusicEnvironmentPopoverProps> = (
               <button
                 type="button"
                 onClick={onTogglePlay}
-                className={`h-9 px-4 rounded-lg text-xs font-semibold flex items-center gap-1.5 border transition-colors whitespace-nowrap ${
+                className={`h-9 px-4 rounded-xl text-xs font-semibold flex items-center gap-1.5 border transition-colors whitespace-nowrap ${
                   musicEnabled
-                    ? 'bg-gradient-to-r from-[#A855F7]/30 to-[#EC4899]/30 border-[#F472B6]/55 text-[#FFF5FC]'
-                    : 'bg-[#0B0912] border-[rgba(244,114,182,0.24)] text-[#E4DFF2] hover:border-[#F472B6]'
+                    ? 'bg-[#A855F7]/20 border-[#A855F7]/50 text-[#F4F4F6]'
+                    : 'bg-white/[0.03] border-white/[0.08] text-[#A1A1AA] hover:border-white/[0.16] hover:text-[#F4F4F6]'
                 }`}
               >
                 {musicEnabled ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
@@ -127,10 +120,10 @@ export const MusicEnvironmentPopover: React.FC<MusicEnvironmentPopoverProps> = (
                 type="button"
                 onClick={onToggleMute}
                 aria-label={musicMuted ? 'Unmute ambient music' : 'Mute ambient music'}
-                className={`h-9 px-3 rounded-lg border flex items-center gap-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                className={`h-9 px-3 rounded-xl border flex items-center gap-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
                   musicMuted
-                    ? 'bg-[#EC4899]/22 border-[#F472B6]/55 text-[#F9A8D4]'
-                    : 'bg-[#0B0912] border-[rgba(244,114,182,0.24)] text-[#C7C3D8] hover:text-[#F472B6]'
+                    ? 'bg-[#A855F7]/18 border-[#A855F7]/45 text-[#E9D5FF]'
+                    : 'bg-white/[0.03] border-white/[0.08] text-[#A1A1AA] hover:text-[#F4F4F6] hover:border-white/[0.16]'
                 }`}
               >
                 {musicMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
@@ -140,15 +133,15 @@ export const MusicEnvironmentPopover: React.FC<MusicEnvironmentPopoverProps> = (
           </div>
 
           {/* Animated Kinetic Visualizer Hero */}
-          <div className="rounded-2xl uai-panel-strong p-6 sm:p-8 relative overflow-hidden flex flex-col md:flex-row items-center justify-between gap-8">
+          <div className="tab-scroll-item rounded-2xl eon-smoked-surface p-6 sm:p-8 relative overflow-hidden flex flex-col md:flex-row items-center justify-between gap-8">
             <div className="space-y-2.5 max-w-lg text-center md:text-left">
-              <div className="font-mono text-[10px] uppercase tracking-[0.18em] text-[#F472B6]">
+              <div className="font-mono text-[10px] uppercase tracking-[0.18em] text-[#C084FC]">
                 Now Synthesizing · {currentTrack.subtitle}
               </div>
-              <h2 className="font-display text-2xl sm:text-3xl font-semibold text-[#FFF5FC]">
+              <h2 className="font-display text-2xl sm:text-3xl font-semibold text-[#F4F4F6]">
                 {currentTrack.name}
               </h2>
-              <p className="text-sm text-[#D8D2EC] leading-relaxed">{currentTrack.mood}</p>
+              <p className="text-sm text-[#A1A1AA] leading-relaxed">{currentTrack.mood}</p>
             </div>
 
             {/* Animated Concentric Orbital Disc + Kinetic Equalizer Bars */}
@@ -163,12 +156,12 @@ export const MusicEnvironmentPopover: React.FC<MusicEnvironmentPopoverProps> = (
                       cx="56"
                       cy="56"
                       r="50"
-                      stroke={currentTrack.accentHex}
-                      strokeOpacity="0.65"
-                      strokeWidth="1.5"
+                      stroke="#A855F7"
+                      strokeOpacity="0.55"
+                      strokeWidth="1.25"
                       strokeDasharray="14 8"
                     />
-                    <circle cx="106" cy="56" r="3.5" fill="#F472B6" />
+                    <circle cx="106" cy="56" r="3" fill="#C084FC" />
                   </g>
                   <g
                     className={isActivelyPlaying ? 'uai-orbit-spin-reverse' : ''}
@@ -178,9 +171,8 @@ export const MusicEnvironmentPopover: React.FC<MusicEnvironmentPopoverProps> = (
                       cx="56"
                       cy="56"
                       r="36"
-                      stroke="#E879F9"
-                      strokeOpacity="0.55"
-                      strokeWidth="1.2"
+                      stroke="rgba(255,255,255,0.22)"
+                      strokeWidth="1"
                       strokeDasharray="20 10"
                     />
                   </g>
@@ -188,21 +180,20 @@ export const MusicEnvironmentPopover: React.FC<MusicEnvironmentPopoverProps> = (
                     cx="56"
                     cy="56"
                     r="16"
-                    fill={currentTrack.accentHex}
-                    fillOpacity="0.22"
-                    stroke="#F472B6"
-                    strokeWidth="1.4"
+                    fill="rgba(168,85,247,0.16)"
+                    stroke="#A855F7"
+                    strokeWidth="1.25"
                   />
                 </svg>
-                <Music className="w-5 h-5 text-[#FFF5FC] absolute" />
+                <Music className="w-5 h-5 text-[#F4F4F6] absolute" />
               </div>
 
               <div className="flex items-end gap-1.5 h-20">
                 {EQ_BAR_DELAYS.map((delay, idx) => (
                   <span
                     key={idx}
-                    className={`w-1.5 rounded-full bg-gradient-to-t from-[#A855F7] via-[#D946EF] to-[#F9A8D4] ${
-                      isActivelyPlaying ? 'uai-eq-bar h-full' : 'h-3 opacity-35'
+                    className={`w-1.5 rounded-full bg-gradient-to-t from-[#7E22CE] via-[#A855F7] to-[#E9D5FF] ${
+                      isActivelyPlaying ? 'uai-eq-bar h-full' : 'h-3 opacity-30'
                     }`}
                     style={
                       isActivelyPlaying
@@ -219,8 +210,8 @@ export const MusicEnvironmentPopover: React.FC<MusicEnvironmentPopoverProps> = (
           </div>
 
           {/* 5 Environment Soundtracks */}
-          <div className="space-y-3">
-            <div className="font-mono text-[11px] uppercase tracking-[0.16em] text-[#C7C3D8]">
+          <div className="tab-scroll-item space-y-3">
+            <div className="font-mono text-[10px] uppercase tracking-[0.16em] text-[#71717A]">
               Select Environment Soundtrack
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
@@ -233,23 +224,24 @@ export const MusicEnvironmentPopover: React.FC<MusicEnvironmentPopoverProps> = (
                     onClick={() => onSelectTrack(track.id)}
                     className={`rounded-2xl border p-4 text-left transition-all ${
                       selected
-                        ? 'border-[#F472B6] bg-gradient-to-br from-[#2C123E] to-[#170E25] shadow-[0_0_24px_rgba(236,72,153,0.22)]'
-                        : 'border-white/10 bg-[#0D0B14]/90 hover:border-[#F472B6]/55 hover:bg-[#161022]'
+                        ? 'border-[#A855F7]/55 bg-[#A855F7]/[0.12]'
+                        : 'border-white/[0.08] bg-[#121216]/70 hover:border-white/[0.16] hover:bg-[#18181D]'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-display text-sm font-semibold text-[#FFF5FC] truncate">
+                      <span className="font-display text-sm font-semibold text-[#F4F4F6] truncate">
                         {track.name}
                       </span>
                       <span
-                        className="h-2.5 w-2.5 rounded-full shrink-0"
-                        style={{ backgroundColor: track.accentHex }}
+                        className={`h-2 w-2 rounded-full shrink-0 ${
+                          selected ? 'bg-[#A855F7]' : 'bg-white/25'
+                        }`}
                       />
                     </div>
-                    <div className="mt-1 text-[10px] font-mono uppercase tracking-[0.14em] text-[#F472B6]">
+                    <div className="mt-1 text-[10px] font-mono uppercase tracking-[0.14em] text-[#C084FC]">
                       {track.subtitle}
                     </div>
-                    <div className="mt-2 text-xs text-[#C7C3D8] leading-relaxed">
+                    <div className="mt-2 text-xs text-[#A1A1AA] leading-relaxed">
                       {track.mood}
                     </div>
                   </button>
@@ -259,11 +251,11 @@ export const MusicEnvironmentPopover: React.FC<MusicEnvironmentPopoverProps> = (
           </div>
 
           {/* Independent Volume Controls + Speech Ducking Behavior */}
-          <div className="rounded-2xl uai-panel-strong p-5 sm:p-6 grid grid-cols-1 md:grid-cols-3 gap-6 text-xs">
+          <div className="tab-scroll-item rounded-2xl eon-smoked-surface p-5 sm:p-6 grid grid-cols-1 md:grid-cols-3 gap-6 text-xs">
             <label className="space-y-2">
-              <div className="flex justify-between text-[#D8D2EC]">
+              <div className="flex justify-between text-[#F4F4F6]">
                 <span className="font-medium">Ambient Music</span>
-                <span className="font-mono-tabular text-[#F472B6]">
+                <span className="font-mono-tabular text-[#C084FC]">
                   {Math.round(musicVolume * 100)}%
                 </span>
               </div>
@@ -279,9 +271,9 @@ export const MusicEnvironmentPopover: React.FC<MusicEnvironmentPopoverProps> = (
             </label>
 
             <label className="space-y-2">
-              <div className="flex justify-between text-[#D8D2EC]">
+              <div className="flex justify-between text-[#F4F4F6]">
                 <span className="font-medium">EON Voice</span>
-                <span className="font-mono-tabular text-[#E879F9]">
+                <span className="font-mono-tabular text-[#C084FC]">
                   {Math.round(voiceVolume * 100)}%
                 </span>
               </div>
@@ -297,15 +289,15 @@ export const MusicEnvironmentPopover: React.FC<MusicEnvironmentPopoverProps> = (
             </label>
 
             <div className="space-y-2">
-              <div className="font-medium text-[#D8D2EC]">During EON Speech</div>
-              <div className="grid grid-cols-2 gap-1.5 bg-[#060609] p-1 rounded-xl border border-white/10">
+              <div className="font-medium text-[#F4F4F6]">During EON Speech</div>
+              <div className="grid grid-cols-2 gap-1.5 bg-[#08080A] p-1 rounded-xl border border-white/[0.08]">
                 <button
                   type="button"
                   onClick={() => onChangeDuckMode('duck')}
                   className={`relative py-1.5 rounded-lg text-xs font-medium transition-colors ${
                     duckMode === 'duck'
-                      ? 'text-[#F9A8D4]'
-                      : 'text-[#B8B0CE] hover:text-[#FFF5FC]'
+                      ? 'text-[#F4F4F6]'
+                      : 'text-[#71717A] hover:text-[#F4F4F6]'
                   }`}
                 >
                   {duckMode === 'duck' && (
@@ -313,7 +305,7 @@ export const MusicEnvironmentPopover: React.FC<MusicEnvironmentPopoverProps> = (
                       layoutId="sound-duck-highlight"
                       transition={{ type: 'spring', stiffness: 460, damping: 34 }}
                       aria-hidden="true"
-                      className="absolute inset-0 rounded-lg bg-[#EC4899]/25 border border-[#F472B6]/45"
+                      className="absolute inset-0 rounded-lg bg-[#A855F7]/24 border border-[#A855F7]/45"
                     />
                   )}
                   <span className="relative z-10">Duck Low</span>
@@ -323,8 +315,8 @@ export const MusicEnvironmentPopover: React.FC<MusicEnvironmentPopoverProps> = (
                   onClick={() => onChangeDuckMode('pause')}
                   className={`relative py-1.5 rounded-lg text-xs font-medium transition-colors ${
                     duckMode === 'pause'
-                      ? 'text-[#FFF5FC]'
-                      : 'text-[#B8B0CE] hover:text-[#FFF5FC]'
+                      ? 'text-[#F4F4F6]'
+                      : 'text-[#71717A] hover:text-[#F4F4F6]'
                   }`}
                 >
                   {duckMode === 'pause' && (
@@ -332,7 +324,7 @@ export const MusicEnvironmentPopover: React.FC<MusicEnvironmentPopoverProps> = (
                       layoutId="sound-duck-highlight"
                       transition={{ type: 'spring', stiffness: 460, damping: 34 }}
                       aria-hidden="true"
-                      className="absolute inset-0 rounded-lg bg-[#A855F7]/30 border border-[#E879F9]/45"
+                      className="absolute inset-0 rounded-lg bg-[#A855F7]/24 border border-[#A855F7]/45"
                     />
                   )}
                   <span className="relative z-10">Silence</span>

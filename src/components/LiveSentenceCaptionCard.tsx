@@ -101,20 +101,20 @@ export const LiveSentenceCaptionCard: React.FC<LiveSentenceCaptionCardProps> = (
       animate={{ opacity: 1, y: 0, scale: 1 }}
       exit={{ opacity: 0, y: 8, scale: 0.98 }}
       transition={kineticTransition}
-      className={`pointer-events-auto rounded-3xl uai-watercolor-caption px-4 py-3 sm:px-5 sm:py-3.5 space-y-2 sm:space-y-2.5 overflow-hidden ${
+      className={`pointer-events-auto rounded-2xl eon-smoked-surface px-4 py-3 sm:px-5 sm:py-3.5 space-y-2.5 overflow-hidden ${
         dockCollapsed ? 'max-h-[28dvh] sm:max-h-[34dvh]' : 'max-h-[21dvh] sm:max-h-[26dvh]'
       }`}
     >
-      {/* Borderless Watercolor Header Strip */}
-      <div className="flex items-center justify-between gap-2 sm:gap-3">
+      {/* Smoked-Glass Header Strip */}
+      <div className="flex items-center justify-between gap-2 sm:gap-3 pb-2 border-b border-white/[0.06]">
         <div className="flex items-center gap-2 min-w-0">
-          <Volume2 className="w-3.5 h-3.5 text-[#E879F9] drop-shadow-[0_0_8px_rgba(232,121,249,0.7)] shrink-0" />
-          <span className="font-mono text-[10px] sm:text-[10.5px] font-semibold tracking-[0.12em] sm:tracking-[0.14em] uppercase text-[#F5D0FE] uai-text-shadow-active truncate">
+          <Volume2 className="w-3.5 h-3.5 text-[#A855F7] shrink-0" />
+          <span className="font-mono text-[11px] font-medium tracking-[0.04em] text-[#F4F4F6] truncate">
             {voiceStatus === 'speaking'
-              ? 'Vocal Flow · EON Speaking'
+              ? 'EON Speaking'
               : voiceStatus === 'listening'
-                ? 'Vocal Flow · Listening'
-                : 'Voice Issue'}
+                ? 'Listening'
+                : 'Voice Status'}
           </span>
         </div>
 
@@ -133,12 +133,12 @@ export const LiveSentenceCaptionCard: React.FC<LiveSentenceCaptionCardProps> = (
             type="button"
             onClick={onOpenChatOverlay}
             title="Open full saved conversation history (or drag Mic onto EON)"
-            className="min-h-[28px] sm:min-h-0 px-2.5 py-1 rounded-lg uai-watercolor-chip text-[11px] font-medium text-[#CFFAFE] hover:text-white uai-text-shadow-cyan flex items-center gap-1.5 transition-all whitespace-nowrap shrink-0 touch-manipulation"
+            className="min-h-[28px] sm:min-h-0 px-2.5 py-1 rounded-full uai-watercolor-chip text-[11px] font-medium text-[#A1A1AA] hover:text-[#F4F4F6] flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 touch-manipulation"
           >
-            <History className="w-3.5 h-3.5 text-[#67E8F9] shrink-0" />
+            <History className="w-3.5 h-3.5 text-[#A855F7] shrink-0" />
             <span>History</span>
             {savedMessageCount > 0 && (
-              <span className="font-mono text-[10px] text-[#F0ABFC] tabular-nums">
+              <span className="font-mono text-[10px] text-[#71717A] tabular-nums">
                 {savedMessageCount}
               </span>
             )}
@@ -148,12 +148,12 @@ export const LiveSentenceCaptionCard: React.FC<LiveSentenceCaptionCardProps> = (
             <button
               type="button"
               onClick={onToggleMute}
-              className="min-h-[28px] sm:min-h-0 px-2.5 py-1 rounded-lg uai-watercolor-chip text-[11px] font-medium text-[#F5F3FF] hover:text-white uai-text-shadow flex items-center gap-1.5 transition-all whitespace-nowrap shrink-0 touch-manipulation"
+              className="min-h-[28px] sm:min-h-0 px-2.5 py-1 rounded-full uai-watercolor-chip text-[11px] font-medium text-[#F4F4F6] flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 touch-manipulation"
             >
               {voiceMuted ? (
                 <MicOff className="w-3.5 h-3.5 text-[#F43F5E]" />
               ) : (
-                <Mic className="w-3.5 h-3.5 text-[#E879F9]" />
+                <Mic className="w-3.5 h-3.5 text-[#A855F7]" />
               )}
               <span>{voiceMuted ? 'Muted' : 'Mic On'}</span>
             </button>
@@ -174,30 +174,30 @@ export const LiveSentenceCaptionCard: React.FC<LiveSentenceCaptionCardProps> = (
 
       {/* Error Message */}
       {voiceStatus === 'error' && voiceStatusText && (
-        <p className="text-xs sm:text-sm text-[#FDA4AF] uai-text-shadow leading-relaxed">
+        <p className="text-xs sm:text-sm text-[#FDA4AF] leading-relaxed">
           {voiceStatusText}
         </p>
       )}
 
-      {/* Single-Sentence Kinetic User Input Caption ("EON Hears · You") — Soft Cyan Watercolor Mist */}
+      {/* Single-Sentence Kinetic User Input Caption */}
       {isVoiceLive && liveTranscriptEnabled && (
         <div
           aria-live="polite"
-          className="rounded-2xl bg-[radial-gradient(90%_140%_at_15%_0%,rgba(56,189,248,0.14)_0%,rgba(12,10,22,0.34)_68%,rgba(6,6,9,0.16)_100%)] px-3 py-2 space-y-1 overflow-hidden"
+          className="rounded-xl bg-white/[0.03] border border-white/[0.06] px-3 py-2 space-y-1 overflow-hidden"
         >
           <div className="flex items-center justify-between gap-2">
-            <span className="font-mono text-[10px] tracking-[0.14em] uppercase text-[#67E8F9] uai-text-shadow-cyan">
-              EON Hears · You
+            <span className="font-mono text-[10.5px] text-[#A1A1AA]">
+              You
             </span>
             <div className="flex items-center gap-2.5">
-              <span className="font-mono text-[9.5px] tracking-[0.1em] uppercase text-[#B5AEC9] uai-text-shadow hidden sm:inline">
-                Saving full log silently
+              <span className="text-[10px] text-[#71717A] hidden sm:inline">
+                Saved to transcript
               </span>
               {userSentence && (
                 <button
                   type="button"
                   onClick={onClearUserSentence}
-                  className="text-[10.5px] font-medium text-[#C7C3D8] hover:text-white uai-text-shadow transition-colors"
+                  className="text-[10.5px] font-medium text-[#A1A1AA] hover:text-[#F4F4F6] transition-colors"
                 >
                   Clear
                 </button>
@@ -212,26 +212,26 @@ export const LiveSentenceCaptionCard: React.FC<LiveSentenceCaptionCardProps> = (
                 initial={
                   prefersReducedMotion
                     ? { opacity: 0 }
-                    : { opacity: 0, y: 10, scale: 0.985 }
+                    : { opacity: 0, y: 8 }
                 }
                 animate={
                   prefersReducedMotion
                     ? { opacity: 1 }
-                    : { opacity: 1, y: 0, scale: 1 }
+                    : { opacity: 1, y: 0 }
                 }
                 exit={
                   prefersReducedMotion
                     ? { opacity: 0 }
-                    : { opacity: 0, y: -10, scale: 0.985 }
+                    : { opacity: 0, y: -8 }
                 }
                 transition={kineticTransition}
-                className="text-[13px] sm:text-[14px] text-[#F5F3FF] uai-text-shadow-cyan leading-snug"
+                className="text-[13px] sm:text-[14px] text-[#F4F4F6] leading-snug"
               >
                 {userSentence || (
-                  <span className="text-[#C7C3D8] uai-text-shadow">
+                  <span className="text-[#71717A]">
                     {voiceMuted
                       ? 'Microphone muted — unmute to transcribe your voice.'
-                      : 'Listening — speak naturally or drag Mic onto EON for full transcript...'}
+                      : 'Listening — speak naturally or drag Mic onto EON for history...'}
                   </span>
                 )}
               </motion.p>
@@ -242,8 +242,8 @@ export const LiveSentenceCaptionCard: React.FC<LiveSentenceCaptionCardProps> = (
 
       {/* Minimal Hint when User Transcript Hidden & EON Hasn't Spoken Yet */}
       {isVoiceLive && !liveTranscriptEnabled && !agentSentence && (
-        <p className="text-xs sm:text-sm text-[#D8D2EC] uai-text-shadow leading-relaxed">
-          Listening — drag Mic onto EON anytime to open your full saved transcript.
+        <p className="text-xs sm:text-sm text-[#A1A1AA] leading-relaxed">
+          Listening — drag Mic onto EON anytime to open your full transcript.
         </p>
       )}
 
@@ -252,15 +252,15 @@ export const LiveSentenceCaptionCard: React.FC<LiveSentenceCaptionCardProps> = (
         <div
           aria-live="polite"
           className={`space-y-0.5 overflow-hidden ${
-            isVoiceLive && liveTranscriptEnabled ? 'pt-1.5' : ''
+            isVoiceLive && liveTranscriptEnabled ? 'pt-1' : ''
           }`}
         >
           <div className="flex items-center justify-between gap-2">
-            <span className="font-mono text-[10px] tracking-[0.14em] uppercase text-[#F0ABFC] uai-text-shadow-active">
+            <span className="font-mono text-[10.5px] font-medium text-[#A855F7]">
               EON
             </span>
-            <span className="font-mono text-[9.5px] tracking-[0.12em] uppercase text-[#B5AEC9] uai-text-shadow">
-              Live Sentence
+            <span className="text-[10px] text-[#71717A]">
+              Live response
             </span>
           </div>
           <div className="relative min-h-[26px] overflow-hidden">
@@ -270,20 +270,20 @@ export const LiveSentenceCaptionCard: React.FC<LiveSentenceCaptionCardProps> = (
                 initial={
                   prefersReducedMotion
                     ? { opacity: 0 }
-                    : { opacity: 0, y: 12, scale: 0.985 }
+                    : { opacity: 0, y: 10 }
                 }
                 animate={
                   prefersReducedMotion
                     ? { opacity: 1 }
-                    : { opacity: 1, y: 0, scale: 1 }
+                    : { opacity: 1, y: 0 }
                 }
                 exit={
                   prefersReducedMotion
                     ? { opacity: 0 }
-                    : { opacity: 0, y: -12, scale: 0.985 }
+                    : { opacity: 0, y: -10 }
                 }
                 transition={kineticTransition}
-                className="font-display text-[15px] sm:text-[17px] font-medium text-[#FFF5FC] uai-text-shadow-display leading-[1.48] tracking-[0.01em]"
+                className="font-display text-[15px] sm:text-[16.5px] font-medium text-[#F4F4F6] leading-[1.5]"
               >
                 {agentSentence}
               </motion.p>

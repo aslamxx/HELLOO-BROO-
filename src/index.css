@@ -2,21 +2,22 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
-  --background: #060609;
-  --surface: rgba(17, 17, 24, 0.78);
-  --surface-solid: #111118;
-  --surface-elevated: rgba(24, 21, 36, 0.88);
-  --border: rgba(217, 70, 239, 0.22);
+  --background: #08080a;
+  --background-recessed: #0b0c0e;
+  --surface: rgba(18, 18, 22, 0.65);
+  --surface-solid: #121216;
+  --surface-elevated: rgba(22, 22, 27, 0.78);
+  --border: rgba(255, 255, 255, 0.08);
   --border-subtle: rgba(255, 255, 255, 0.08);
-  --border-hover: rgba(232, 121, 249, 0.52);
+  --border-hover: rgba(255, 255, 255, 0.16);
   --primary: #a855f7;
-  --primary-magenta: #d946ef;
-  --accent-lavender: #e879f9;
-  --aura-violet: #4c1d95;
-  --aura-magenta: #701a75;
-  --text-primary: #f5f3ff;
-  --text-secondary: #c7c3d8;
-  --text-muted: #9b95b3;
+  --primary-soft: rgba(168, 85, 247, 0.16);
+  --primary-border: rgba(168, 85, 247, 0.42);
+  --accent-amethyst: #a855f7;
+  --accent-amethyst-light: #c084fc;
+  --text-primary: #f4f4f6;
+  --text-secondary: #a1a1aa;
+  --text-muted: #71717a;
 }
 
 @layer base {
@@ -42,7 +43,8 @@
   h2,
   h3,
   .font-display {
-    font-family: "Space Grotesk", "Plus Jakarta Sans", sans-serif;
+    font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+    letter-spacing: -0.015em;
     text-wrap: balance;
   }
 
@@ -55,33 +57,55 @@
   button:focus-visible,
   input:focus-visible,
   select:focus-visible,
+  textarea:focus-visible,
   a:focus-visible {
-    outline: 2px solid #e879f9;
+    outline: 2px solid #a855f7;
     outline-offset: 2px;
   }
 }
 
-/* Futuristic UAI architectural grid overlay for empty HUD periphery */
+/* Subtle dark-room architectural hairline grid (monochrome zinc, zero neon) */
 .uai-grid-overlay {
   background-image:
-    linear-gradient(to right, rgba(244, 114, 182, 0.04) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(217, 70, 239, 0.035) 1px, transparent 1px);
-  background-size: 44px 44px;
-  mask-image: radial-gradient(ellipse 72% 72% at 50% 50%, rgba(0, 0, 0, 0.1) 0%, rgba(0, 0, 0, 0.85) 100%);
-  -webkit-mask-image: radial-gradient(ellipse 72% 72% at 50% 50%, rgba(0, 0, 0, 0.1) 0%, rgba(0, 0, 0, 0.85) 100%);
+    linear-gradient(to right, rgba(255, 255, 255, 0.024) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.02) 1px, transparent 1px);
+  background-size: 48px 48px;
+  mask-image: radial-gradient(ellipse 70% 70% at 50% 50%, rgba(0, 0, 0, 0.06) 0%, rgba(0, 0, 0, 0.72) 100%);
+  -webkit-mask-image: radial-gradient(ellipse 70% 70% at 50% 50%, rgba(0, 0, 0, 0.06) 0%, rgba(0, 0, 0, 0.72) 100%);
 }
 
-/* Luxury Smoked-Glass Sticky Header with 1px translucent hairline */
-.eon-smoked-header {
-  background:
-    radial-gradient(52% 180% at 50% -25%, rgba(236, 72, 153, 0.14) 0%, rgba(168, 85, 247, 0.06) 48%, rgba(6, 6, 9, 0) 82%),
-    radial-gradient(36% 160% at 8% 0%, rgba(168, 85, 247, 0.12) 0%, rgba(6, 6, 9, 0) 78%),
-    radial-gradient(36% 160% at 92% 0%, rgba(217, 70, 239, 0.1) 0%, rgba(6, 6, 9, 0) 78%),
-    rgba(8, 7, 14, 0.72);
-  -webkit-backdrop-filter: blur(24px) saturate(145%);
-  backdrop-filter: blur(24px) saturate(145%);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
-  box-shadow: 0 10px 34px rgba(3, 2, 8, 0.42);
+/* VisionOS / macOS Smoked-Glass Floating Capsule (border-radius: 9999px + 1px hairline) */
+.eon-floating-capsule {
+  background: rgba(18, 18, 22, 0.65);
+  -webkit-backdrop-filter: blur(24px) saturate(120%);
+  backdrop-filter: blur(24px) saturate(120%);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 9999px;
+}
+
+/* Smoked-Glass Floating Sheet / Popover Surface (hairline border, zero heavy shadows) */
+.eon-smoked-surface {
+  background: rgba(18, 18, 22, 0.72);
+  -webkit-backdrop-filter: blur(24px) saturate(120%);
+  backdrop-filter: blur(24px) saturate(120%);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+/* Progressive Disclosure Auto-Dimming Chrome (3D Stage only: 0.35 idle -> 1.0 hover/tap/focus) */
+.eon-stage-chrome {
+  opacity: 1;
+  transition: opacity 380ms cubic-bezier(0.16, 1, 0.3, 1);
+  will-change: opacity;
+}
+
+.eon-stage-chrome-dimmed {
+  opacity: 0.35;
+}
+
+.eon-stage-chrome-dimmed:hover,
+.eon-stage-chrome-dimmed:focus-within {
+  opacity: 1;
+  transition-duration: 160ms;
 }
 
 /* Horizontal tab bar strip with hidden scrollbars & smooth touch momentum */
@@ -98,29 +122,27 @@
   display: none;
 }
 
-/* GPU-composited sliding active tab indicator (cubic-bezier(0.16, 1, 0.3, 1)) */
+/* GPU-composited sliding active tab indicator — Restrained Muted Amethyst (#A855F7) */
 .eon-tab-indicator {
   position: absolute;
   left: 0;
-  bottom: 0;
+  bottom: 2px;
   width: 1px;
   height: 2px;
   border-radius: 9999px;
   transform-origin: left center;
-  background: linear-gradient(90deg, #a855f7 0%, #f472b6 52%, #e879f9 100%);
-  box-shadow:
-    0 0 12px rgba(244, 114, 182, 0.72),
-    0 -2px 14px rgba(168, 85, 247, 0.42);
+  background: #a855f7;
+  box-shadow: 0 0 10px rgba(168, 85, 247, 0.55);
   transition:
-    transform 380ms cubic-bezier(0.16, 1, 0.3, 1),
-    opacity 220ms ease;
+    transform 360ms cubic-bezier(0.16, 1, 0.3, 1),
+    opacity 200ms ease;
   will-change: transform, opacity;
   pointer-events: none;
 }
 
-/* Locked below-header viewport with horizontal scroll-snap track */
+/* Full-Bleed 100dvh Horizontal Scroll-Snap Studio Track */
 .eon-studio-track {
-  height: calc(100dvh - var(--eon-header-height, 50px));
+  height: 100dvh;
   display: flex;
   width: 100%;
   overflow-x: auto;
@@ -147,14 +169,28 @@
   overflow: hidden;
 }
 
-/* Independent vertical tab panel scrolling with 5% top / 7% bottom dissolve fade & hidden scrollbars */
+/* Magnetic Proximity Tab Scroll Container + Top/Bottom Edge Dissolve Mask */
+.tab-scroll-container,
 .eon-tab-panel-scroll {
+  height: 100%;
   overflow-y: auto;
   overflow-x: hidden;
-  overscroll-behavior-y: contain;
+
+  /* Silky native momentum on iOS & Android */
   -webkit-overflow-scrolling: touch;
+  scroll-behavior: smooth;
+
+  /* Stops mobile pull-to-refresh or parent page bounce when hitting ends */
+  overscroll-behavior-y: contain;
+
+  /* Gentle magnetic snapping (use 'proximity' so long content never feels trapped) */
+  scroll-snap-type: y proximity;
+
+  /* Hide clunky scrollbars while keeping full wheel/touch functionality */
   scrollbar-width: none;
   -ms-overflow-style: none;
+
+  /* Subtle top/bottom dissolve fade so content melts cleanly beneath floating chrome */
   mask-image: linear-gradient(
     to bottom,
     transparent 0%,
@@ -171,175 +207,134 @@
   );
 }
 
+.tab-scroll-container::-webkit-scrollbar,
 .eon-tab-panel-scroll::-webkit-scrollbar {
   display: none;
 }
 
-/* Crisp layered text shadows for high legibility over smoked-glass surfaces */
+/* Apply to cards or sections inside tabs for subtle magnetic resting alignment */
+.tab-scroll-item {
+  scroll-snap-align: start;
+  scroll-margin-top: 24px;
+}
+
+/* Subtle legibility text shadows over 3D WebGL stage */
 .uai-text-shadow {
-  text-shadow:
-    0 1px 3px rgba(4, 3, 10, 0.94),
-    0 2px 12px rgba(6, 6, 9, 0.78);
+  text-shadow: 0 1px 4px rgba(8, 8, 10, 0.82);
 }
 
 .uai-text-shadow-display {
-  text-shadow:
-    0 2px 6px rgba(4, 3, 10, 0.96),
-    0 4px 18px rgba(6, 6, 9, 0.82),
-    0 0 22px rgba(217, 70, 239, 0.32);
+  text-shadow: 0 2px 12px rgba(8, 8, 10, 0.88);
 }
 
 .uai-text-shadow-active {
-  text-shadow:
-    0 1px 4px rgba(4, 3, 10, 0.95),
-    0 0 14px rgba(244, 114, 182, 0.65);
+  text-shadow: 0 1px 6px rgba(8, 8, 10, 0.85);
 }
 
 .uai-text-shadow-cyan {
-  text-shadow:
-    0 1px 4px rgba(4, 3, 10, 0.95),
-    0 0 14px rgba(103, 232, 249, 0.45);
+  text-shadow: 0 1px 4px rgba(8, 8, 10, 0.82);
 }
 
-/* Soft watercolor active tab mist & subtle button washes */
-.uai-watercolor-tab-active {
-  background: radial-gradient(
-    75% 110% at 50% 55%,
-    rgba(236, 72, 153, 0.24) 0%,
-    rgba(168, 85, 247, 0.12) 52%,
-    rgba(6, 6, 9, 0) 100%
-  );
-}
-
+/* Tactile Smoked-Glass Interactive Micro-Chips (hairline border, zero heavy shadows) */
 .uai-watercolor-chip {
-  background: radial-gradient(
-    110% 130% at 50% 0%,
-    rgba(217, 70, 239, 0.16) 0%,
-    rgba(24, 14, 38, 0.36) 62%,
-    rgba(10, 8, 18, 0.22) 100%
-  );
-  box-shadow: 0 4px 18px rgba(4, 3, 10, 0.36);
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  transition:
+    background-color 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    color 180ms ease;
 }
 
 .uai-watercolor-chip:hover {
-  background: radial-gradient(
-    110% 130% at 50% 0%,
-    rgba(236, 72, 153, 0.28) 0%,
-    rgba(168, 85, 247, 0.18) 65%,
-    rgba(16, 10, 28, 0.35) 100%
-  );
-  box-shadow: 0 4px 22px rgba(217, 70, 239, 0.22);
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.16);
 }
 
-/* Borderless watercolor-blended text input & composer field */
+/* Minimal Obsidian Input Field with Single Amethyst Focus Ring */
 .uai-watercolor-input {
-  background:
-    radial-gradient(85% 140% at 15% 0%, rgba(168, 85, 247, 0.14) 0%, rgba(6, 6, 9, 0) 70%),
-    radial-gradient(80% 140% at 88% 100%, rgba(236, 72, 153, 0.11) 0%, rgba(6, 6, 9, 0) 72%),
-    linear-gradient(135deg, rgba(19, 14, 30, 0.72) 0%, rgba(10, 8, 17, 0.82) 100%);
-  border: 1px solid transparent;
-  box-shadow:
-    inset 0 1px 12px rgba(4, 3, 10, 0.45),
-    0 6px 24px rgba(4, 3, 10, 0.35);
-  transition: background 200ms ease, box-shadow 200ms ease;
+  background: rgba(11, 12, 14, 0.85);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  transition:
+    background-color 180ms ease,
+    border-color 180ms ease;
 }
 
 .uai-watercolor-input:focus {
   outline: none;
-  box-shadow:
-    inset 0 0 22px rgba(168, 85, 247, 0.15),
-    0 0 26px rgba(217, 70, 239, 0.24),
-    0 6px 24px rgba(4, 3, 10, 0.48);
+  background: rgba(14, 14, 18, 0.94);
+  border-color: rgba(168, 85, 247, 0.55);
 }
 
-/* Dreamy watercolor-overlay live voice caption wash (zero borders, dissolves into stage) */
+/* Smoked-Glass Live Voice Caption Surface */
 .uai-watercolor-caption {
-  background:
-    radial-gradient(68% 130% at 50% 0%, rgba(217, 70, 239, 0.22) 0%, rgba(168, 85, 247, 0.08) 46%, rgba(6, 6, 9, 0) 80%),
-    radial-gradient(52% 110% at 14% 85%, rgba(56, 189, 248, 0.11) 0%, rgba(6, 6, 9, 0) 72%),
-    radial-gradient(52% 110% at 88% 85%, rgba(236, 72, 153, 0.14) 0%, rgba(6, 6, 9, 0) 72%),
-    linear-gradient(180deg, rgba(16, 11, 26, 0.68) 0%, rgba(9, 7, 16, 0.56) 65%, rgba(6, 6, 9, 0.36) 100%);
-  box-shadow:
-    0 20px 54px rgba(4, 3, 10, 0.52),
-    0 0 42px rgba(168, 85, 247, 0.14);
+  background: rgba(18, 18, 22, 0.68);
+  -webkit-backdrop-filter: blur(24px) saturate(120%);
+  backdrop-filter: blur(24px) saturate(120%);
+  border: 1px solid rgba(255, 255, 255, 0.08);
 }
 
-/* Ambient radial rose-pink & violet-magenta atmospheric glows for the landing stage */
+/* Restrained Obsidian Depth Vignette (replaces neon multi-color aurora) */
 .uai-ambient-aura {
   background:
-    radial-gradient(56% 30% at 50% 0%, rgba(236, 72, 153, 0.24) 0%, rgba(217, 70, 239, 0.1) 46%, rgba(6, 6, 9, 0) 78%),
-    radial-gradient(46% 42% at 8% 18%, rgba(217, 70, 239, 0.24) 0%, rgba(112, 26, 117, 0.08) 46%, rgba(6, 6, 9, 0) 76%),
-    radial-gradient(46% 42% at 92% 20%, rgba(244, 114, 182, 0.22) 0%, rgba(168, 85, 247, 0.08) 48%, rgba(6, 6, 9, 0) 76%),
-    radial-gradient(58% 36% at 50% 100%, rgba(217, 70, 239, 0.26) 0%, rgba(168, 85, 247, 0.12) 44%, rgba(6, 6, 9, 0) 76%);
+    radial-gradient(62% 48% at 50% 44%, rgba(168, 85, 247, 0.055) 0%, rgba(11, 12, 14, 0) 68%),
+    radial-gradient(80% 60% at 50% 100%, rgba(8, 8, 10, 0.55) 0%, rgba(8, 8, 10, 0) 75%);
 }
 
 @keyframes uaiAuroraBreath {
   0%,
   100% {
-    opacity: 0.52;
+    opacity: 0.38;
     transform: scale(1) translate3d(0, 0, 0);
   }
   50% {
-    opacity: 0.82;
-    transform: scale(1.035) translate3d(0, -6px, 0);
+    opacity: 0.58;
+    transform: scale(1.02) translate3d(0, -4px, 0);
   }
 }
 
-@keyframes uaiAuroraDrift {
-  0%,
-  100% {
-    opacity: 0.42;
-    transform: translate3d(-1.5%, 0, 0) scale(1);
-  }
-  50% {
-    opacity: 0.72;
-    transform: translate3d(1.5%, -8px, 0) scale(1.04);
-  }
-}
-
-/* Soft drifting prismatic pink-orchid & violet perimeter color ribbons (center stays clear for EON) */
 .uai-landing-aurora {
-  background:
-    radial-gradient(38% 52% at 6% 68%, rgba(236, 72, 153, 0.22) 0%, rgba(168, 85, 247, 0.08) 45%, transparent 74%),
-    radial-gradient(38% 52% at 94% 66%, rgba(192, 38, 211, 0.22) 0%, rgba(56, 189, 248, 0.08) 48%, transparent 74%),
-    radial-gradient(48% 24% at 50% 96%, rgba(244, 114, 182, 0.22) 0%, rgba(217, 70, 239, 0.1) 46%, transparent 76%);
-  animation: uaiAuroraBreath 9s ease-in-out infinite;
+  background: radial-gradient(
+    46% 36% at 50% 50%,
+    rgba(168, 85, 247, 0.07) 0%,
+    rgba(8, 8, 10, 0) 72%
+  );
+  animation: uaiAuroraBreath 10s ease-in-out infinite;
   will-change: transform, opacity;
 }
 
 .uai-landing-aurora-secondary {
-  background:
-    radial-gradient(44% 26% at 24% 4%, rgba(244, 114, 182, 0.2) 0%, rgba(217, 70, 239, 0.06) 50%, transparent 76%),
-    radial-gradient(42% 28% at 78% 6%, rgba(168, 85, 247, 0.22) 0%, rgba(236, 72, 153, 0.08) 50%, transparent 76%);
-  animation: uaiAuroraDrift 13s ease-in-out infinite;
-  will-change: transform, opacity;
+  background: radial-gradient(
+    50% 30% at 50% 0%,
+    rgba(255, 255, 255, 0.025) 0%,
+    rgba(8, 8, 10, 0) 75%
+  );
+  opacity: 0.6;
 }
 
-/* Prevent iOS Safari CoreAnimation tile flicker when compositing animated full-screen layers over WebGL */
 @media (max-width: 767px), (hover: none) and (pointer: coarse) {
   .uai-landing-aurora,
   .uai-landing-aurora-secondary {
     animation: none;
     will-change: auto;
-    opacity: 0.62;
+    opacity: 0.45;
   }
 
   .uai-grid-overlay {
     mask-image: none;
     -webkit-mask-image: none;
-    opacity: 0.55;
+    opacity: 0.4;
   }
 }
 
-/* Full-Page Header View Entrance & Animated Ambient Backdrop */
+/* Refined Motion Keyframes (compositor-only GPU transforms & opacity) */
 @keyframes uaiPageEnter {
   0% {
     opacity: 0;
-    transform: translate3d(0, 14px, 0) scale(0.992);
+    transform: translate3d(0, 10px, 0);
   }
   100% {
     opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
+    transform: translate3d(0, 0, 0);
   }
 }
 
@@ -347,11 +342,11 @@
   0%,
   100% {
     transform: translate3d(0, 0, 0) scale(1);
-    opacity: 0.65;
+    opacity: 0.4;
   }
   50% {
-    transform: translate3d(18px, -16px, 0) scale(1.08);
-    opacity: 0.95;
+    transform: translate3d(12px, -10px, 0) scale(1.04);
+    opacity: 0.65;
   }
 }
 
@@ -375,26 +370,26 @@
 }
 
 .uai-page-enter {
-  animation: uaiPageEnter 320ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: uaiPageEnter 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .uai-orb-float {
-  animation: uaiOrbFloat 11s ease-in-out infinite;
+  animation: uaiOrbFloat 14s ease-in-out infinite;
   will-change: transform, opacity;
 }
 
 .uai-orb-float-delayed {
-  animation: uaiOrbFloat 15s ease-in-out -4s infinite reverse;
+  animation: uaiOrbFloat 18s ease-in-out -5s infinite reverse;
   will-change: transform, opacity;
 }
 
 .uai-orbit-spin {
-  animation: uaiOrbitSpin 28s linear infinite;
+  animation: uaiOrbitSpin 32s linear infinite;
   will-change: transform;
 }
 
 .uai-orbit-spin-reverse {
-  animation: uaiOrbitSpin 40s linear infinite reverse;
+  animation: uaiOrbitSpin 44s linear infinite reverse;
   will-change: transform;
 }
 
@@ -404,15 +399,15 @@
   will-change: transform;
 }
 
-/* Subtle listening-mode breathing glow for bottom dock microphone icon (compositor-only GPU properties) */
+/* Muted Amethyst (#A855F7) Breathing Voice Pulse for Active Mic */
 @keyframes uaiMicBreathHalo {
   0%,
   100% {
-    opacity: 0.34;
-    transform: scale(0.96);
+    opacity: 0.3;
+    transform: scale(0.95);
   }
   50% {
-    opacity: 0.78;
+    opacity: 0.72;
     transform: scale(1.16);
   }
 }
@@ -420,12 +415,12 @@
 @keyframes uaiMicBreathRing {
   0%,
   100% {
-    opacity: 0.62;
+    opacity: 0.58;
     transform: scale(1);
   }
   50% {
-    opacity: 0.18;
-    transform: scale(1.15);
+    opacity: 0.14;
+    transform: scale(1.18);
   }
 }
 
@@ -444,8 +439,8 @@
 .uai-mic-breath-halo {
   background: radial-gradient(
     circle,
-    rgba(244, 114, 182, 0.52) 0%,
-    rgba(232, 121, 249, 0.3) 48%,
+    rgba(168, 85, 247, 0.48) 0%,
+    rgba(168, 85, 247, 0.18) 50%,
     rgba(168, 85, 247, 0) 74%
   );
   animation: uaiMicBreathHalo 2.6s ease-in-out infinite;
@@ -462,163 +457,128 @@
   will-change: transform, opacity;
 }
 
-/* Watercolor-blended translucent obsidian overlay surfaces (zero hard borders, no backdrop-blur over WebGL) */
+/* Unified Smoked-Glass Panels & Obsidian Matte Studios (1px hairline borders, zero heavy shadows) */
 .uai-panel {
-  background:
-    radial-gradient(80% 130% at 20% 0%, rgba(168, 85, 247, 0.16) 0%, rgba(6, 6, 9, 0) 70%),
-    radial-gradient(70% 120% at 85% 100%, rgba(236, 72, 153, 0.12) 0%, rgba(6, 6, 9, 0) 72%),
-    linear-gradient(180deg, rgba(16, 12, 26, 0.64) 0%, rgba(9, 8, 16, 0.54) 100%);
-  border: 0;
-  box-shadow:
-    0 14px 40px rgba(4, 3, 10, 0.52),
-    0 0 28px rgba(168, 85, 247, 0.1);
+  background: rgba(18, 18, 22, 0.65);
+  -webkit-backdrop-filter: blur(24px) saturate(120%);
+  backdrop-filter: blur(24px) saturate(120%);
+  border: 1px solid rgba(255, 255, 255, 0.08);
 }
 
 .uai-panel-strong {
-  background:
-    radial-gradient(72% 110% at 18% 0%, rgba(217, 70, 239, 0.18) 0%, rgba(168, 85, 247, 0.05) 48%, rgba(6, 6, 9, 0) 78%),
-    radial-gradient(64% 110% at 86% 95%, rgba(236, 72, 153, 0.14) 0%, rgba(56, 189, 248, 0.05) 52%, rgba(6, 6, 9, 0) 80%),
-    linear-gradient(180deg, rgba(17, 12, 28, 0.82) 0%, rgba(9, 8, 16, 0.76) 100%);
-  border: 0;
-  box-shadow:
-    0 22px 58px rgba(4, 3, 10, 0.68),
-    0 0 38px rgba(168, 85, 247, 0.14);
+  background: rgba(18, 18, 22, 0.72);
+  -webkit-backdrop-filter: blur(24px) saturate(120%);
+  backdrop-filter: blur(24px) saturate(120%);
+  border: 1px solid rgba(255, 255, 255, 0.08);
 }
 
-/* Watercolor Obsidian Studio Surfaces — blended ambient washes without rigid box lines */
 .obsidian-studio {
   background:
-    radial-gradient(64% 40% at 14% 0%, rgba(217, 70, 239, 0.16) 0%, rgba(168, 85, 247, 0.05) 48%, rgba(6, 6, 9, 0) 78%),
-    radial-gradient(56% 36% at 88% 8%, rgba(244, 114, 182, 0.14) 0%, rgba(56, 189, 248, 0.04) 50%, rgba(6, 6, 9, 0) 78%),
-    radial-gradient(60% 42% at 50% 100%, rgba(168, 85, 247, 0.1) 0%, rgba(6, 6, 9, 0) 76%),
-    linear-gradient(180deg, rgba(9, 7, 16, 0.94) 0%, rgba(6, 6, 9, 0.97) 100%);
+    radial-gradient(56% 32% at 50% 0%, rgba(168, 85, 247, 0.05) 0%, rgba(11, 12, 14, 0) 74%),
+    #08080a;
 }
 
 .obsidian-card {
   position: relative;
-  background:
-    radial-gradient(75% 110% at 12% 0%, rgba(217, 70, 239, 0.14) 0%, rgba(6, 6, 9, 0) 68%),
-    radial-gradient(65% 100% at 90% 100%, rgba(168, 85, 247, 0.11) 0%, rgba(6, 6, 9, 0) 70%),
-    linear-gradient(180deg, rgba(20, 15, 32, 0.76) 0%, rgba(11, 9, 19, 0.82) 100%);
-  border: 0;
-  box-shadow:
-    0 18px 46px rgba(4, 3, 10, 0.56),
-    0 0 32px rgba(168, 85, 247, 0.09);
+  background: rgba(18, 18, 22, 0.65);
+  -webkit-backdrop-filter: blur(24px) saturate(120%);
+  backdrop-filter: blur(24px) saturate(120%);
+  border: 1px solid rgba(255, 255, 255, 0.08);
 }
 
 .obsidian-card-subtle {
-  background:
-    radial-gradient(80% 120% at 20% 0%, rgba(168, 85, 247, 0.1) 0%, rgba(6, 6, 9, 0) 70%),
-    linear-gradient(180deg, rgba(16, 13, 27, 0.58) 0%, rgba(10, 9, 18, 0.64) 100%);
-  border: 0;
-  box-shadow: 0 10px 28px rgba(4, 3, 10, 0.36);
+  background: rgba(18, 18, 22, 0.45);
+  border: 1px solid rgba(255, 255, 255, 0.06);
 }
 
 .obsidian-specular-rim {
   background: linear-gradient(
     90deg,
-    rgba(168, 85, 247, 0) 0%,
-    rgba(244, 114, 182, 0.28) 35%,
-    rgba(232, 121, 249, 0.42) 50%,
-    rgba(244, 114, 182, 0.28) 65%,
-    rgba(168, 85, 247, 0) 100%
+    rgba(255, 255, 255, 0) 0%,
+    rgba(255, 255, 255, 0.14) 50%,
+    rgba(255, 255, 255, 0) 100%
   );
 }
 
-.obsidian-mobile-dock {
-  background:
-    radial-gradient(60% 150% at 50% 100%, rgba(217, 70, 239, 0.22) 0%, rgba(168, 85, 247, 0.08) 54%, rgba(6, 6, 9, 0) 86%),
-    linear-gradient(180deg, rgba(6, 6, 9, 0) 0%, rgba(10, 8, 18, 0.78) 28%, rgba(6, 6, 9, 0.94) 100%);
-  border-top: 0;
-  box-shadow: 0 -14px 36px rgba(4, 3, 10, 0.48);
-  padding-bottom: env(safe-area-inset-bottom, 0px);
-}
-
-/* Primary royal-orchid -> pinkish-violet CTA gradient */
+/* Primary Restrained Muted Amethyst CTA */
 .uai-btn-primary {
-  background-image: linear-gradient(135deg, #a855f7 0%, #d946ef 100%);
+  background-color: #a855f7;
   color: #ffffff;
-  border: 1px solid rgba(232, 121, 249, 0.55);
-  box-shadow: 0 0 22px rgba(217, 70, 239, 0.34);
-  transition: transform 160ms cubic-bezier(0.16, 1, 0.3, 1), filter 160ms ease, box-shadow 160ms ease;
+  border: 1px solid rgba(192, 132, 252, 0.35);
+  transition:
+    transform 160ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 160ms ease,
+    border-color 160ms ease;
 }
 
 .uai-btn-primary:hover:not(:disabled) {
-  filter: brightness(1.09);
-  box-shadow: 0 0 28px rgba(232, 121, 249, 0.52);
+  background-color: #9333ea;
+  border-color: rgba(192, 132, 252, 0.55);
 }
 
 .uai-btn-primary:active:not(:disabled) {
   transform: scale(0.97);
 }
 
-/* Precision spatial range slider */
+/* Precision Tactile Range Slider (Zinc track + Muted Amethyst thumb) */
 input[type="range"].cyber-slider {
   -webkit-appearance: none;
   appearance: none;
-  height: 4px;
+  height: 3px;
   border-radius: 9999px;
-  background: rgba(217, 70, 239, 0.24);
+  background: rgba(255, 255, 255, 0.12);
   outline: none;
 }
 
 input[type="range"].cyber-slider::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 14px;
-  height: 14px;
+  width: 13px;
+  height: 13px;
   border-radius: 9999px;
-  background: linear-gradient(135deg, #a855f7 0%, #e879f9 100%);
-  border: 2px solid #060609;
-  box-shadow: 0 0 10px rgba(217, 70, 239, 0.55);
+  background: #a855f7;
+  border: 2px solid #08080a;
   cursor: pointer;
   transition: transform 150ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 input[type="range"].cyber-slider::-webkit-slider-thumb:hover {
-  transform: scale(1.18);
+  transform: scale(1.16);
 }
 
-/* Subtle obsidian-orchid scrollbars */
+/* Hidden/Ultra-Minimal Fallback Scrollbar */
+.custom-scroll {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
 .custom-scroll::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
-.custom-scroll::-webkit-scrollbar-track {
-  background: transparent;
-}
-.custom-scroll::-webkit-scrollbar-thumb {
-  background: rgba(217, 70, 239, 0.28);
-  border-radius: 9999px;
-}
-.custom-scroll::-webkit-scrollbar-thumb:hover {
-  background: rgba(232, 121, 249, 0.55);
+  display: none;
 }
 
-/* Official Google Sign-In Material Button */
+/* Official Google Sign-In Material Button — Obsidian Matte + Hairline */
 .gsi-material-button {
   -moz-user-select: none;
   -webkit-user-select: none;
   -ms-user-select: none;
   -webkit-appearance: none;
-  background-color: #13131a;
+  background-color: #121216;
   background-image: none;
-  border: 1px solid rgba(217, 70, 239, 0.32);
-  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 9999px;
   box-sizing: border-box;
-  color: #f5f3ff;
+  color: #f4f4f6;
   cursor: pointer;
   font-family: "Plus Jakarta Sans", sans-serif;
   font-size: 13px;
   font-weight: 500;
-  height: 40px;
-  letter-spacing: 0.25px;
+  height: 38px;
+  letter-spacing: 0.01em;
   outline: none;
   overflow: hidden;
-  padding: 0 14px;
+  padding: 0 16px;
   position: relative;
   text-align: center;
-  transition: background-color 180ms, border-color 180ms, box-shadow 180ms;
+  transition: background-color 180ms, border-color 180ms;
   vertical-align: middle;
   white-space: nowrap;
   display: inline-flex;
@@ -628,13 +588,12 @@ input[type="range"].cyber-slider::-webkit-slider-thumb:hover {
 }
 
 .gsi-material-button:hover {
-  background-color: #1c1829;
-  border-color: #e879f9;
-  box-shadow: 0 0 18px rgba(217, 70, 239, 0.25);
+  background-color: #1a1a20;
+  border-color: rgba(168, 85, 247, 0.45);
 }
 
 .gsi-material-button:focus-visible {
-  outline: 2px solid #e879f9;
+  outline: 2px solid #a855f7;
   outline-offset: 2px;
 }
 
@@ -644,7 +603,7 @@ input[type="range"].cyber-slider::-webkit-slider-thumb:hover {
   min-width: 18px;
 }
 
-/* Bespoke HELLO EON Brand Mark — GPU-composited cosmic orbit, acoustic waveform, & cybernetic core pulse */
+/* Bespoke EON Brand Mark Animations (GPU-composited) */
 @keyframes eonBrandOrbitCw {
   0% {
     transform: rotate(0deg);
@@ -693,7 +652,7 @@ input[type="range"].cyber-slider::-webkit-slider-thumb:hover {
     opacity: 0.72;
   }
   70% {
-    opacity: 0.22;
+    opacity: 0.2;
   }
   100% {
     transform: scale(1.48);

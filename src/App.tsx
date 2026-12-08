@@ -16,10 +16,7 @@ import {
 } from './components/HologramCanvas';
 import type { CustomAvatarAsset } from './engine/avatar/avatarTypes';
 import { AdaptiveBrainPanel } from './components/AdaptiveBrainPanel';
-import {
-  BottomControlDock,
-  type DockPopoverId,
-} from './components/BottomControlDock';
+import { BottomControlDock } from './components/BottomControlDock';
 import { ChatDrawer } from './components/ChatDrawer';
 import { ChatOnlyOverlayWindow } from './components/ChatOnlyOverlayWindow';
 import { ConfirmMutationModal } from './components/ConfirmMutationModal';
@@ -29,11 +26,11 @@ import {
   extractActiveSentence,
   LiveSentenceCaptionCard,
 } from './components/LiveSentenceCaptionCard';
-import { MusicEnvironmentPopover } from './components/MusicEnvironmentPopover';
 import { NodeInspectorHud } from './components/NodeInspectorHud';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PlannerPanel, type PlannerTabId } from './components/PlannerPanel';
 import { PWAInstallButton } from './components/PWAInstallButton';
+import { SecretVisualDrawer } from './components/SecretVisualDrawer';
 import { SettingsModal } from './components/SettingsModal';
 import { SkillsPortalModal } from './components/SkillsPortalModal';
 import { DataHistoryModal } from './components/DataHistoryModal';
@@ -45,8 +42,6 @@ import {
   GmailEnvelopeEmblem,
   PlannerGridEmblem,
   RoomMatrixEmblem,
-  SkillsPortalEmblem,
-  SoundWaveEmblem,
   StageOrbEmblem,
 } from './components/StudioEmblems';
 import { AwakeningOverlay } from './components/AwakeningOverlay';
@@ -349,8 +344,8 @@ export default function App() {
 
   const initialAuthRoute = parseAuthRouteFromLocation();
 
-  const [activePopover, setActivePopover] = useState<DockPopoverId>('none');
-  const [dockCollapsed, setDockCollapsed] = useState(true);
+  const [secretVisualDrawerOpen, setSecretVisualDrawerOpen] = useState(false);
+  const titleClickTimestampsRef = useRef<number[]>([]);
   const [authHydrated, setAuthHydrated] = useState(false);
   const [authRouteMode, setAuthRouteMode] = useState<AuthPageMode | null>(
     initialAuthRoute.authMode ?? 'login'
@@ -374,7 +369,6 @@ export default function App() {
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
   const [gmailOpen, setGmailOpen] = useState(false);
-  const [soundOpen, setSoundOpen] = useState(false);
   const [plannerOpen, setPlannerOpen] = useState(false);
   const [plannerTab, setPlannerTab] = useState<PlannerTabId>('sheets');
   const [radarOpen, setRadarOpen] = useState(false);
@@ -427,7 +421,6 @@ export default function App() {
   const [replayIntroNonce, setReplayIntroNonce] = useState(0);
   const [musicAutoplayBlocked, setMusicAutoplayBlocked] = useState(false);
   const [visualMode, setVisualMode] = useState<EonVisualMode>('ai_intelligence');
-  const [lastCosmicEvent, setLastCosmicEvent] = useState<string | null>(null);
 
   // Spatial Inspection & 3D Avatar Asset State (granado_espada_meriel_3d_model_extract / uploaded .glb/.gltf)
   const [selectedNode, setSelectedNode] = useState<SpatialNode | null>(null);
@@ -694,7 +687,7 @@ export default function App() {
       void musicCtrlRef.current?.setPlaying(false);
       setIntroActive(false);
       setSelectedNode(null);
-      setActivePopover('none');
+      setSecretVisualDrawerOpen(false);
       setAccountMenuOpen(false);
       setSettingsOpen(false);
       setSkillsOpen(false);
@@ -706,14 +699,13 @@ export default function App() {
       setRoomOpen(false);
       setRadarOpen(false);
       setBrainOpen(false);
-      setSoundOpen(false);
       return;
     }
 
     setAuthRouteMode(null);
     if (!hasUnlockedOnceRef.current) {
       hasUnlockedOnceRef.current = true;
-      if (authRedirectTarget && authRedirectTarget !== 'assistant') {
+      if (authRedirectTarget && authRedirectTarget !== 'assistant' && authRedirectTarget !== 'sound') {
         setGmailOpen(authRedirectTarget === 'gmail');
         setPlannerOpen(authRedirectTarget === 'sheets');
         if (authRedirectTarget === 'sheets') setPlannerTab('sheets');
@@ -721,7 +713,6 @@ export default function App() {
         setRoomOpen(authRedirectTarget === 'room');
         setRadarOpen(authRedirectTarget === 'explore');
         setBrainOpen(authRedirectTarget === 'brain');
-        setSoundOpen(authRedirectTarget === 'sound');
         pushAppRoute(authRedirectTarget);
       } else {
         pushAppRoute('assistant');
@@ -948,25 +939,6 @@ export default function App() {
     void refreshPresets();
     void refreshMemory();
   }, [refreshPresets, refreshMemory]);
-
-  // Keyboard shortcut 'H' for Zen / Cinema dock collapse (disabled while auth gate is locked)
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (!isSessionUnlockedRef.current) return;
-      if (
-        e.key.toLowerCase() === 'h' &&
-        !(
-          e.target instanceof HTMLInputElement ||
-          e.target instanceof HTMLTextAreaElement ||
-          e.target instanceof HTMLSelectElement
-        )
-      ) {
-        setDockCollapsed((v) => !v);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
 
   const refreshGmailMessages = useCallback(async (query = 'in:inbox') => {
     setGmailSyncing(true);
@@ -2932,7 +2904,7 @@ export default function App() {
   }, []);
 
   const handleReplayIntro = useCallback(() => {
-    setActivePopover('none');
+    setSecretVisualDrawerOpen(false);
     setSelectedNode(null);
     setChatOpen(false);
     setIntroProgress(0);
@@ -2965,7 +2937,6 @@ export default function App() {
     (type?: CosmicEventType) => {
       const label = cameraActionRef.current?.triggerCosmicEvent(type);
       if (label) {
-        setLastCosmicEvent(label);
         showToast(`Cosmic Event: ${label}`);
       }
     },
@@ -3262,7 +3233,6 @@ export default function App() {
   const handleOpenOrbFeature = (target: NonNullable<SpatialNode['actionTarget']>) => {
     if (!isSessionUnlockedRef.current) return;
     setSelectedNode(null);
-    setActivePopover('none');
     if (target === 'pulse_format') {
       handleSelectVisualMode('ai_intelligence', true);
       setChatMode('pulse_format');
@@ -3286,7 +3256,7 @@ export default function App() {
       handleSelectVisualMode('ai_intelligence', true);
       handleSelectTopNav('brain');
     } else if (target === 'sound') {
-      handleSelectTopNav('sound');
+      setSecretVisualDrawerOpen(true);
     }
   };
 
@@ -3315,7 +3285,7 @@ export default function App() {
     };
   }, [isVoiceLive]);
 
-  type TopNavKey = AuthRedirectTarget;
+  type TopNavKey = Exclude<AuthRedirectTarget, 'sound'>;
   const activeTopNav: TopNavKey = gmailOpen
     ? 'gmail'
     : plannerOpen
@@ -3328,9 +3298,7 @@ export default function App() {
             ? 'explore'
             : brainOpen
               ? 'brain'
-              : soundOpen
-                ? 'sound'
-                : 'assistant';
+              : 'assistant';
 
   const STUDIO_ORDER: TopNavKey[] = [
     'assistant',
@@ -3340,20 +3308,18 @@ export default function App() {
     'room',
     'explore',
     'brain',
-    'sound',
   ];
   const activeStudioIndex = Math.max(0, STUDIO_ORDER.indexOf(activeTopNav));
   activeStudioIndexRef.current = activeStudioIndex;
 
   const topNavItems: Array<{ id: TopNavKey; label: string; icon: React.ReactNode }> = [
-    { id: 'assistant', label: 'Stage', icon: <StageOrbEmblem className="w-3.5 h-3.5" /> },
-    { id: 'chat', label: 'Chat', icon: <ChatPulseEmblem className="w-3.5 h-3.5" /> },
-    { id: 'gmail', label: 'Gmail', icon: <GmailEnvelopeEmblem className="w-3.5 h-3.5" /> },
-    { id: 'sheets', label: 'Planner', icon: <PlannerGridEmblem className="w-3.5 h-3.5" /> },
-    { id: 'room', label: 'Room', icon: <RoomMatrixEmblem className="w-3.5 h-3.5" /> },
-    { id: 'explore', label: 'Explore', icon: <ExploreCompassEmblem className="w-3.5 h-3.5" /> },
-    { id: 'brain', label: 'Brain', icon: <BrainLatticeEmblem className="w-3.5 h-3.5" /> },
-    { id: 'sound', label: 'Sound', icon: <SoundWaveEmblem className="w-3.5 h-3.5" /> },
+    { id: 'assistant', label: 'Live Stage', icon: <StageOrbEmblem className="w-3.5 h-3.5" /> },
+    { id: 'chat', label: 'AI Chat', icon: <ChatPulseEmblem className="w-3.5 h-3.5" /> },
+    { id: 'gmail', label: 'Mail Inbox', icon: <GmailEnvelopeEmblem className="w-3.5 h-3.5" /> },
+    { id: 'sheets', label: 'Day Planner', icon: <PlannerGridEmblem className="w-3.5 h-3.5" /> },
+    { id: 'room', label: 'Smart Home', icon: <RoomMatrixEmblem className="w-3.5 h-3.5" /> },
+    { id: 'explore', label: 'Web Search', icon: <ExploreCompassEmblem className="w-3.5 h-3.5" /> },
+    { id: 'brain', label: 'My Memory', icon: <BrainLatticeEmblem className="w-3.5 h-3.5" /> },
   ];
 
   const applyStudioNavState = useCallback((key: TopNavKey) => {
@@ -3361,7 +3327,6 @@ export default function App() {
     setChatOverlayOpen(false);
     setAccountMenuOpen(false);
     setSelectedNode(null);
-    setActivePopover('none');
     setGmailOpen(key === 'gmail');
     setPlannerOpen(key === 'sheets');
     if (key === 'sheets') setPlannerTab('sheets');
@@ -3369,7 +3334,6 @@ export default function App() {
     setRoomOpen(key === 'room');
     setRadarOpen(key === 'explore');
     setBrainOpen(key === 'brain');
-    setSoundOpen(key === 'sound');
     pushAppRoute(key);
   }, []);
 
@@ -3382,7 +3346,97 @@ export default function App() {
     [applyStudioNavState]
   );
 
-  // Measure sticky smoked-glass header height dynamically so below-header viewport is pixel-exact
+  // Secret triple-click on EON title toggles hidden Visual & Debug Controls
+  const handleAppTitleClick = useCallback(() => {
+    const now = Date.now();
+    const recent = [...titleClickTimestampsRef.current.filter((t) => now - t < 650), now];
+    titleClickTimestampsRef.current = recent;
+    if (recent.length >= 3) {
+      titleClickTimestampsRef.current = [];
+      setSecretVisualDrawerOpen((open) => !open);
+      return;
+    }
+    handleSelectTopNav('assistant');
+    cameraActionRef.current?.resetCamera();
+  }, [handleSelectTopNav]);
+
+  // Progressive disclosure (auto-dim floating capsules to 0.35 on 3D Stage idle/voice; crisp 1.0 in studios)
+  const [stageIdleDimmed, setStageIdleDimmed] = useState(false);
+  const stageIdleTimerRef = useRef<number | null>(null);
+  const stageChromeHoverRef = useRef(false);
+
+  const canAutoDimStage =
+    isSessionUnlocked &&
+    activeTopNav === 'assistant' &&
+    !authRouteMode &&
+    !accountMenuOpen &&
+    !secretVisualDrawerOpen &&
+    !settingsOpen &&
+    !skillsOpen &&
+    !dataHistoryOpen &&
+    !chatOverlayOpen &&
+    !selectedNode;
+
+  const scheduleStageIdleDim = useCallback(
+    (delayMs?: number) => {
+      if (stageIdleTimerRef.current) {
+        window.clearTimeout(stageIdleTimerRef.current);
+        stageIdleTimerRef.current = null;
+      }
+      if (!canAutoDimStage || stageChromeHoverRef.current) {
+        setStageIdleDimmed(false);
+        return;
+      }
+      const timeout = delayMs ?? (isVoiceLive || isEonSpeaking ? 1100 : 4200);
+      stageIdleTimerRef.current = window.setTimeout(() => {
+        if (!stageChromeHoverRef.current) {
+          setStageIdleDimmed(true);
+        }
+      }, timeout);
+    },
+    [canAutoDimStage, isEonSpeaking, isVoiceLive]
+  );
+
+  const wakeStageChrome = useCallback(() => {
+    setStageIdleDimmed(false);
+    scheduleStageIdleDim(isVoiceLive || isEonSpeaking ? 2600 : 4500);
+  }, [isEonSpeaking, isVoiceLive, scheduleStageIdleDim]);
+
+  const handleStageChromeHoverStart = useCallback(() => {
+    stageChromeHoverRef.current = true;
+    if (stageIdleTimerRef.current) {
+      window.clearTimeout(stageIdleTimerRef.current);
+      stageIdleTimerRef.current = null;
+    }
+    setStageIdleDimmed(false);
+  }, []);
+
+  const handleStageChromeHoverEnd = useCallback(() => {
+    stageChromeHoverRef.current = false;
+    scheduleStageIdleDim();
+  }, [scheduleStageIdleDim]);
+
+  useEffect(() => {
+    if (!canAutoDimStage) {
+      if (stageIdleTimerRef.current) {
+        window.clearTimeout(stageIdleTimerRef.current);
+        stageIdleTimerRef.current = null;
+      }
+      setStageIdleDimmed(false);
+      return;
+    }
+    scheduleStageIdleDim();
+    return () => {
+      if (stageIdleTimerRef.current) {
+        window.clearTimeout(stageIdleTimerRef.current);
+        stageIdleTimerRef.current = null;
+      }
+    };
+  }, [canAutoDimStage, scheduleStageIdleDim]);
+
+  const stageChromeDimmed = canAutoDimStage && stageIdleDimmed;
+
+  // Measure floating top capsule height so overlays and studio padding stay aligned
   useEffect(() => {
     if (!isSessionUnlocked) {
       setHeaderHeight(0);
@@ -3392,7 +3446,7 @@ export default function App() {
     if (!headerEl) return;
     const measure = () => {
       const nextH = Math.round(headerEl.getBoundingClientRect().height);
-      if (nextH > 0) setHeaderHeight(nextH);
+      if (nextH > 0) setHeaderHeight(nextH + 16);
     };
     measure();
     const ro = new ResizeObserver(measure);
@@ -3577,7 +3631,7 @@ export default function App() {
     }, 115);
   }, [settleStudioTrackSwipe]);
 
-  // Alt + Left/Right Arrow smooth studio navigation across all 8 studios
+  // Alt + Left/Right Arrow smooth studio navigation across all 7 studios
   useEffect(() => {
     const order: TopNavKey[] = [
       'assistant',
@@ -3587,7 +3641,6 @@ export default function App() {
       'room',
       'explore',
       'brain',
-      'sound',
     ];
     const onStudioKey = (e: KeyboardEvent) => {
       if (!isSessionUnlockedRef.current || !e.altKey) return;
@@ -3664,41 +3717,44 @@ export default function App() {
   return (
     <MotionConfig reducedMotion="user">
     <div
-      className="relative h-[100dvh] w-full flex flex-col bg-[#060609] text-[#F5F3FF] overflow-hidden"
+      className="relative h-[100dvh] w-full flex flex-col bg-[#08080A] text-[#F4F4F6] overflow-hidden"
       style={{ '--eon-header-height': `${headerHeight}px` } as React.CSSProperties}
     >
-      {/* Smoked-Glass Sticky Header (backdrop-blur-xl + 1px bottom hairline rgba(255,255,255,0.06)) */}
+      {/* VisionOS-Inspired Floating Smoked-Glass Navigation Capsule (border-radius: 9999px) */}
       {isSessionUnlocked && (
       <header
         ref={headerRef}
-        className="sticky top-0 inset-x-0 shrink-0 pt-[env(safe-area-inset-top)] eon-smoked-header backdrop-blur-xl z-40 flex flex-wrap md:flex-nowrap items-center justify-between md:h-[50px] md:px-5 lg:px-6 md:gap-4"
+        onPointerEnter={handleStageChromeHoverStart}
+        onPointerLeave={handleStageChromeHoverEnd}
+        onPointerDown={wakeStageChrome}
+        onFocus={wakeStageChrome}
+        className={`fixed top-[calc(14px+env(safe-area-inset-top))] left-1/2 -translate-x-1/2 z-40 max-w-[calc(100vw-20px)] h-[46px] px-2.5 sm:px-3.5 eon-floating-capsule eon-stage-chrome flex items-center gap-1.5 sm:gap-2.5 ${
+          stageChromeDimmed ? 'eon-stage-chrome-dimmed' : ''
+        }`}
       >
-        {/* Zone 1: Compact Audio-Reactive EON Brand Mark */}
-        <div className="order-1 h-[44px] md:h-full pl-3 sm:pl-4 md:pl-0 flex items-center shrink-0">
-          <button
-            type="button"
-            onClick={() => {
-              handleSelectTopNav('assistant');
-              cameraActionRef.current?.resetCamera();
-            }}
-            aria-label="EON — Return to 3D Stage"
-            className="relative z-10 inline-flex items-center hover:brightness-110 transition-[filter,transform] active:scale-[0.98] whitespace-nowrap shrink-0 rounded-md"
-          >
-            <HelloEonLogo
-              variant="header"
-              audioSpectrumRef={audioSpectrumRef}
-              voiceActive={isVoiceLive || isEonSpeaking}
-            />
-          </button>
-        </div>
+        {/* Zone 1: Compact Audio-Reactive EON Brand Mark (triple-click for hidden visual controls) */}
+        <button
+          type="button"
+          onClick={handleAppTitleClick}
+          aria-label="EON — Live Stage"
+          className="relative z-10 h-8 pl-0.5 pr-1 inline-flex items-center hover:opacity-100 transition-[opacity,transform] active:scale-[0.98] whitespace-nowrap shrink-0 rounded-full touch-manipulation"
+        >
+          <HelloEonLogo
+            variant="header"
+            audioSpectrumRef={audioSpectrumRef}
+            voiceActive={isVoiceLive || isEonSpeaking}
+          />
+        </button>
 
-        {/* Zone 2: Horizontal Scrollable Studio Tab Bar with GPU-Composited Sliding Indicator */}
+        <span aria-hidden="true" className="h-4 w-px bg-white/[0.08] shrink-0" />
+
+        {/* Zone 2: Horizontally Scrollable Studio Tabs with Muted Amethyst Sliding Indicator */}
         <nav
           ref={tabNavRef}
           aria-label="Main studios"
-          className="order-3 md:order-2 w-full md:w-auto md:flex-1 md:min-w-0 h-[38px] md:h-full border-t border-white/[0.04] md:border-t-0 eon-tab-strip relative flex items-stretch md:justify-center"
+          className="flex-1 min-w-0 h-full eon-tab-strip relative flex items-stretch"
         >
-          <div className="relative inline-flex items-stretch gap-0.5 sm:gap-1 lg:gap-1.5 xl:gap-2 px-3 md:px-1 min-w-max h-full">
+          <div className="relative inline-flex items-stretch gap-0.5 px-0.5 min-w-max h-full">
             {topNavItems.map((item) => {
               const active = !authRouteMode && activeTopNav === item.id;
               return (
@@ -3711,26 +3767,24 @@ export default function App() {
                   role="tab"
                   aria-selected={active}
                   onClick={() => handleSelectTopNav(item.id)}
-                  className={`relative px-3 md:px-2.5 lg:px-3 h-full inline-flex items-center gap-1.5 text-[12px] font-medium transition-colors duration-200 whitespace-nowrap shrink-0 touch-manipulation ${
+                  className={`relative px-2.5 sm:px-3 h-full inline-flex items-center gap-1.5 text-[12px] font-medium transition-colors duration-200 whitespace-nowrap shrink-0 touch-manipulation ${
                     active
-                      ? 'text-[#FFF5FC] uai-text-shadow-active'
-                      : 'text-[#C6BADB]/80 hover:text-[#FFF5FC] uai-text-shadow'
+                      ? 'text-[#F4F4F6]'
+                      : 'text-[#71717A] hover:text-[#F4F4F6]'
                   }`}
                 >
                   <span
                     className={`relative z-10 transition-colors duration-200 ${
-                      active
-                        ? 'text-[#F472B6] drop-shadow-[0_0_8px_rgba(244,114,182,0.85)]'
-                        : 'text-[#A99EC0]'
+                      active ? 'text-[#A855F7]' : 'text-[#71717A]'
                     }`}
                   >
                     {item.icon}
                   </span>
-                  <span className="relative z-10 tracking-[0.015em]">{item.label}</span>
+                  <span className="relative z-10 tracking-[0.01em]">{item.label}</span>
                 </button>
               );
             })}
-            {/* Animated Sliding Active Tab Indicator (cubic-bezier(0.16, 1, 0.3, 1)) */}
+            {/* Animated Sliding Active Tab Indicator (Muted Amethyst · cubic-bezier(0.16, 1, 0.3, 1)) */}
             <span
               ref={tabIndicatorRef}
               aria-hidden="true"
@@ -3739,8 +3793,10 @@ export default function App() {
           </div>
         </nav>
 
-        {/* Zone 3: Compact Smoked-Glass Actions (Install, Account, Settings) */}
-        <div className="order-2 md:order-3 h-[44px] md:h-full pr-3 sm:pr-4 md:pr-0 relative z-10 flex items-center gap-1 sm:gap-1.5 shrink-0">
+        <span aria-hidden="true" className="h-4 w-px bg-white/[0.08] shrink-0" />
+
+        {/* Zone 3: Minimal Hairline Utility Controls */}
+        <div className="relative z-10 flex items-center gap-1 shrink-0">
           <PWAInstallButton compact />
           {accountUser ? (
             <div className="relative">
@@ -3749,24 +3805,24 @@ export default function App() {
                 onClick={() => setAccountMenuOpen((v) => !v)}
                 aria-expanded={accountMenuOpen}
                 aria-label="Account Menu"
-                className="h-7 sm:h-8 pl-1 pr-2 rounded-lg uai-watercolor-chip text-[#FFF5FC] uai-text-shadow flex items-center gap-1.5 text-[11px] font-medium transition-all shrink-0 whitespace-nowrap touch-manipulation"
+                className="h-8 pl-1 pr-2 rounded-full bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-[#F4F4F6] flex items-center gap-1.5 text-[11px] font-medium transition-colors shrink-0 whitespace-nowrap touch-manipulation"
               >
                 {accountUser.photoURL ? (
                   <img
                     src={accountUser.photoURL}
                     alt={accountUser.displayName}
                     referrerPolicy="no-referrer"
-                    className="w-5 h-5 rounded-full object-cover shadow-[0_0_10px_rgba(244,114,182,0.4)]"
+                    className="w-5 h-5 rounded-full object-cover"
                   />
                 ) : (
-                  <span className="w-5 h-5 rounded-full bg-gradient-to-br from-[#EC4899] to-[#A855F7] text-[9px] font-bold text-white flex items-center justify-center shadow-[0_0_10px_rgba(217,70,239,0.45)]">
+                  <span className="w-5 h-5 rounded-full bg-[#A855F7]/25 border border-[#A855F7]/45 text-[9px] font-semibold text-[#F4F4F6] flex items-center justify-center">
                     {accountInitials}
                   </span>
                 )}
-                <span className="hidden sm:inline max-w-[96px] truncate">
+                <span className="hidden lg:inline max-w-[84px] truncate text-[#F4F4F6]">
                   {accountUser.displayName}
                 </span>
-                <ChevronDown className="w-3 h-3 text-[#F472B6]" />
+                <ChevronDown className="w-3 h-3 text-[#71717A]" />
               </button>
 
               {accountMenuOpen && (
@@ -3776,13 +3832,13 @@ export default function App() {
                     onClick={() => setAccountMenuOpen(false)}
                     className="fixed inset-0 z-30"
                   />
-                  <div className="absolute right-0 mt-2 w-64 rounded-2xl uai-panel-strong p-3 z-40 space-y-2">
-                    <div className="pb-2 space-y-0.5">
-                      <p className="text-sm font-semibold text-[#FFF5FC] truncate">
+                  <div className="absolute right-0 mt-3 w-64 rounded-2xl eon-smoked-surface p-3 z-40 space-y-1.5">
+                    <div className="pb-2.5 mb-1 border-b border-white/[0.08] space-y-0.5">
+                      <p className="text-sm font-semibold text-[#F4F4F6] truncate">
                         {accountUser.displayName}
                       </p>
-                      <p className="text-xs text-[#C7C3D8] truncate">{accountUser.email}</p>
-                      <p className="text-[11px] text-[#F9A8D4] pt-0.5">
+                      <p className="text-xs text-[#71717A] truncate">{accountUser.email}</p>
+                      <p className="text-[11px] text-[#A855F7] pt-0.5">
                         {cloudSyncActive
                           ? 'EON Cloud Sync Active'
                           : 'Verified EON Account'}
@@ -3797,10 +3853,10 @@ export default function App() {
                           void handleGoogleSignIn().catch(() => {});
                         }}
                         disabled={authLoading}
-                        className="w-full min-h-[38px] px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-medium text-[#F5F3FF] text-left flex items-center justify-between transition-colors touch-manipulation"
+                        className="w-full min-h-[38px] px-3 py-1.5 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-xs font-medium text-[#F4F4F6] text-left flex items-center justify-between transition-colors touch-manipulation"
                       >
                         <span>Connect Google Workspace</span>
-                        <Sparkles className="w-3.5 h-3.5 text-[#F472B6]" />
+                        <Sparkles className="w-3.5 h-3.5 text-[#A855F7]" />
                       </button>
                     )}
 
@@ -3810,14 +3866,14 @@ export default function App() {
                         setAccountMenuOpen(false);
                         setDataHistoryOpen(true);
                       }}
-                      className="w-full min-h-[38px] px-3 py-1.5 rounded-lg hover:bg-white/6 text-xs font-medium text-[#DECBE9] hover:text-white flex items-center justify-between gap-2 transition-colors touch-manipulation"
+                      className="w-full min-h-[38px] px-3 py-1.5 rounded-xl hover:bg-white/[0.05] text-xs font-medium text-[#A1A1AA] hover:text-[#F4F4F6] flex items-center justify-between gap-2 transition-colors touch-manipulation"
                     >
                       <span className="flex items-center gap-2">
-                        <Database className="w-3.5 h-3.5 text-[#F472B6]" />
+                        <Database className="w-3.5 h-3.5 text-[#71717A]" />
                         <span>Data &amp; Location History</span>
                       </span>
                       {(loginHistory.length > 0 || locationHistory.length > 0) && (
-                        <span className="text-[10px] font-mono text-[#F9A8D4]">
+                        <span className="text-[10px] font-mono tabular-nums text-[#A855F7]">
                           {loginHistory.length + locationHistory.length}
                         </span>
                       )}
@@ -3827,30 +3883,18 @@ export default function App() {
                       type="button"
                       onClick={() => {
                         setAccountMenuOpen(false);
-                        setSkillsOpen(true);
-                      }}
-                      className="w-full min-h-[38px] px-3 py-1.5 rounded-lg hover:bg-white/6 text-xs font-medium text-[#DECBE9] hover:text-white flex items-center gap-2 transition-colors touch-manipulation"
-                    >
-                      <SkillsPortalEmblem className="w-3.5 h-3.5 text-[#F472B6]" />
-                      <span>Web Skills Portal</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAccountMenuOpen(false);
                         setSettingsOpen(true);
                       }}
-                      className="w-full min-h-[38px] px-3 py-1.5 rounded-lg hover:bg-white/6 text-xs font-medium text-[#DECBE9] hover:text-white flex items-center gap-2 transition-colors touch-manipulation"
+                      className="w-full min-h-[38px] px-3 py-1.5 rounded-xl hover:bg-white/[0.05] text-xs font-medium text-[#A1A1AA] hover:text-[#F4F4F6] flex items-center gap-2 transition-colors touch-manipulation"
                     >
-                      <Settings className="w-3.5 h-3.5 text-[#F472B6]" />
-                      <span>Voice & Visual Settings</span>
+                      <Settings className="w-3.5 h-3.5 text-[#71717A]" />
+                      <span>Preferences</span>
                     </button>
 
                     <button
                       type="button"
                       onClick={() => void handleGoogleSignOut()}
-                      className="w-full min-h-[38px] px-3 py-1.5 rounded-lg hover:bg-[#F43F5E]/15 text-xs font-medium text-[#FDA4AF] flex items-center gap-2 transition-colors touch-manipulation"
+                      className="w-full min-h-[38px] px-3 py-1.5 rounded-xl hover:bg-[#F43F5E]/12 text-xs font-medium text-[#FDA4AF] flex items-center gap-2 transition-colors touch-manipulation"
                     >
                       <LogOut className="w-3.5 h-3.5" />
                       <span>Sign Out</span>
@@ -3860,42 +3904,39 @@ export default function App() {
               )}
             </div>
           ) : (
-            <>
-              <button
-                type="button"
-                onClick={() => handleNavigateToAuth('login')}
-                className="h-7 sm:h-8 px-2.5 rounded-lg uai-watercolor-chip text-[#F8E7FA] hover:text-white uai-text-shadow flex items-center gap-1.5 text-[11px] font-medium transition-all shrink-0 whitespace-nowrap touch-manipulation"
-              >
-                <LogIn className="w-3.5 h-3.5 text-[#F472B6]" />
-                <span>Sign In</span>
-              </button>
-            </>
+            <button
+              type="button"
+              onClick={() => handleNavigateToAuth('login')}
+              className="h-8 px-3 rounded-full bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-[#F4F4F6] flex items-center gap-1.5 text-[11px] font-medium transition-colors shrink-0 whitespace-nowrap touch-manipulation"
+            >
+              <LogIn className="w-3.5 h-3.5 text-[#A855F7]" />
+              <span>Sign In</span>
+            </button>
           )}
 
           <button
             type="button"
             onClick={() => setSettingsOpen(true)}
-            aria-label="Open Settings"
-            title="Voice & Visual Settings"
-            className="h-7 w-7 sm:h-8 sm:w-auto sm:px-2.5 rounded-lg uai-watercolor-chip text-[#F8E7FA] hover:text-white uai-text-shadow flex items-center justify-center gap-1.5 text-[11px] font-medium transition-all shrink-0 whitespace-nowrap touch-manipulation"
+            aria-label="Preferences"
+            title="Preferences"
+            className="h-8 w-8 rounded-full bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-[#A1A1AA] hover:text-[#F4F4F6] flex items-center justify-center transition-colors shrink-0 touch-manipulation"
           >
-            <Settings className="w-3.5 h-3.5 text-[#F472B6] drop-shadow-[0_1px_6px_rgba(244,114,182,0.55)]" />
-            <span className="hidden lg:inline">Settings</span>
+            <Settings className="w-3.5 h-3.5" />
           </button>
         </div>
       </header>
       )}
 
-      {/* Offline Status Strip (auto-hidden when online) */}
+      {/* Offline Status Pill (auto-hidden when online) */}
       {isSessionUnlocked && <OfflineIndicator />}
 
-      {/* Locked Below-Header Viewport: calc(100dvh - headerHeight) with Horizontal Scroll-Snap Track */}
-      <main className="relative w-full flex-1 min-h-0 overflow-hidden bg-[#060609]">
-        {/* Feedback Toast — Floating cleanly just below the smoked-glass header */}
+      {/* Full-Bleed 100dvh Viewport with Horizontal Scroll-Snap Studio Track */}
+      <main className="relative w-full h-[100dvh] overflow-hidden bg-[#08080A]">
+        {/* Feedback Toast — Floating cleanly below the smoked-glass top capsule */}
         {isSessionUnlocked && toast && (
           <div
             role="status"
-            className="pointer-events-none absolute top-3 right-4 z-30 max-w-xs rounded-2xl uai-panel-strong px-3.5 py-2 text-xs text-[#F5F3FF] uai-text-shadow"
+            className="pointer-events-none fixed top-[72px] right-4 z-40 max-w-xs rounded-full eon-floating-capsule px-4 py-2 text-xs text-[#F4F4F6]"
           >
             {toast}
           </div>
@@ -4018,7 +4059,7 @@ export default function App() {
 
             {/* Contextual 3D Orb Feature Guide */}
             {isSessionUnlocked && selectedNode && activeTopNav === 'assistant' && (
-              <div className="pointer-events-none absolute top-3 right-3 left-3 sm:left-auto sm:top-4 sm:right-6 z-20 flex justify-end">
+              <div className="pointer-events-none absolute top-[74px] right-3 left-3 sm:left-auto sm:top-[76px] sm:right-6 z-20 flex justify-end">
                 <NodeInspectorHud
                   node={selectedNode}
                   onFocusCloser={(nodeId) => cameraActionRef.current?.focusNode(nodeId)}
@@ -4036,17 +4077,13 @@ export default function App() {
               </div>
             )}
 
-            {/* Streamlined 3D Stage Controls & Live Voice Dock */}
+            {/* Floating VisionOS Bottom Voice Micro-Dock */}
             {isSessionUnlocked && !introActive && (
               <BottomControlDock
-                activePreset={activePreset}
-                collapsed={dockCollapsed}
-                idleOrbit={settings.idleOrbit}
-                motionBlurEnabled={settings.motionBlurEnabled}
-                backdropScene={settings.backdropScene}
-                activePopover={activePopover}
-                activeVisualMode={visualMode}
-                lastCosmicEvent={lastCosmicEvent}
+                stageChromeDimmed={stageChromeDimmed}
+                onChromeHoverStart={handleStageChromeHoverStart}
+                onChromeHoverEnd={handleStageChromeHoverEnd}
+                onWakeChrome={wakeStageChrome}
                 voiceStatus={voiceStatus}
                 voiceMuted={voiceMuted}
                 isEonSpeaking={isEonSpeaking}
@@ -4068,7 +4105,7 @@ export default function App() {
                       agentSentence={liveAgentLine}
                       agentSentenceKey={liveAgentSentenceKey}
                       savedMessageCount={messages.filter((m) => m.id !== 'welcome-1').length}
-                      dockCollapsed={dockCollapsed}
+                      dockCollapsed
                       audioSpectrumRef={audioSpectrumRef}
                       onToggleMute={handleToggleMute}
                       onClearUserSentence={() => setLiveUserLine('')}
@@ -4076,29 +4113,11 @@ export default function App() {
                     />
                   ) : null
                 }
-                onChangePopover={setActivePopover}
-                onToggleCollapse={() => setDockCollapsed((v) => !v)}
-                onPatchPreset={handlePatchPreset}
                 onToggleChat={() => handleSelectTopNav('chat')}
                 onToggleVoice={() => void handleToggleVoice()}
                 onToggleVoiceMute={handleToggleMute}
                 onToggleLiveTranscript={handleToggleLiveTranscript}
                 onToggleAlwaysOnHearing={handleToggleAlwaysOnHearing}
-                onTriggerVoiceDemo={() =>
-                  void synthesizeAndPlaySpeech(
-                    'Hey! I am AEON, always listening when you need me. Just say AEON anytime to start talking, solve a problem, or organize your day.'
-                  )
-                }
-                onToggleMotionBlur={() =>
-                  updateSettings({ motionBlurEnabled: !settings.motionBlurEnabled })
-                }
-                onSelectBackdropScene={(scene) => updateSettings({ backdropScene: scene })}
-                onToggleIdleOrbit={() =>
-                  updateSettings({ idleOrbit: !settings.idleOrbit })
-                }
-                onResetCamera={() => cameraActionRef.current?.resetCamera()}
-                onSelectVisualMode={(mode) => handleSelectVisualMode(mode)}
-                onTriggerCosmicEvent={handleTriggerCosmicEvent}
               />
             )}
           </div>
@@ -4222,8 +4241,8 @@ export default function App() {
                 />
               </div>
 
-              {/* Slide 6: Adaptive Brain */}
-              <div role="tabpanel" aria-label="Adaptive Brain Studio" className="eon-studio-slide">
+              {/* Slide 6: My Memory */}
+              <div role="tabpanel" aria-label="My Memory" className="eon-studio-slide">
                 <AdaptiveBrainPanel
                   preferences={preferences}
                   habits={habits}
@@ -4236,35 +4255,6 @@ export default function App() {
                   onSaveSuggestedRoutine={handleSaveSuggestedRoutine}
                   onRunRoutine={handleRunRoutine}
                   onDeleteRoutine={handleDeleteRoutine}
-                  onClose={() => handleSelectTopNav('assistant')}
-                />
-              </div>
-
-              {/* Slide 7: Neural Soundscapes */}
-              <div role="tabpanel" aria-label="Soundscapes Studio" className="eon-studio-slide">
-                <MusicEnvironmentPopover
-                  open
-                  activeTrack={settings.ambientTrack}
-                  musicEnabled={settings.musicEnabled}
-                  musicMuted={settings.musicMuted}
-                  musicVolume={settings.musicVolume}
-                  voiceVolume={settings.voiceVolume}
-                  duckMode={settings.musicDuckMode}
-                  autoplayBlocked={musicAutoplayBlocked}
-                  onSelectTrack={(trackId) => {
-                    updateSettings({ ambientTrack: trackId, musicEnabled: true, musicMuted: false });
-                    void musicCtrlRef.current?.setTrack(trackId, true);
-                  }}
-                  onTogglePlay={() => {
-                    const next = !settings.musicEnabled;
-                    updateSettings({ musicEnabled: next });
-                    void musicCtrlRef.current?.setPlaying(next);
-                  }}
-                  onToggleMute={() => updateSettings({ musicMuted: !settings.musicMuted })}
-                  onChangeMusicVolume={(v) => updateSettings({ musicVolume: v })}
-                  onChangeVoiceVolume={(v) => updateSettings({ voiceVolume: v })}
-                  onChangeDuckMode={(mode) => updateSettings({ musicDuckMode: mode })}
-                  onUnlockAudio={() => void handleUnlockAudio()}
                   onClose={() => handleSelectTopNav('assistant')}
                 />
               </div>
@@ -4304,15 +4294,11 @@ export default function App() {
       />
       )}
 
-      {/* Centralized EON Settings Modal */}
+      {/* Core EON Preferences Modal */}
       {isSessionUnlocked && (
       <SettingsModal
         open={settingsOpen}
         settings={settings}
-        customGlbName={customAvatarAsset?.name ?? null}
-        defaultModelFilename={defaultModelFilename}
-        glbError={glbError}
-        avatarMorphInfo={avatarMorphInfo}
         isTestingVoice={testingVoice}
         onClose={() => setSettingsOpen(false)}
         onUpdateSettings={updateSettings}
@@ -4325,10 +4311,42 @@ export default function App() {
             voiceName
           )
         }
+        onOpenDataHistory={() => setDataHistoryOpen(true)}
+      />
+      )}
+
+      {/* Secret Triple-Click Visual & Debug Drawer */}
+      {isSessionUnlocked && (
+      <SecretVisualDrawer
+        open={secretVisualDrawerOpen}
+        settings={settings}
+        activePreset={activePreset}
+        activeVisualMode={visualMode}
+        customGlbName={customAvatarAsset?.name ?? null}
+        defaultModelFilename={defaultModelFilename}
+        glbError={glbError}
+        avatarMorphInfo={avatarMorphInfo}
+        autoplayBlocked={musicAutoplayBlocked}
+        onClose={() => setSecretVisualDrawerOpen(false)}
+        onUpdateSettings={updateSettings}
+        onPatchPreset={handlePatchPreset}
+        onSelectVisualMode={(mode) => handleSelectVisualMode(mode)}
+        onTriggerCosmicEvent={handleTriggerCosmicEvent}
+        onResetCamera={() => cameraActionRef.current?.resetCamera()}
         onReplayIntro={handleReplayIntro}
         onUploadGlb={handleUploadGlb}
         onResetGlb={handleResetGlb}
-        onOpenDataHistory={() => setDataHistoryOpen(true)}
+        onSelectAmbientTrack={(trackId) => {
+          updateSettings({ ambientTrack: trackId, musicEnabled: true, musicMuted: false });
+          void musicCtrlRef.current?.setTrack(trackId, true);
+        }}
+        onToggleAmbientPlay={() => {
+          const next = !settings.musicEnabled;
+          updateSettings({ musicEnabled: next });
+          void musicCtrlRef.current?.setPlaying(next);
+        }}
+        onUnlockAudio={() => void handleUnlockAudio()}
+        onOpenSkillsPortal={() => setSkillsOpen(true)}
       />
       )}
 

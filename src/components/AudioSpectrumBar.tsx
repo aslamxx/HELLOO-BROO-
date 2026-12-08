@@ -50,17 +50,17 @@ const BAR_CONFIGS: BarConfig[] = Array.from({ length: BAR_COUNT }, (_, index) =>
 
   const gradientClass =
     band === 'bass'
-      ? 'bg-gradient-to-t from-[#7C3AED] via-[#A855F7] to-[#D946EF]'
+      ? 'bg-gradient-to-t from-[#6B21A8] via-[#9333EA] to-[#A855F7]'
       : band === 'mid'
-        ? 'bg-gradient-to-t from-[#9333EA] via-[#D946EF] to-[#F0ABFC]'
-        : 'bg-gradient-to-t from-[#C026D3] via-[#E879F9] to-[#67E8F9]';
+        ? 'bg-gradient-to-t from-[#7E22CE] via-[#A855F7] to-[#C084FC]'
+        : 'bg-gradient-to-t from-[#9333EA] via-[#C084FC] to-[#E9D5FF]';
 
   const peakClass =
     band === 'treble'
-      ? 'bg-[#A5F3FC]'
+      ? 'bg-[#F4F4F6]'
       : band === 'mid'
-        ? 'bg-[#F5D0FE]'
-        : 'bg-[#DDD6FE]';
+        ? 'bg-[#E9D5FF]'
+        : 'bg-[#C084FC]';
 
   const spring =
     band === 'bass'
@@ -297,7 +297,7 @@ export const AudioSpectrumBar: React.FC<AudioSpectrumBarProps> = ({
     >
       {/* Subtle vocal energy underglow responding to overall voice amplitude */}
       <motion.div
-        className="pointer-events-none absolute inset-x-1 bottom-0 h-3 rounded-full bg-gradient-to-r from-[#7C3AED]/60 via-[#E879F9]/80 to-[#22D3EE]/60 blur-[6px] will-change-transform"
+        className="pointer-events-none absolute inset-x-1 bottom-0 h-3 rounded-full bg-[#A855F7]/50 blur-[6px] will-change-transform"
         style={{
           opacity: auraOpacity,
           scaleX: auraScaleX,

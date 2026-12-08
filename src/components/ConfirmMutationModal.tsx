@@ -31,16 +31,16 @@ export const ConfirmMutationModal: React.FC<ConfirmMutationModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-labelledby="confirm-mutation-title"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#060609]/84 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#08080A]/82 backdrop-blur-sm p-4"
     >
-      <div className="w-full max-w-md rounded-xl uai-panel-strong p-5 space-y-4">
+      <div className="w-full max-w-md rounded-2xl eon-smoked-surface p-5 space-y-4">
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <div
-              className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 border ${
+              className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 border ${
                 isDelete
                   ? 'bg-[#F43F5E]/15 border-[#F43F5E]/40 text-[#FDA4AF]'
-                  : 'bg-[#A855F7]/18 border-[rgba(244,114,182,0.38)] text-[#F472B6]'
+                  : 'bg-[#A855F7]/18 border-[#A855F7]/40 text-[#C084FC]'
               }`}
             >
               {isDelete ? (
@@ -58,16 +58,16 @@ export const ConfirmMutationModal: React.FC<ConfirmMutationModalProps> = ({
               )}
             </div>
             <div>
-              <div className="font-mono text-[10px] tracking-[0.18em] uppercase text-[#F472B6]">
+              <div className="font-mono text-[10px] tracking-[0.18em] uppercase text-[#C084FC]">
                 Confirm Action
               </div>
               <h3
                 id="confirm-mutation-title"
-                className="font-display text-base font-semibold text-[#F5F3FF]"
+                className="font-display text-base font-semibold text-[#F4F4F6]"
               >
                 {mutation.title}
               </h3>
-              <p className="text-xs text-[#C7C3D8]">
+              <p className="text-xs text-[#A1A1AA]">
                 {mutation.requiresGoogleAuth
                   ? isGmail
                     ? 'Gmail Action'
@@ -82,15 +82,15 @@ export const ConfirmMutationModal: React.FC<ConfirmMutationModalProps> = ({
             type="button"
             onClick={onCancel}
             aria-label="Close confirmation dialog"
-            className="text-[#B8B0CE] hover:text-[#F472B6] p-1 transition-colors"
+            className="text-[#A1A1AA] hover:text-[#F4F4F6] p-1 transition-colors"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="rounded-lg bg-[#060609]/85 border border-[rgba(244,114,182,0.2)] p-3.5 space-y-1.5">
-          <div className="text-sm font-semibold text-[#F5F3FF]">{mutation.targetName}</div>
-          <p className="text-xs text-[#C7C3D8] leading-relaxed whitespace-pre-wrap">
+        <div className="rounded-xl bg-[#08080A]/85 border border-white/[0.08] p-3.5 space-y-1.5">
+          <div className="text-sm font-semibold text-[#F4F4F6]">{mutation.targetName}</div>
+          <p className="text-xs text-[#A1A1AA] leading-relaxed whitespace-pre-wrap">
             {mutation.description}
           </p>
         </div>
@@ -100,7 +100,7 @@ export const ConfirmMutationModal: React.FC<ConfirmMutationModalProps> = ({
             type="button"
             onClick={onCancel}
             disabled={busy}
-            className="px-4 py-2 rounded-lg bg-[#060609]/85 hover:border-[#F472B6] border border-[rgba(217,70,239,0.22)] text-xs font-medium text-[#E4DFF2] transition-colors"
+            className="px-4 py-2 rounded-xl bg-white/[0.03] hover:border-white/[0.18] border border-white/[0.08] text-xs font-medium text-[#E4E4E7] transition-colors"
           >
             Cancel
           </button>
@@ -108,7 +108,7 @@ export const ConfirmMutationModal: React.FC<ConfirmMutationModalProps> = ({
             type="button"
             onClick={onConfirm}
             disabled={busy}
-            className={`px-4 py-2 rounded-lg text-xs font-semibold transition-all ${
+            className={`px-4 py-2 rounded-xl text-xs font-semibold transition-all ${
               isDelete
                 ? 'bg-[#F43F5E] hover:bg-[#E11D48] text-white'
                 : 'uai-btn-primary'

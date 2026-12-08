@@ -1,7 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
   Archive,
-  ArrowLeft,
   Inbox,
   LogOut,
   Mail,
@@ -78,7 +77,6 @@ export const GmailPage: React.FC<GmailPageProps> = ({
   onRefresh,
   onStageMutation,
   onAskEonAboutEmail,
-  onBackToStage,
 }) => {
   const [folder, setFolder] = useState<GmailFolderId>('inbox');
   const [searchQuery, setSearchQuery] = useState('');
@@ -109,11 +107,6 @@ export const GmailPage: React.FC<GmailPageProps> = ({
     if (!filteredMessages.length) return null;
     return filteredMessages.find((m) => m.id === selectedId) || filteredMessages[0];
   }, [filteredMessages, selectedId]);
-
-  const unreadCount = useMemo(
-    () => messages.filter((m) => m.isUnread).length,
-    [messages]
-  );
 
   const handleFolderChange = (nextFolder: GmailFolderId) => {
     setFolder(nextFolder);
@@ -163,15 +156,10 @@ export const GmailPage: React.FC<GmailPageProps> = ({
       title: googleConnected ? 'Send Gmail Message?' : 'Save Preview Email?',
       targetName: `${subject} → ${to}`,
       description: googleConnected
-        ? `Send this email from ${user?.email || 'your Gmail account'} to ${to}:\n\n${body.slice(0, 220)}${body.length > 220 ? '…' : ''}`
-        : `Add this preview sent message to your local view. Sign in with Google to send real emails via Gmail.`,
+        ? `Send from ${user?.email || 'Gmail'} to ${to}:\n\n${body.slice(0, 220)}${body.length > 220 ? '…' : ''}`
+        : `Save locally. Connect Google to send real emails.`,
       requiresGoogleAuth: googleConnected,
-      payload: {
-        to,
-        subject,
-        body,
-        threadId: replyThreadId,
-      },
+      payload: { to, subject, body, threadId: replyThreadId },
     });
     setComposeOpen(false);
     setComposeTo('');
@@ -183,34 +171,22 @@ export const GmailPage: React.FC<GmailPageProps> = ({
   const handleToggleRead = (msg: GmailMessageItem) => {
     onStageMutation({
       type: 'gmail_toggle_read',
-      title: msg.isUnread ? 'Mark Email as Read?' : 'Mark Email as Unread?',
+      title: msg.isUnread ? 'Mark as Read?' : 'Mark as Unread?',
       targetName: msg.subject,
-      description: msg.isUnread
-        ? `Remove the Unread label from "${msg.subject}" (${formatSenderName(msg.from)}).`
-        : `Mark "${msg.subject}" as unread in your inbox.`,
+      description: msg.isUnread ? `Mark "${msg.subject}" as read.` : `Mark "${msg.subject}" as unread.`,
       requiresGoogleAuth: msg.source === 'gmail',
-      payload: {
-        messageId: msg.id,
-        markAsRead: msg.isUnread,
-        source: msg.source,
-      },
+      payload: { messageId: msg.id, markAsRead: msg.isUnread, source: msg.source },
     });
   };
 
   const handleToggleStar = (msg: GmailMessageItem) => {
     onStageMutation({
       type: 'gmail_toggle_star',
-      title: msg.isStarred ? 'Remove Star?' : 'Star This Email?',
+      title: msg.isStarred ? 'Remove Star?' : 'Star Email?',
       targetName: msg.subject,
-      description: msg.isStarred
-        ? `Remove the star from "${msg.subject}".`
-        : `Star "${msg.subject}" for quick follow-up.`,
+      description: msg.isStarred ? `Remove star from "${msg.subject}".` : `Star "${msg.subject}".`,
       requiresGoogleAuth: msg.source === 'gmail',
-      payload: {
-        messageId: msg.id,
-        star: !msg.isStarred,
-        source: msg.source,
-      },
+      payload: { messageId: msg.id, star: !msg.isStarred, source: msg.source },
     });
   };
 
@@ -219,145 +195,76 @@ export const GmailPage: React.FC<GmailPageProps> = ({
       type: 'gmail_archive',
       title: 'Archive Email?',
       targetName: msg.subject,
-      description: `Archive "${msg.subject}" from ${formatSenderName(msg.from)} (removes from Inbox without deleting).`,
+      description: `Archive "${msg.subject}".`,
       requiresGoogleAuth: msg.source === 'gmail',
-      payload: {
-        messageId: msg.id,
-        source: msg.source,
-      },
+      payload: { messageId: msg.id, source: msg.source },
     });
   };
 
   const handleTrash = (msg: GmailMessageItem) => {
     onStageMutation({
       type: 'gmail_trash',
-      title: 'Move Email to Trash?',
+      title: 'Move to Trash?',
       targetName: msg.subject,
-      description: `Move "${msg.subject}" from ${formatSenderName(msg.from)} to your Gmail Trash.`,
+      description: `Move "${msg.subject}" to Trash.`,
       requiresGoogleAuth: msg.source === 'gmail',
-      payload: {
-        messageId: msg.id,
-        source: msg.source,
-      },
+      payload: { messageId: msg.id, source: msg.source },
     });
   };
 
   return (
-    <section className="relative w-full h-full bg-[#060609] overflow-hidden flex flex-col">
-      {/* Animated Pink-Orchid Atmospheric Backdrop */}
-      <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
-        <div
-          className="absolute -top-24 -left-24 h-[420px] w-[420px] rounded-full uai-orb-float"
-          style={{
-            background:
-              'radial-gradient(circle, rgba(236, 72, 153, 0.24) 0%, rgba(168, 85, 247, 0.08) 46%, transparent 72%)',
-          }}
-        />
-        <div
-          className="absolute -bottom-32 -right-24 h-[480px] w-[480px] rounded-full uai-orb-float-delayed"
-          style={{
-            background:
-              'radial-gradient(circle, rgba(217, 70, 239, 0.22) 0%, rgba(76, 29, 149, 0.08) 50%, transparent 74%)',
-          }}
-        />
-        <div className="absolute inset-0 uai-grid-overlay opacity-70" />
-      </div>
-
-      {/* Main Page Container */}
-      <div className="relative z-10 flex-1 min-h-0 flex flex-col max-w-7xl w-full mx-auto px-3 sm:px-8 pt-4 pb-10 lg:py-5 gap-4 overflow-y-auto overscroll-y-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden lg:overflow-hidden">
-        {/* Hero Page Banner with Animated Orbital Emblem */}
-        <div className="rounded-2xl uai-panel-strong px-5 sm:px-7 py-4 flex flex-wrap items-center justify-between gap-4 relative overflow-hidden">
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute right-6 top-1/2 -translate-y-1/2 opacity-25 hidden lg:block"
-          >
-            <svg width="128" height="128" viewBox="0 0 128 128" fill="none">
-              <g className="uai-orbit-spin" style={{ transformOrigin: '64px 64px' }}>
-                <circle
-                  cx="64"
-                  cy="64"
-                  r="52"
-                  stroke="#F472B6"
-                  strokeWidth="1"
-                  strokeDasharray="10 8"
-                />
-                <circle cx="116" cy="64" r="3" fill="#F472B6" />
-              </g>
-              <g className="uai-orbit-spin-reverse" style={{ transformOrigin: '64px 64px' }}>
-                <ellipse
-                  cx="64"
-                  cy="64"
-                  rx="42"
-                  ry="20"
-                  stroke="#E879F9"
-                  strokeWidth="1"
-                  strokeDasharray="18 10"
-                />
-              </g>
-            </svg>
+    <section className="relative w-full h-full bg-[#08080A] overflow-hidden flex flex-col">
+      <div className="relative z-10 flex-1 min-h-0 max-w-6xl w-full mx-auto px-4 sm:px-6 pt-[78px] pb-5 flex flex-col gap-4">
+        {/* Element 1: Unified Toolbar (Folders + Search + Actions) */}
+        <div className="flex flex-wrap items-center justify-between gap-3 shrink-0">
+          <div className="flex items-center gap-1 p-1 rounded-xl bg-[#0B0C0E] border border-white/[0.08]">
+            {(
+              [
+                { id: 'inbox', label: 'Inbox', icon: Inbox },
+                { id: 'unread', label: 'Unread', icon: Mail },
+                { id: 'starred', label: 'Starred', icon: Star },
+                { id: 'sent', label: 'Sent', icon: Send },
+              ] as const
+            ).map(({ id, label, icon: Icon }) => {
+              const active = folder === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => handleFolderChange(id)}
+                  className={`h-8 px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                    active
+                      ? 'bg-[#A855F7]/22 text-[#F4F4F6] border border-[#A855F7]/45'
+                      : 'text-[#71717A] hover:text-[#F4F4F6] border border-transparent'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5" />
+                  <span>{label}</span>
+                </button>
+              );
+            })}
           </div>
 
-          <div className="flex items-center gap-3.5 min-w-0">
-            <button
-              type="button"
-              onClick={onBackToStage}
-              className="h-10 w-10 rounded-xl bg-[#0B0912] border border-[rgba(244,114,182,0.3)] text-[#F8E7FA] hover:border-[#F472B6] hover:text-[#F472B6] flex items-center justify-center transition-colors shrink-0"
-              aria-label="Back to 3D Assistant Stage"
-              title="Back to 3D Stage"
-            >
-              <ArrowLeft className="w-4 h-4" />
-            </button>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2 font-mono text-[11px] uppercase tracking-[0.16em] text-[#F472B6]">
-                <span>Gmail Command Center</span>
-                <span aria-hidden="true">·</span>
-                <span className="text-[#C7C3D8]">
-                  {googleConnected ? `${messages.length} loaded · ${unreadCount} unread` : 'Preview Mode'}
-                </span>
-              </div>
-              <h1 className="font-display text-xl sm:text-2xl font-semibold text-[#FFF5FC] tracking-tight truncate">
-                Inbox, Search &amp; AI-Assisted Mail
-              </h1>
-            </div>
-          </div>
+          <div className="flex flex-wrap items-center gap-2 flex-1 justify-end">
+            <form onSubmit={handleSearchSubmit} className="relative flex-1 min-w-[160px] max-w-xs">
+              <Search className="w-3.5 h-3.5 text-[#71717A] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search mail..."
+                className="w-full h-9 pl-8 pr-3 rounded-xl bg-[#0B0C0E] border border-white/[0.08] text-xs text-[#F4F4F6] placeholder-[#71717A] focus:border-[#A855F7]/60 focus:outline-none"
+              />
+            </form>
 
-          <div className="flex flex-wrap items-center gap-2.5">
             {!googleConnected ? (
               <button
                 type="button"
                 onClick={onSignIn}
                 disabled={authLoading}
-                className="gsi-material-button shrink-0"
+                className="h-9 px-3.5 rounded-xl border border-white/[0.08] bg-[#0B0C0E] hover:border-[#A855F7]/50 text-xs font-medium text-[#F4F4F6] transition-colors whitespace-nowrap shrink-0"
               >
-                <div className="gsi-material-button-icon">
-                  <svg
-                    version="1.1"
-                    xmlns="http://www.w3.org/2000/svg"
-                    viewBox="0 0 48 48"
-                    style={{ display: 'block' }}
-                  >
-                    <path
-                      fill="#EA4335"
-                      d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
-                    />
-                    <path
-                      fill="#4285F4"
-                      d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
-                    />
-                    <path
-                      fill="#FBBC05"
-                      d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"
-                    />
-                    <path
-                      fill="#34A853"
-                      d="M24 48c6.48 0 11.93-2.13 15.89-5.81l7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
-                    />
-                    <path fill="none" d="M0 0h48v48H0z" />
-                  </svg>
-                </div>
-                <span className="gsi-material-button-contents">
-                  {authLoading ? 'Connecting...' : 'Sign in with Google'}
-                </span>
+                {authLoading ? 'Connecting...' : 'Connect Gmail'}
               </button>
             ) : (
               <>
@@ -365,18 +272,20 @@ export const GmailPage: React.FC<GmailPageProps> = ({
                   type="button"
                   onClick={() => void onRefresh(searchQuery.trim() || 'in:inbox')}
                   disabled={syncing}
-                  className="h-9 px-3 rounded-lg bg-[#0B0912] border border-[rgba(244,114,182,0.28)] text-xs font-medium text-[#F5F3FF] hover:border-[#F472B6] flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                  aria-label="Refresh inbox"
+                  title="Refresh"
+                  className="h-9 w-9 rounded-xl bg-[#0B0C0E] border border-white/[0.08] hover:border-[#A855F7]/50 text-[#A1A1AA] hover:text-[#F4F4F6] flex items-center justify-center transition-colors shrink-0"
                 >
-                  <RefreshCw className={`w-3.5 h-3.5 text-[#F472B6] ${syncing ? 'animate-spin' : ''}`} />
-                  Refresh
+                  <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
                 </button>
                 <button
                   type="button"
                   onClick={onSignOut}
-                  className="h-9 px-3 rounded-lg bg-[#0B0912] border border-white/10 text-xs font-medium text-[#C7C3D8] hover:text-[#FDA4AF] hover:border-[#F43F5E]/40 flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                  aria-label="Disconnect Gmail"
+                  title="Sign out"
+                  className="h-9 w-9 rounded-xl bg-[#0B0C0E] border border-white/[0.08] hover:border-[#F43F5E]/40 text-[#71717A] hover:text-[#FDA4AF] flex items-center justify-center transition-colors shrink-0"
                 >
                   <LogOut className="w-3.5 h-3.5" />
-                  Sign out
                 </button>
               </>
             )}
@@ -384,7 +293,7 @@ export const GmailPage: React.FC<GmailPageProps> = ({
             <button
               type="button"
               onClick={openComposeNew}
-              className="h-9 px-4 rounded-lg uai-btn-primary text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap"
+              className="h-9 px-3.5 rounded-xl bg-[#A855F7] hover:bg-[#9333EA] text-xs font-semibold text-[#F4F4F6] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
             >
               <PenSquare className="w-3.5 h-3.5" />
               Compose
@@ -393,86 +302,20 @@ export const GmailPage: React.FC<GmailPageProps> = ({
         </div>
 
         {error && (
-          <div className="rounded-xl bg-[#F43F5E]/12 border border-[#F43F5E]/35 px-4 py-2.5 text-xs text-[#FDA4AF]">
+          <div className="rounded-xl bg-[#F43F5E]/12 border border-[#F43F5E]/35 px-4 py-2 text-xs text-[#FDA4AF] shrink-0">
             {error}
           </div>
         )}
 
-        {/* Toolbar: Folders + Live Search */}
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-1.5 bg-[#0F0C18] p-1 rounded-xl border border-[rgba(244,114,182,0.22)]">
-            {(
-              [
-                { id: 'inbox', label: 'Inbox', icon: <Inbox className="w-3.5 h-3.5" /> },
-                { id: 'unread', label: 'Unread', icon: <Mail className="w-3.5 h-3.5" /> },
-                { id: 'starred', label: 'Starred', icon: <Star className="w-3.5 h-3.5" /> },
-                { id: 'sent', label: 'Sent', icon: <Send className="w-3.5 h-3.5" /> },
-              ] as const
-            ).map((f) => {
-              const active = folder === f.id;
-              return (
-                <button
-                  key={f.id}
-                  type="button"
-                  onClick={() => handleFolderChange(f.id)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
-                    active
-                      ? 'bg-gradient-to-r from-[#A855F7]/30 to-[#EC4899]/30 text-[#FFF5FC] border border-[#F472B6]/45'
-                      : 'text-[#C7C3D8] hover:text-[#F9A8D4] border border-transparent'
-                  }`}
-                >
-                  {f.icon}
-                  <span>{f.label}</span>
-                </button>
-              );
-            })}
-          </div>
-
-          <form onSubmit={handleSearchSubmit} className="flex items-center gap-2 flex-1 max-w-md">
-            <div className="relative flex-1">
-              <Search className="w-4 h-4 text-[#C9A4DB] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search sender, subject, or keywords..."
-                className="w-full h-9 pl-9 pr-3 rounded-xl bg-[#0F0C18] border border-[rgba(244,114,182,0.24)] text-xs text-[#F5F3FF] placeholder-[#9B95B3] focus:border-[#F472B6] focus:outline-none"
-              />
-            </div>
-            <button
-              type="submit"
-              className="h-9 px-3.5 rounded-xl bg-[#1A1124] border border-[rgba(244,114,182,0.3)] text-xs font-medium text-[#F8E7FA] hover:border-[#F472B6] transition-colors whitespace-nowrap"
-            >
-              Search
-            </button>
-          </form>
-        </div>
-
-        {/* Split-Pane Inbox + Reader / Composer */}
+        {/* Elements 2 & 3: Message List + Reader/Composer */}
         <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-4">
-          {/* Left Column: Message List */}
-          <div className="lg:col-span-5 rounded-2xl uai-panel-strong flex flex-col min-h-[280px] max-h-[45dvh] lg:max-h-none lg:min-h-0 overflow-hidden">
-            <div className="px-4 py-3 border-b border-[rgba(244,114,182,0.16)] flex items-center justify-between text-xs text-[#C7C3D8]">
-              <span className="font-mono uppercase tracking-[0.14em] text-[10px] text-[#F472B6]">
-                {folder} · {filteredMessages.length} messages
-              </span>
-              {user?.email && <span className="truncate max-w-[200px]">{user.email}</span>}
-            </div>
-
-            <div className="flex-1 min-h-0 eon-tab-panel-scroll divide-y divide-white/6 py-3">
+          <div className="lg:col-span-5 rounded-2xl eon-smoked-surface flex flex-col min-h-[240px] max-h-[40dvh] lg:max-h-none lg:min-h-0 overflow-hidden">
+            <div className="flex-1 min-h-0 tab-scroll-container divide-y divide-white/[0.06] py-2">
               {filteredMessages.length === 0 ? (
-                <div className="p-8 text-center space-y-2">
-                  <Mail className="w-7 h-7 text-[#C9A4DB]/60 mx-auto" />
-                  <p className="text-sm text-[#D8D2EC]">No messages found in this view.</p>
-                  <p className="text-xs text-[#9B95B3]">
-                    {googleConnected
-                      ? 'Try another search query or click Refresh.'
-                      : 'Sign in with Google above to load your real Gmail inbox.'}
-                  </p>
-                </div>
+                <div className="p-10 text-center text-xs text-[#71717A]">No messages.</div>
               ) : (
                 filteredMessages.map((msg) => {
-                  const isSelected = selectedMessage?.id === msg.id;
+                  const isSelected = selectedMessage?.id === msg.id && !composeOpen;
                   return (
                     <button
                       key={msg.id}
@@ -481,43 +324,35 @@ export const GmailPage: React.FC<GmailPageProps> = ({
                         setSelectedId(msg.id);
                         setComposeOpen(false);
                       }}
-                      className={`w-full text-left px-4 py-3.5 transition-colors space-y-1 ${
-                        isSelected
-                          ? 'bg-gradient-to-r from-[#EC4899]/18 via-[#A855F7]/14 to-transparent'
-                          : 'hover:bg-white/[0.03]'
+                      className={`tab-scroll-item w-full text-left px-4 py-3.5 transition-colors space-y-1 ${
+                        isSelected ? 'bg-[#A855F7]/[0.14]' : 'hover:bg-white/[0.03]'
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">
                         <span
                           className={`text-xs truncate ${
-                            msg.isUnread
-                              ? 'font-semibold text-[#FFF5FC]'
-                              : 'font-medium text-[#D8D2EC]'
+                            msg.isUnread ? 'font-semibold text-[#F4F4F6]' : 'font-medium text-[#A1A1AA]'
                           }`}
                         >
                           {formatSenderName(msg.from)}
                         </span>
-                        <span className="font-mono text-[10px] text-[#9B95B3] shrink-0">
+                        <span className="font-mono text-[10px] text-[#71717A] shrink-0">
                           {formatShortDate(msg.date)}
                         </span>
                       </div>
                       <div className="flex items-center gap-1.5">
                         {msg.isStarred && (
-                          <Star className="w-3 h-3 text-[#F472B6] fill-[#F472B6] shrink-0" />
+                          <Star className="w-3 h-3 text-[#A855F7] fill-[#A855F7] shrink-0" />
                         )}
                         <span
                           className={`text-[13px] truncate ${
-                            msg.isUnread
-                              ? 'font-semibold text-[#F9A8D4]'
-                              : 'text-[#E6DDF5]'
+                            msg.isUnread ? 'font-semibold text-[#F4F4F6]' : 'text-[#D4D4D8]'
                           }`}
                         >
                           {msg.subject}
                         </span>
                       </div>
-                      <p className="text-xs text-[#A99EC0] line-clamp-2 leading-relaxed">
-                        {msg.snippet}
-                      </p>
+                      <p className="text-xs text-[#71717A] line-clamp-1">{msg.snippet}</p>
                     </button>
                   );
                 })
@@ -525,120 +360,89 @@ export const GmailPage: React.FC<GmailPageProps> = ({
             </div>
           </div>
 
-          {/* Right Column: Full Email Reader OR Compose Workspace */}
-          <div className="lg:col-span-7 rounded-2xl uai-panel-strong flex flex-col min-h-[380px] lg:min-h-0 overflow-hidden">
+          <div className="lg:col-span-7 rounded-2xl eon-smoked-surface flex flex-col min-h-[340px] lg:min-h-0 overflow-hidden">
             {composeOpen ? (
               <form onSubmit={handleStageSend} className="flex-1 flex flex-col min-h-0">
-                <div className="px-5 py-3.5 border-b border-[rgba(244,114,182,0.18)] flex items-center justify-between">
-                  <div>
-                    <div className="font-mono text-[10px] uppercase tracking-[0.16em] text-[#F472B6]">
-                      {replyThreadId ? 'Reply Thread' : 'New Message'}
-                    </div>
-                    <h2 className="font-display text-base font-semibold text-[#FFF5FC]">
-                      Compose Email
-                    </h2>
-                  </div>
+                <div className="px-5 py-3.5 border-b border-white/[0.08] flex items-center justify-between">
+                  <h2 className="text-sm font-semibold text-[#F4F4F6]">
+                    {replyThreadId ? 'Reply' : 'New Message'}
+                  </h2>
                   <button
                     type="button"
                     onClick={() => setComposeOpen(false)}
-                    className="p-1.5 rounded-lg text-[#C7C3D8] hover:text-[#F472B6]"
                     aria-label="Cancel compose"
+                    className="p-1 text-[#71717A] hover:text-[#F4F4F6]"
                   >
                     <X className="w-4 h-4" />
                   </button>
                 </div>
 
-                <div className="px-5 pt-5 pb-10 flex-1 min-h-0 flex flex-col gap-3 eon-tab-panel-scroll">
-                  <label className="space-y-1 text-xs">
-                    <span className="text-[#C7C3D8]">To</span>
-                    <input
-                      type="email"
-                      required
-                      value={composeTo}
-                      onChange={(e) => setComposeTo(e.target.value)}
-                      placeholder="recipient@example.com"
-                      className="w-full h-10 px-3.5 rounded-xl bg-[#08070E] border border-[rgba(244,114,182,0.24)] text-sm text-[#FFF5FC] placeholder-[#9B95B3] focus:border-[#F472B6] focus:outline-none"
-                    />
-                  </label>
-
-                  <label className="space-y-1 text-xs">
-                    <span className="text-[#C7C3D8]">Subject</span>
-                    <input
-                      type="text"
-                      required
-                      value={composeSubject}
-                      onChange={(e) => setComposeSubject(e.target.value)}
-                      placeholder="Email subject"
-                      className="w-full h-10 px-3.5 rounded-xl bg-[#08070E] border border-[rgba(244,114,182,0.24)] text-sm text-[#FFF5FC] placeholder-[#9B95B3] focus:border-[#F472B6] focus:outline-none"
-                    />
-                  </label>
-
-                  <label className="space-y-1 text-xs flex-1 flex flex-col">
-                    <span className="text-[#C7C3D8]">Message</span>
-                    <textarea
-                      required
-                      rows={8}
-                      value={composeBody}
-                      onChange={(e) => setComposeBody(e.target.value)}
-                      placeholder="Write your email message here..."
-                      className="flex-1 w-full p-3.5 rounded-xl bg-[#08070E] border border-[rgba(244,114,182,0.24)] text-sm text-[#FFF5FC] placeholder-[#9B95B3] leading-relaxed focus:border-[#F472B6] focus:outline-none resize-none"
-                    />
-                  </label>
+                <div className="px-5 py-4 flex-1 min-h-0 flex flex-col gap-3 tab-scroll-container">
+                  <input
+                    type="email"
+                    required
+                    value={composeTo}
+                    onChange={(e) => setComposeTo(e.target.value)}
+                    placeholder="To"
+                    className="w-full h-10 px-3.5 rounded-xl bg-[#0B0C0E] border border-white/[0.08] text-sm text-[#F4F4F6] placeholder-[#71717A] focus:border-[#A855F7]/60 focus:outline-none"
+                  />
+                  <input
+                    type="text"
+                    required
+                    value={composeSubject}
+                    onChange={(e) => setComposeSubject(e.target.value)}
+                    placeholder="Subject"
+                    className="w-full h-10 px-3.5 rounded-xl bg-[#0B0C0E] border border-white/[0.08] text-sm text-[#F4F4F6] placeholder-[#71717A] focus:border-[#A855F7]/60 focus:outline-none"
+                  />
+                  <textarea
+                    required
+                    rows={8}
+                    value={composeBody}
+                    onChange={(e) => setComposeBody(e.target.value)}
+                    placeholder="Write your message..."
+                    className="flex-1 w-full p-3.5 rounded-xl bg-[#0B0C0E] border border-white/[0.08] text-sm text-[#F4F4F6] placeholder-[#71717A] leading-relaxed focus:border-[#A855F7]/60 focus:outline-none resize-none"
+                  />
                 </div>
 
-                <div className="px-5 py-3.5 border-t border-[rgba(244,114,182,0.16)] flex items-center justify-between gap-3">
-                  <span className="text-[11px] text-[#9B95B3]">
-                    Confirmation dialog will appear before sending.
-                  </span>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setComposeOpen(false)}
-                      className="h-9 px-4 rounded-lg border border-white/12 text-xs text-[#D8D2EC] hover:border-[#F472B6]"
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="submit"
-                      className="h-9 px-4 rounded-lg uai-btn-primary text-xs font-semibold flex items-center gap-1.5"
-                    >
-                      <Send className="w-3.5 h-3.5" />
-                      Review &amp; Send
-                    </button>
-                  </div>
+                <div className="px-5 py-3.5 border-t border-white/[0.08] flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setComposeOpen(false)}
+                    className="h-9 px-4 rounded-xl border border-white/[0.08] text-xs text-[#A1A1AA] hover:text-[#F4F4F6]"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    className="h-9 px-4 rounded-xl bg-[#A855F7] hover:bg-[#9333EA] text-xs font-semibold text-[#F4F4F6] inline-flex items-center gap-1.5"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    Send
+                  </button>
                 </div>
               </form>
             ) : selectedMessage ? (
               <div className="flex-1 flex flex-col min-h-0">
-                <div className="px-5 py-4 border-b border-[rgba(244,114,182,0.18)] space-y-3">
+                <div className="px-5 py-4 border-b border-white/[0.08] space-y-3">
                   <div className="flex items-start justify-between gap-3">
-                    <h2 className="font-display text-lg font-semibold text-[#FFF5FC] leading-snug">
+                    <h2 className="text-base font-semibold text-[#F4F4F6] leading-snug">
                       {selectedMessage.subject}
                     </h2>
-                    <span className="font-mono text-[11px] text-[#9B95B3] whitespace-nowrap shrink-0">
-                      {new Date(selectedMessage.date).toLocaleString([], {
-                        month: 'short',
-                        day: 'numeric',
-                        hour: 'numeric',
-                        minute: '2-digit',
-                      })}
+                    <span className="font-mono text-[11px] text-[#71717A] whitespace-nowrap shrink-0">
+                      {formatShortDate(selectedMessage.date)}
                     </span>
                   </div>
 
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#C7C3D8]">
-                    <div>
-                      <span className="text-[#F9A8D4] font-medium">
-                        {formatSenderName(selectedMessage.from)}
-                      </span>
-                      <span className="mx-1.5 text-white/30">·</span>
-                      <span className="text-[#9B95B3]">{extractEmailAddress(selectedMessage.from)}</span>
-                    </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="text-[#A1A1AA] truncate">
+                      {formatSenderName(selectedMessage.from)}
+                    </span>
 
-                    <div className="flex flex-wrap items-center gap-1.5">
+                    <div className="flex items-center gap-1.5">
                       <button
                         type="button"
                         onClick={() => openReply(selectedMessage)}
-                        className="h-8 px-3 rounded-lg uai-btn-primary text-xs font-medium inline-flex items-center gap-1.5"
+                        className="h-8 px-3 rounded-lg bg-[#A855F7] hover:bg-[#9333EA] text-xs font-medium text-[#F4F4F6] inline-flex items-center gap-1.5 whitespace-nowrap"
                       >
                         <Reply className="w-3.5 h-3.5" />
                         Reply
@@ -647,31 +451,31 @@ export const GmailPage: React.FC<GmailPageProps> = ({
                         type="button"
                         onClick={() =>
                           onAskEonAboutEmail(
-                            `Please summarize this email and draft a concise, polite reply:\n\nFrom: ${selectedMessage.from}\nSubject: ${selectedMessage.subject}\n\n${selectedMessage.bodyText.slice(0, 1200)}`
+                            `Summarize this email and draft a concise reply:\n\nFrom: ${selectedMessage.from}\nSubject: ${selectedMessage.subject}\n\n${selectedMessage.bodyText.slice(0, 1200)}`
                           )
                         }
-                        className="h-8 px-3 rounded-lg bg-[#1C112B] border border-[rgba(244,114,182,0.34)] text-xs font-medium text-[#F9A8D4] hover:border-[#F472B6] inline-flex items-center gap-1.5 transition-colors"
+                        className="h-8 px-3 rounded-lg bg-[#A855F7]/18 border border-[#A855F7]/40 text-xs font-medium text-[#F4F4F6] inline-flex items-center gap-1.5 whitespace-nowrap"
                       >
-                        <Sparkles className="w-3.5 h-3.5" />
-                        Draft with EON
+                        <Sparkles className="w-3.5 h-3.5 text-[#C084FC]" />
+                        AI Draft
                       </button>
                       <button
                         type="button"
                         onClick={() => handleToggleStar(selectedMessage)}
-                        title={selectedMessage.isStarred ? 'Remove Star' : 'Star Email'}
-                        className="h-8 w-8 rounded-lg bg-[#0B0912] border border-white/10 hover:border-[#F472B6] flex items-center justify-center text-[#C7C3D8] hover:text-[#F472B6] transition-colors"
+                        aria-label="Toggle star"
+                        className="h-8 w-8 rounded-lg bg-[#0B0C0E] border border-white/[0.08] hover:border-[#A855F7]/50 flex items-center justify-center text-[#A1A1AA]"
                       >
                         <Star
                           className={`w-3.5 h-3.5 ${
-                            selectedMessage.isStarred ? 'text-[#F472B6] fill-[#F472B6]' : ''
+                            selectedMessage.isStarred ? 'text-[#A855F7] fill-[#A855F7]' : ''
                           }`}
                         />
                       </button>
                       <button
                         type="button"
                         onClick={() => handleToggleRead(selectedMessage)}
-                        title={selectedMessage.isUnread ? 'Mark as Read' : 'Mark as Unread'}
-                        className="h-8 w-8 rounded-lg bg-[#0B0912] border border-white/10 hover:border-[#F472B6] flex items-center justify-center text-[#C7C3D8] hover:text-[#F472B6] transition-colors"
+                        aria-label="Toggle read"
+                        className="h-8 w-8 rounded-lg bg-[#0B0C0E] border border-white/[0.08] hover:border-[#A855F7]/50 flex items-center justify-center text-[#A1A1AA]"
                       >
                         {selectedMessage.isUnread ? (
                           <MailOpen className="w-3.5 h-3.5" />
@@ -682,16 +486,16 @@ export const GmailPage: React.FC<GmailPageProps> = ({
                       <button
                         type="button"
                         onClick={() => handleArchive(selectedMessage)}
-                        title="Archive Email"
-                        className="h-8 w-8 rounded-lg bg-[#0B0912] border border-white/10 hover:border-[#F472B6] flex items-center justify-center text-[#C7C3D8] hover:text-[#F472B6] transition-colors"
+                        aria-label="Archive"
+                        className="h-8 w-8 rounded-lg bg-[#0B0C0E] border border-white/[0.08] hover:border-[#A855F7]/50 flex items-center justify-center text-[#A1A1AA]"
                       >
                         <Archive className="w-3.5 h-3.5" />
                       </button>
                       <button
                         type="button"
                         onClick={() => handleTrash(selectedMessage)}
-                        title="Move to Trash"
-                        className="h-8 w-8 rounded-lg bg-[#0B0912] border border-white/10 hover:border-[#F43F5E] flex items-center justify-center text-[#C7C3D8] hover:text-[#FDA4AF] transition-colors"
+                        aria-label="Delete"
+                        className="h-8 w-8 rounded-lg bg-[#0B0C0E] border border-white/[0.08] hover:border-[#F43F5E]/40 flex items-center justify-center text-[#A1A1AA] hover:text-[#FDA4AF]"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -699,21 +503,15 @@ export const GmailPage: React.FC<GmailPageProps> = ({
                   </div>
                 </div>
 
-                <div className="flex-1 min-h-0 eon-tab-panel-scroll px-5 sm:px-6 pt-6 pb-12">
-                  <div className="max-w-2xl text-[14.5px] text-[#EDE7FA] leading-[1.75] whitespace-pre-wrap break-words">
+                <div className="flex-1 min-h-0 tab-scroll-container px-5 sm:px-6 py-6">
+                  <div className="tab-scroll-item max-w-2xl text-[14.5px] text-[#E4E4E7] leading-[1.75] whitespace-pre-wrap break-words">
                     {selectedMessage.bodyText || selectedMessage.snippet}
                   </div>
                 </div>
               </div>
             ) : (
-              <div className="flex-1 flex flex-col items-center justify-center p-8 text-center space-y-3">
-                <Mail className="w-10 h-10 text-[#F472B6]/60" />
-                <div className="font-display text-base font-medium text-[#FFF5FC]">
-                  Select an email to read
-                </div>
-                <p className="text-xs text-[#9B95B3] max-w-sm">
-                  Browse your messages on the left, compose a new email, or ask EON to summarize and draft replies.
-                </p>
+              <div className="flex-1 flex items-center justify-center p-8 text-xs text-[#71717A]">
+                Select a message to read.
               </div>
             )}
           </div>

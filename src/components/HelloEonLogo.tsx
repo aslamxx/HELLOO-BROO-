@@ -123,7 +123,7 @@ export const HelloEonMark: React.FC<HelloEonMarkProps> = ({
         reactiveRingRef.current.style.opacity = ringOpacity.toFixed(3);
         reactiveRingRef.current.setAttribute(
           'stroke',
-          rawAgent >= rawMic ? '#F0ABFC' : '#67E8F9'
+          rawAgent >= rawMic ? '#C084FC' : '#A855F7'
         );
       }
 
@@ -186,9 +186,9 @@ export const HelloEonMark: React.FC<HelloEonMarkProps> = ({
             const y2 = 32 + Math.sin(rad) * tick.outerR;
             const strokeColor =
               tick.tone === 'cyan'
-                ? '#67E8F9'
+                ? '#F4F4F6'
                 : tick.tone === 'magenta'
-                  ? '#F0ABFC'
+                  ? '#C084FC'
                   : '#A855F7';
 
             return (
@@ -222,42 +222,39 @@ export const HelloEonMark: React.FC<HelloEonMarkProps> = ({
     >
       <defs>
         <radialGradient id={obsidianBgId} cx="46%" cy="38%" r="64%">
-          <stop offset="0%" stopColor="#181028" />
-          <stop offset="58%" stopColor="#0A0812" />
-          <stop offset="100%" stopColor="#060609" />
+          <stop offset="0%" stopColor="#16161C" />
+          <stop offset="60%" stopColor="#0C0C10" />
+          <stop offset="100%" stopColor="#08080A" />
         </radialGradient>
 
         <linearGradient id={violetRingId} x1="6" y1="6" x2="58" y2="58" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#F0ABFC" />
-          <stop offset="46%" stopColor="#D946EF" />
-          <stop offset="100%" stopColor="#A855F7" />
+          <stop offset="0%" stopColor="#E4E4E7" />
+          <stop offset="52%" stopColor="#A855F7" />
+          <stop offset="100%" stopColor="#7E22CE" />
         </linearGradient>
 
         <linearGradient id={cyanArcId} x1="8" y1="54" x2="56" y2="10" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#A855F7" stopOpacity="0.25" />
-          <stop offset="48%" stopColor="#22D3EE" stopOpacity="0.92" />
-          <stop offset="76%" stopColor="#67E8F9" stopOpacity="0.95" />
-          <stop offset="100%" stopColor="#D946EF" stopOpacity="0.4" />
+          <stop offset="0%" stopColor="#A855F7" stopOpacity="0.2" />
+          <stop offset="55%" stopColor="#F4F4F6" stopOpacity="0.55" />
+          <stop offset="100%" stopColor="#A855F7" stopOpacity="0.35" />
         </linearGradient>
 
         <radialGradient id={coreBloomId} cx="50%" cy="50%" r="50%">
-          <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.98" />
-          <stop offset="28%" stopColor="#F5D0FE" stopOpacity="0.88" />
-          <stop offset="56%" stopColor="#D946EF" stopOpacity="0.54" />
-          <stop offset="82%" stopColor="#A855F7" stopOpacity="0.2" />
+          <stop offset="0%" stopColor="#F4F4F6" stopOpacity="0.95" />
+          <stop offset="32%" stopColor="#C084FC" stopOpacity="0.62" />
+          <stop offset="64%" stopColor="#A855F7" stopOpacity="0.26" />
           <stop offset="100%" stopColor="#A855F7" stopOpacity="0" />
         </radialGradient>
 
         <radialGradient id={cyanHaloId} cx="50%" cy="50%" r="50%">
-          <stop offset="52%" stopColor="#22D3EE" stopOpacity="0" />
-          <stop offset="76%" stopColor="#67E8F9" stopOpacity="0.24" />
-          <stop offset="100%" stopColor="#22D3EE" stopOpacity="0" />
+          <stop offset="52%" stopColor="#A855F7" stopOpacity="0" />
+          <stop offset="76%" stopColor="#A855F7" stopOpacity="0.14" />
+          <stop offset="100%" stopColor="#A855F7" stopOpacity="0" />
         </radialGradient>
 
         <linearGradient id={prismGradId} x1="25" y1="23" x2="39" y2="41" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#FFFFFF" />
-          <stop offset="38%" stopColor="#F5D0FE" />
-          <stop offset="72%" stopColor="#D946EF" />
+          <stop offset="0%" stopColor="#F4F4F6" />
+          <stop offset="48%" stopColor="#D8B4FE" />
           <stop offset="100%" stopColor="#A855F7" />
         </linearGradient>
 
@@ -270,7 +267,7 @@ export const HelloEonMark: React.FC<HelloEonMarkProps> = ({
         </filter>
       </defs>
 
-      {/* Optional Concentric Loader Sonar Pulse Rings (Awakening Intro & Auth Hydrating) */}
+      {/* Optional Concentric Loader Sonar Pulse Rings */}
       {pulse && animated && (
         <g>
           <circle
@@ -278,29 +275,29 @@ export const HelloEonMark: React.FC<HelloEonMarkProps> = ({
             cy="32"
             r="26"
             stroke={`url(#${violetRingId})`}
-            strokeWidth="1.25"
+            strokeWidth="1.2"
             className="eon-mark-sonar-1"
           />
           <circle
             cx="32"
             cy="32"
             r="26"
-            stroke="#67E8F9"
-            strokeWidth="0.95"
-            strokeOpacity="0.72"
+            stroke="#A855F7"
+            strokeWidth="0.9"
+            strokeOpacity="0.55"
             className="eon-mark-sonar-2"
           />
         </g>
       )}
 
-      {/* Live Voice Audio-Reactive Outer Aura Ring (driven at 60fps with zero React re-renders) */}
+      {/* Live Voice Audio-Reactive Outer Aura Ring */}
       <circle
         ref={reactiveRingRef}
         cx="32"
         cy="32"
         r="27.8"
-        stroke="#F0ABFC"
-        strokeWidth="1.65"
+        stroke="#A855F7"
+        strokeWidth="1.5"
         opacity="0"
         style={{ transformOrigin: '32px 32px' }}
       />
@@ -311,30 +308,29 @@ export const HelloEonMark: React.FC<HelloEonMarkProps> = ({
         cx="32"
         cy="32"
         r="27.2"
-        stroke={`url(#${violetRingId})`}
-        strokeWidth="0.9"
-        strokeOpacity="0.34"
+        stroke="rgba(255,255,255,0.12)"
+        strokeWidth="0.85"
       />
 
-      {/* Subtle Iridescent Cyan Inner Atmosphere */}
+      {/* Subtle Amethyst Inner Atmosphere */}
       <circle cx="32" cy="32" r="22" fill={`url(#${cyanHaloId})`} />
 
-      {/* Outer Precision Cosmic Ring with Segmented Orbital Arcs */}
+      {/* Outer Precision Cosmic Ring */}
       <g ref={outerRingWrapRef} style={{ transformOrigin: '32px 32px' }}>
         <circle
           cx="32"
           cy="32"
           r="24.2"
           stroke={`url(#${violetRingId})`}
-          strokeWidth="1.35"
+          strokeWidth="1.2"
           strokeDasharray="34 8 24 8 34 8 24 8"
           strokeLinecap="round"
-          strokeOpacity="0.88"
+          strokeOpacity="0.72"
           className={animated ? 'eon-mark-orbit-cw' : undefined}
         />
       </g>
 
-      {/* Secondary Counter-Rotating Cyan-Iridescent Cosmic Orbit */}
+      {/* Secondary Counter-Rotating Orbit */}
       <g className={animated ? 'eon-mark-orbit-ccw' : undefined}>
         <ellipse
           cx="32"
@@ -343,16 +339,15 @@ export const HelloEonMark: React.FC<HelloEonMarkProps> = ({
           ry="9.6"
           transform="rotate(32 32 32)"
           stroke={`url(#${cyanArcId})`}
-          strokeWidth="1.15"
+          strokeWidth="1"
           strokeDasharray="38 18 14 22"
           strokeLinecap="round"
-          strokeOpacity="0.82"
+          strokeOpacity="0.62"
         />
-        {/* Iridescent Orbital Node */}
-        <circle cx="53.6" cy="45.5" r="1.45" fill="#67E8F9" />
+        <circle cx="53.6" cy="45.5" r="1.25" fill="#F4F4F6" fillOpacity="0.85" />
       </g>
 
-      {/* Primary Tilted Pinkish-Violet Cosmic Orbit Ellipse */}
+      {/* Primary Tilted Amethyst Orbit Ellipse */}
       <g className={animated ? 'eon-mark-orbit-cw' : undefined}>
         <ellipse
           cx="32"
@@ -361,14 +356,13 @@ export const HelloEonMark: React.FC<HelloEonMarkProps> = ({
           ry="10.4"
           transform="rotate(-28 32 32)"
           stroke={`url(#${violetRingId})`}
-          strokeWidth="1.45"
+          strokeWidth="1.25"
           strokeDasharray="56 14 16 14"
           strokeLinecap="round"
-          strokeOpacity="0.92"
+          strokeOpacity="0.82"
         />
-        {/* Luminous Orbital Spark */}
-        <circle cx="55.8" cy="19.3" r="2.7" fill="#D946EF" fillOpacity="0.38" />
-        <circle cx="55.8" cy="19.3" r="1.35" fill="#FFF5FC" />
+        <circle cx="55.8" cy="19.3" r="2.4" fill="#A855F7" fillOpacity="0.34" />
+        <circle cx="55.8" cy="19.3" r="1.2" fill="#F4F4F6" />
       </g>
 
       {/* 16-Element Radial Voice Waveform Ring */}
@@ -381,50 +375,45 @@ export const HelloEonMark: React.FC<HelloEonMarkProps> = ({
         cx="32"
         cy="32"
         r="11.2"
-        fill="#060609"
-        fillOpacity="0.88"
-        stroke={`url(#${violetRingId})`}
-        strokeWidth="1.15"
-        strokeOpacity="0.72"
+        fill="#08080A"
+        fillOpacity="0.9"
+        stroke="rgba(255,255,255,0.14)"
+        strokeWidth="1"
       />
       <circle
         cx="32"
         cy="32"
         r="9.4"
-        stroke="#67E8F9"
+        stroke="#A855F7"
         strokeWidth="0.65"
         strokeDasharray="6 4"
-        strokeOpacity="0.58"
+        strokeOpacity="0.55"
       />
 
-      {/* Glowing Cybernetic Core */}
+      {/* Restrained Amethyst Core */}
       <g ref={coreReactiveRef} style={{ transformOrigin: '32px 32px' }}>
         <g className={animated ? 'eon-mark-core-breath' : undefined}>
-          {/* Ambient Violet-Magenta Bloom */}
           <circle cx="32" cy="32" r="13.5" fill={`url(#${coreBloomId})`} />
 
-          {/* Faceted Cybernetic Diamond Prism */}
           <g filter={`url(#${glowFilterId})`}>
             <path
               d="M32 22.8 L39.2 32 L32 41.2 L24.8 32 Z"
               fill={`url(#${prismGradId})`}
-              stroke="#FFFFFF"
-              strokeOpacity="0.65"
-              strokeWidth="0.7"
+              stroke="#F4F4F6"
+              strokeOpacity="0.55"
+              strokeWidth="0.65"
             />
-            {/* Subtle Horizontal Acoustic Axis Slit */}
             <path
               d="M27.6 32 H36.4"
-              stroke="#67E8F9"
-              strokeWidth="0.9"
+              stroke="#F4F4F6"
+              strokeWidth="0.8"
               strokeLinecap="round"
-              strokeOpacity="0.85"
+              strokeOpacity="0.72"
             />
           </g>
 
-          {/* Pure Radiant Singularity Center */}
-          <circle cx="32" cy="32" r="3.2" fill="#FFFFFF" fillOpacity="0.96" />
-          <circle cx="32" cy="32" r="4.6" stroke="#67E8F9" strokeWidth="0.75" strokeOpacity="0.72" />
+          <circle cx="32" cy="32" r="3" fill="#F4F4F6" fillOpacity="0.96" />
+          <circle cx="32" cy="32" r="4.5" stroke="#A855F7" strokeWidth="0.7" strokeOpacity="0.65" />
         </g>
       </g>
     </svg>
@@ -469,37 +458,20 @@ export const HelloEonLogo: React.FC<HelloEonLogoProps> = ({
         pulse={pulse || isHero}
         audioSpectrumRef={audioSpectrumRef}
         voiceActive={voiceActive}
-        className={`${markSizeClasses} ${
-          isHero
-            ? 'drop-shadow-[0_0_18px_rgba(217,70,239,0.58)]'
-            : isModal
-              ? 'drop-shadow-[0_0_14px_rgba(217,70,239,0.52)]'
-              : voiceActive
-                ? 'drop-shadow-[0_2px_12px_rgba(232,121,249,0.72)]'
-                : 'drop-shadow-[0_2px_10px_rgba(217,70,239,0.48)]'
-        }`}
+        className={markSizeClasses}
       />
 
       <span className="inline-flex items-baseline leading-none">
-        {/* Separate drop-shadow wrapper from background-clip:text to prevent WebKit text clipping */}
         <span
-          className={`inline-block ${
+          className={`inline-block font-display font-semibold tracking-[0.22em] text-[#F4F4F6] ${
             isHero
-              ? 'drop-shadow-[0_2px_16px_rgba(217,70,239,0.62)]'
-              : 'drop-shadow-[0_2px_10px_rgba(4,3,10,0.92)] drop-shadow-[0_0_12px_rgba(217,70,239,0.45)]'
+              ? 'text-2xl sm:text-5xl'
+              : isModal
+                ? 'text-[20px] sm:text-[26px]'
+                : 'text-[13px] sm:text-[14px]'
           }`}
         >
-          <span
-            className={`inline-block uppercase font-display font-extrabold tracking-[0.24em] pr-[0.06em] bg-gradient-to-br from-[#FFFFFF] via-[#F5D0FE] via-60% to-[#D946EF] bg-clip-text text-transparent ${
-              isHero
-                ? 'text-2xl sm:text-5xl'
-                : isModal
-                  ? 'text-[22px] sm:text-[28px]'
-                  : 'text-[15px] sm:text-[17px]'
-            }`}
-          >
-            EON
-          </span>
+          EON
         </span>
       </span>
     </span>
