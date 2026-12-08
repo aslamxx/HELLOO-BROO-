@@ -109,6 +109,7 @@ import {
 import { RoomSocketClient } from './services/roomSocket';
 import { AmbientMusicController } from './services/audio/ambientMusicController';
 import { VISUAL_MODES } from './engine/modes/visualModeController';
+import { resolveWelcomeGreetingMessage } from './utils/welcomeGreetings';
 import type { CosmicEventType } from './engine/cosmos/cosmicEventDirector';
 import type { PeerBeaconUpdate } from './engine/cosmos/peerBeaconsManager';
 import {
@@ -339,6 +340,7 @@ function loadInitialSettings(): EonSettings {
     micDeviceId: '',
     alwaysOnHearing: true,
     conversationTone: 'adaptive',
+    welcomeGreetingStyle: 'classic',
     graphicsTier: 'auto',
     bloomEnabled: true,
     motionBlurEnabled: true,
@@ -3547,8 +3549,12 @@ export default function App() {
   const handleIntroGreetingCue = useCallback(() => {
     if (!isSessionUnlockedRef.current || introGreetingSpokenRef.current || musicAutoplayBlockedRef.current) return;
     introGreetingSpokenRef.current = true;
+    const greetingText = resolveWelcomeGreetingMessage(
+      settingsRef.current.welcomeGreetingStyle,
+      settingsRef.current.userHandle
+    );
     void synthesizeAndPlaySpeech(
-      'Welcome back. I am EON. Your universe is ready.',
+      greetingText,
       settingsRef.current.voiceName,
       undefined,
       { silentError: true }
@@ -3591,8 +3597,12 @@ export default function App() {
     ]);
     if (unlocked && introActiveRef.current && !introGreetingSpokenRef.current) {
       introGreetingSpokenRef.current = true;
+      const greetingText = resolveWelcomeGreetingMessage(
+        settingsRef.current.welcomeGreetingStyle,
+        settingsRef.current.userHandle
+      );
       void synthesizeAndPlaySpeech(
-        'Welcome back. I am EON. Your universe is ready.',
+        greetingText,
         settingsRef.current.voiceName
       );
     }
@@ -4953,9 +4963,12 @@ export default function App() {
         isTestingVoice={testingVoice}
         onClose={() => setSettingsOpen(false)}
         onUpdateSettings={updateSettings}
-        onTestVoice={(voiceName) =>
+        onTestVoice={(voiceName, greetingStyle) =>
           void synthesizeAndPlaySpeech(
-            'Welcome back. I am EON. Your universe is ready.',
+            resolveWelcomeGreetingMessage(
+              greetingStyle ?? settingsRef.current.welcomeGreetingStyle,
+              settingsRef.current.userHandle
+            ),
             voiceName
           )
         }

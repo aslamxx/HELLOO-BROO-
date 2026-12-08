@@ -100,12 +100,21 @@ export interface AvatarMorphSyncInfo {
 
 export type ConversationToneMode = 'adaptive' | 'funny' | 'genz' | 'serious';
 
+export type WelcomeGreetingStyle =
+  | 'classic'
+  | 'personal'
+  | 'jarvis'
+  | 'genz'
+  | 'funny'
+  | 'minimal';
+
 export interface EonSettings {
   voiceName: EonVoiceName;
   voiceVolume: number;
   micDeviceId: string;
   alwaysOnHearing: boolean;
   conversationTone: ConversationToneMode;
+  welcomeGreetingStyle: WelcomeGreetingStyle;
   graphicsTier: GraphicsTier;
   bloomEnabled: boolean;
   motionBlurEnabled: boolean;

@@ -79,6 +79,7 @@ service cloud.firestore {
         'musicEnabled',
         'musicVolume',
         'voiceVolume',
+        'welcomeGreetingStyle',
         'lastLoginAt',
         'lastLoginProvider',
         'lastLatitude',
@@ -133,6 +134,12 @@ service cloud.firestore {
       data.voiceVolume is number &&
       data.voiceVolume >= 0 &&
       data.voiceVolume <= 1 &&
+      (!('welcomeGreetingStyle' in data) || (
+        data.welcomeGreetingStyle is string &&
+        data.welcomeGreetingStyle.size() >= 1 &&
+        data.welcomeGreetingStyle.size() <= 24 &&
+        data.welcomeGreetingStyle in ['classic', 'personal', 'jarvis', 'genz', 'funny', 'minimal']
+      )) &&
       (!('lastLoginAt' in data) || data.lastLoginAt is timestamp) &&
       (!('lastLoginProvider' in data) || (
         data.lastLoginProvider is string &&
@@ -551,6 +558,7 @@ service cloud.firestore {
             'musicEnabled',
             'musicVolume',
             'voiceVolume',
+            'welcomeGreetingStyle',
             'updatedAt'
           ]) ||
           // Action: Update Login Summary Metadata
@@ -583,6 +591,7 @@ service cloud.firestore {
             'musicEnabled',
             'musicVolume',
             'voiceVolume',
+            'welcomeGreetingStyle',
             'updatedAt'
           ]) ||
           // Action: Schema Normalization (repairs legacy/drifted owner doc strictly into valid UserProfile)
@@ -600,6 +609,7 @@ service cloud.firestore {
               'musicEnabled',
               'musicVolume',
               'voiceVolume',
+              'welcomeGreetingStyle',
               'updatedAt'
             ])
           )

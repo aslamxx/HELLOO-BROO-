@@ -35,7 +35,9 @@ import type {
   LoginHistoryEntry,
   LoginHistoryEventType,
   LoginHistoryProvider,
+  WelcomeGreetingStyle,
 } from '../types/eon';
+import { VALID_WELCOME_GREETING_STYLES } from '../utils/welcomeGreetings';
 
 const VALID_VOICES: readonly EonVoiceName[] = ['Kore', 'Zephyr', 'Puck', 'Charon', 'Fenrir'];
 const VALID_BACKDROPS: readonly BackdropSceneId[] = [
@@ -148,6 +150,7 @@ const ALLOWED_USER_PROFILE_KEYS = new Set<string>([
   'musicEnabled',
   'musicVolume',
   'voiceVolume',
+  'welcomeGreetingStyle',
   'lastLoginAt',
   'lastLoginProvider',
   'lastLatitude',
@@ -238,6 +241,13 @@ function isExistingUserProfileSchemaValid(
   ) {
     return false;
   }
+  if (
+    'welcomeGreetingStyle' in data &&
+    (typeof data.welcomeGreetingStyle !== 'string' ||
+      !VALID_WELCOME_GREETING_STYLES.includes(data.welcomeGreetingStyle as WelcomeGreetingStyle))
+  ) {
+    return false;
+  }
   if ('lastLoginAt' in data && !isFirestoreTimestampValue(data.lastLoginAt)) return false;
   if (
     'lastLoginProvider' in data &&
@@ -316,6 +326,12 @@ function extractCloudPreferences(data: Record<string, unknown>): Partial<EonSett
   if (typeof data.voiceVolume === 'number' && Number.isFinite(data.voiceVolume)) {
     patch.voiceVolume = clamp(data.voiceVolume, 0, 1);
   }
+  if (
+    typeof data.welcomeGreetingStyle === 'string' &&
+    VALID_WELCOME_GREETING_STYLES.includes(data.welcomeGreetingStyle as WelcomeGreetingStyle)
+  ) {
+    patch.welcomeGreetingStyle = data.welcomeGreetingStyle as WelcomeGreetingStyle;
+  }
   return patch;
 }
 
@@ -368,6 +384,11 @@ export async function upsertUserProfile(
       musicEnabled: Boolean(localSettings.musicEnabled),
       musicVolume: clamp(localSettings.musicVolume, 0, 1),
       voiceVolume: clamp(localSettings.voiceVolume, 0, 1),
+      welcomeGreetingStyle: VALID_WELCOME_GREETING_STYLES.includes(
+        localSettings.welcomeGreetingStyle
+      )
+        ? localSettings.welcomeGreetingStyle
+        : 'classic',
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     };
@@ -411,6 +432,11 @@ export async function upsertUserProfile(
       musicEnabled: cloudPatch.musicEnabled ?? Boolean(localSettings.musicEnabled),
       musicVolume: cloudPatch.musicVolume ?? clamp(localSettings.musicVolume, 0, 1),
       voiceVolume: cloudPatch.voiceVolume ?? clamp(localSettings.voiceVolume, 0, 1),
+      welcomeGreetingStyle:
+        cloudPatch.welcomeGreetingStyle ??
+        (VALID_WELCOME_GREETING_STYLES.includes(localSettings.welcomeGreetingStyle)
+          ? localSettings.welcomeGreetingStyle
+          : 'classic'),
       createdAt: isFirestoreTimestampValue(existingData.createdAt)
         ? existingData.createdAt
         : serverTimestamp(),
@@ -511,6 +537,9 @@ export async function saveUserPreferencesToCloud(
     musicEnabled: Boolean(settings.musicEnabled),
     musicVolume: clamp(settings.musicVolume, 0, 1),
     voiceVolume: clamp(settings.voiceVolume, 0, 1),
+    welcomeGreetingStyle: VALID_WELCOME_GREETING_STYLES.includes(settings.welcomeGreetingStyle)
+      ? settings.welcomeGreetingStyle
+      : 'classic',
     updatedAt: serverTimestamp(),
   };
 

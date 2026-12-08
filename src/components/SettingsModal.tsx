@@ -23,7 +23,12 @@ import type {
   EonSettings,
   EonVoiceName,
   GraphicsTier,
+  WelcomeGreetingStyle,
 } from '../types/eon';
+import {
+  WELCOME_GREETING_PRESETS,
+  resolveWelcomeGreetingMessage,
+} from '../utils/welcomeGreetings';
 import { AMBIENT_TRACKS } from '../services/audio/ambientMusicController';
 import {
   getNotificationPermission,
@@ -42,7 +47,7 @@ interface SettingsModalProps {
   isTestingVoice: boolean;
   onClose: () => void;
   onUpdateSettings: (patch: Partial<EonSettings>) => void;
-  onTestVoice: (voiceName: EonVoiceName) => void;
+  onTestVoice: (voiceName: EonVoiceName, greetingStyle?: WelcomeGreetingStyle) => void;
   onReplayIntro: () => void;
   onUploadGlb: (files: FileList | File[]) => void;
   onResetGlb: () => void;
@@ -188,6 +193,62 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </button>
                 );
               })}
+            </div>
+
+            {/* Welcome Back Greeting Voice Message Style */}
+            <div className="space-y-2.5 pt-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-[#E4DFF2]">
+                  Welcome Back Greeting Style
+                </span>
+                <button
+                  type="button"
+                  disabled={isTestingVoice}
+                  onClick={() =>
+                    onTestVoice(
+                      settings.voiceName,
+                      settings.welcomeGreetingStyle || 'classic'
+                    )
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[rgba(217,70,239,0.38)] bg-[#A855F7]/18 px-2.5 py-1 text-[11px] font-medium text-[#F5F3FF] transition hover:border-[#E879F9] hover:bg-[#D946EF]/25 disabled:opacity-50"
+                >
+                  <Play className="h-3 w-3 text-[#E879F9]" />
+                  {isTestingVoice ? 'Playing...' : 'Preview Greeting'}
+                </button>
+              </div>
+              <div className="rounded-xl border border-white/10 bg-[#08080F] px-3 py-2 text-[11px] italic text-[#D8D0EB]">
+                &ldquo;
+                {resolveWelcomeGreetingMessage(
+                  settings.welcomeGreetingStyle,
+                  settings.userHandle
+                )}
+                &rdquo;
+              </div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {WELCOME_GREETING_PRESETS.map((preset) => {
+                  const selected =
+                    (settings.welcomeGreetingStyle || 'classic') === preset.id;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() =>
+                        onUpdateSettings({ welcomeGreetingStyle: preset.id })
+                      }
+                      className={`rounded-xl border px-3 py-2 text-left transition ${
+                        selected
+                          ? 'border-[#E879F9] bg-[#241338] text-white'
+                          : 'border-white/10 bg-[#0B0B11] text-[#E4DFF2] hover:border-[#E879F9]/50'
+                      }`}
+                    >
+                      <div className="text-xs font-semibold">{preset.label}</div>
+                      <div className="mt-0.5 text-[11px] text-[#C7C3D8]">
+                        {preset.description}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             <div className="grid grid-cols-1 gap-4 pt-1 sm:grid-cols-2">

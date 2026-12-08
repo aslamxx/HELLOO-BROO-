@@ -78,6 +78,12 @@
           "type": "number",
           "description": "EON voice playback volume between 0 and 1."
         },
+        "welcomeGreetingStyle": {
+          "type": "string",
+          "description": "Optional preset style for the spoken Welcome Back greeting message.",
+          "enum": ["classic", "personal", "jarvis", "genz", "funny", "minimal"],
+          "maxLength": 24
+        },
         "lastLoginAt": {
           "type": "string",
           "format": "date-time",
