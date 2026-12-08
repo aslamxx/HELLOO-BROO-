@@ -121,7 +121,7 @@ export const ChatOnlyOverlayWindow: React.FC<ChatOnlyOverlayWindowProps> = ({
           className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-[#08080A]/82 backdrop-blur-sm"
           role="dialog"
           aria-modal="true"
-          aria-label="EON Full Conversation History"
+          aria-label="AEON Full Conversation History"
         >
           <motion.section
             key="chat-only-overlay-window"
@@ -135,11 +135,11 @@ export const ChatOnlyOverlayWindow: React.FC<ChatOnlyOverlayWindowProps> = ({
             {/* Smoked-Glass Header */}
             <header className="px-4 sm:px-6 py-3 sm:py-3.5 border-b border-white/[0.08] flex flex-wrap items-center justify-between gap-3 shrink-0">
               <div className="flex items-center gap-3 min-w-0">
-                <HelloEonMark size={34} animated={false} />
+                <HelloEonMark size={28} animated={false} />
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
-                    <h2 className="font-display text-base sm:text-lg font-semibold text-[#F4F4F6] truncate">
-                      Conversation Archive
+                    <h2 className="font-display text-base sm:text-lg font-medium text-[#F4F4F6] truncate">
+                      Dialogue
                     </h2>
                     {isVoiceLive && (
                       <span className="inline-flex items-center gap-1 font-mono text-[10px] tracking-[0.14em] uppercase text-[#C084FC]">
@@ -243,7 +243,7 @@ export const ChatOnlyOverlayWindow: React.FC<ChatOnlyOverlayWindowProps> = ({
                   <p className="text-xs text-[#71717A] max-w-sm">
                     {searchQuery
                       ? 'Try another keyword or clear your search filter.'
-                      : 'Speak with EON in Live Voice mode or type below — every turn saves automatically.'}
+                      : 'Speak with AEON in Live Voice mode or type below to continue seamlessly.'}
                   </p>
                 </div>
               ) : (
@@ -267,7 +267,7 @@ export const ChatOnlyOverlayWindow: React.FC<ChatOnlyOverlayWindowProps> = ({
                       >
                         <div className="flex items-center justify-between gap-4 text-[10px] font-mono uppercase tracking-[0.14em]">
                           <span className={isUser ? 'text-[#D4D4D8]' : 'text-[#C084FC]'}>
-                            {isUser ? 'You' : 'EON'}
+                            {isUser ? 'You' : 'AEON'}
                             {isVoiceLogged ? ' · Voice' : ''}
                           </span>
                           <span className="text-[#71717A] tabular-nums">
@@ -337,7 +337,7 @@ export const ChatOnlyOverlayWindow: React.FC<ChatOnlyOverlayWindowProps> = ({
                 <div className="tab-scroll-item flex flex-col items-start">
                   <div className="max-w-[88%] sm:max-w-[78%] rounded-2xl px-4 py-3 border border-[#A855F7]/40 bg-[#A855F7]/[0.12] text-[#F4F4F6] space-y-1">
                     <div className="font-mono text-[10px] uppercase tracking-[0.14em] text-[#C084FC]">
-                      EON · Responding Now
+                      AEON · Responding Now
                     </div>
                     <p className="text-[13.5px] sm:text-[14.5px] leading-relaxed whitespace-pre-wrap">
                       {liveAgentBuffer.trim()}
@@ -359,7 +359,7 @@ export const ChatOnlyOverlayWindow: React.FC<ChatOnlyOverlayWindowProps> = ({
                 type="text"
                 value={draft}
                 onChange={(e) => setDraft(e.target.value)}
-                placeholder="Continue the conversation with EON..."
+                placeholder="Continue the conversation with AEON..."
                 disabled={busy}
                 className="flex-1 min-w-0 h-11 px-4 rounded-xl uai-watercolor-input text-sm text-[#F4F4F6] placeholder:text-[#71717A]"
               />

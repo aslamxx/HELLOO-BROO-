@@ -1,40 +1,37 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React from 'react';
 import {
-  Captions,
-  Ear,
-  MessageSquare,
+  Keyboard,
   Mic,
   MicOff,
+  Pause,
   PhoneOff,
+  Play,
   Radio,
 } from 'lucide-react';
-import type { WakeWordStatus } from '../services/alwaysOnWakeWord';
-import type { AvatarScreenAnchor } from './HologramCanvas';
+import type { VoiceSessionStatus } from '../types/eon';
+
+export const AEON_STARTER_WHISPERS: readonly string[] = [
+  'Give me my 60-second daily pulse',
+  'Help me untangle what’s on my mind',
+  'Turn a rough idea into a prompt',
+];
 
 interface BottomControlDockProps {
   stageChromeDimmed?: boolean;
   onChromeHoverStart?: () => void;
   onChromeHoverEnd?: () => void;
   onWakeChrome?: () => void;
-  voiceStatus: 'idle' | 'connecting' | 'listening' | 'speaking' | 'error';
+  voiceStatus: VoiceSessionStatus;
   voiceMuted: boolean;
-  isEonSpeaking: boolean;
-  liveTranscriptEnabled: boolean;
-  alwaysOnHearing: boolean;
-  wakeWordStatus: WakeWordStatus;
+  voicePaused: boolean;
   chatOpen: boolean;
-  avatarScreenPosRef?: React.MutableRefObject<AvatarScreenAnchor>;
-  onMicDroppedOnAvatar?: () => void;
   voiceDialogueSlot?: React.ReactNode;
-  onToggleChat: () => void;
-  onToggleVoice: () => void;
+  onStartTalking: (whisperPrompt?: string) => void;
+  onEndVoice: () => void;
   onToggleVoiceMute: () => void;
-  onToggleLiveTranscript: () => void;
-  onToggleAlwaysOnHearing: () => void;
+  onToggleVoicePause: () => void;
+  onKeyboardHandoff: () => void;
 }
-
-const DRAG_ACTIVATION_PX = 10;
-const AVATAR_DROP_RADIUS_PX = 125;
 
 export const BottomControlDock: React.FC<BottomControlDockProps> = ({
   stageChromeDimmed = false,
@@ -43,272 +40,159 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
   onWakeChrome,
   voiceStatus,
   voiceMuted,
-  liveTranscriptEnabled,
-  alwaysOnHearing,
-  wakeWordStatus,
+  voicePaused,
   chatOpen,
-  avatarScreenPosRef,
-  onMicDroppedOnAvatar,
   voiceDialogueSlot,
-  onToggleChat,
-  onToggleVoice,
+  onStartTalking,
+  onEndVoice,
   onToggleVoiceMute,
-  onToggleLiveTranscript,
-  onToggleAlwaysOnHearing,
+  onToggleVoicePause,
+  onKeyboardHandoff,
 }) => {
-  const isVoiceActive = voiceStatus === 'listening' || voiceStatus === 'speaking';
   const isConnecting = voiceStatus === 'connecting';
-
-  const [dragState, setDragState] = useState<{
-    dragging: boolean;
-    x: number;
-    y: number;
-    overAvatar: boolean;
-  }>({ dragging: false, x: 0, y: 0, overAvatar: false });
-
-  const pointerStartRef = useRef<{
-    pointerId: number;
-    startX: number;
-    startY: number;
-    moved: boolean;
-  } | null>(null);
-  const micButtonRef = useRef<HTMLButtonElement | null>(null);
-
-  const isPointOverAvatar = (clientX: number, clientY: number): boolean => {
-    const pos = avatarScreenPosRef?.current;
-    if (!pos || !pos.visible) {
-      const cx = window.innerWidth * 0.5;
-      const cy = window.innerHeight * 0.45;
-      return Math.hypot(clientX - cx, clientY - cy) < Math.min(window.innerWidth, window.innerHeight) * 0.22;
-    }
-    return Math.hypot(clientX - pos.x, clientY - pos.y) <= AVATAR_DROP_RADIUS_PX;
-  };
-
-  useEffect(() => {
-    if (!dragState.dragging) return;
-    const prevUserSelect = document.body.style.userSelect;
-    document.body.style.userSelect = 'none';
-    return () => {
-      document.body.style.userSelect = prevUserSelect;
-    };
-  }, [dragState.dragging]);
-
-  const handleMicPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
-    if (e.button !== 0 || isConnecting) return;
-    e.currentTarget.setPointerCapture(e.pointerId);
-    pointerStartRef.current = {
-      pointerId: e.pointerId,
-      startX: e.clientX,
-      startY: e.clientY,
-      moved: false,
-    };
-  };
-
-  const handleMicPointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
-    const st = pointerStartRef.current;
-    if (!st || st.pointerId !== e.pointerId) return;
-    const dist = Math.hypot(e.clientX - st.startX, e.clientY - st.startY);
-    if (!st.moved && dist >= DRAG_ACTIVATION_PX) {
-      st.moved = true;
-    }
-    if (st.moved) {
-      setDragState({
-        dragging: true,
-        x: e.clientX,
-        y: e.clientY,
-        overAvatar: isPointOverAvatar(e.clientX, e.clientY),
-      });
-    }
-  };
-
-  const finishMicPointer = (e: React.PointerEvent<HTMLButtonElement>, cancelled = false) => {
-    const st = pointerStartRef.current;
-    if (!st || st.pointerId !== e.pointerId) return;
-    pointerStartRef.current = null;
-    try {
-      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-        e.currentTarget.releasePointerCapture(e.pointerId);
-      }
-    } catch {
-      // ignore pointer capture release errors
-    }
-
-    if (st.moved) {
-      const droppedOnAvatar = !cancelled && isPointOverAvatar(e.clientX, e.clientY);
-      setDragState({ dragging: false, x: 0, y: 0, overAvatar: false });
-      if (droppedOnAvatar && onMicDroppedOnAvatar) {
-        onMicDroppedOnAvatar();
-      }
-      return;
-    }
-
-    if (!cancelled) {
-      onToggleVoice();
-    }
-  };
-
-  const avatarPos = avatarScreenPosRef?.current;
+  const isVoiceLive = voiceStatus === 'listening' || voiceStatus === 'speaking';
+  const isSessionActive = isConnecting || isVoiceLive;
 
   return (
     <>
-      {/* Subtle magnetic target highlight only when dragging */}
-      {dragState.dragging && avatarPos && avatarPos.visible && (
-        <div
-          aria-hidden="true"
-          className="pointer-events-none fixed z-30 -translate-x-1/2 -translate-y-1/2 rounded-full transition-all duration-150"
-          style={{
-            left: `${avatarPos.x}px`,
-            top: `${avatarPos.y}px`,
-            width: '220px',
-            height: '220px',
-            border: dragState.overAvatar
-              ? '1.5px solid rgba(168, 85, 247, 0.9)'
-              : '1px dashed rgba(168, 85, 247, 0.4)',
-            background: dragState.overAvatar
-              ? 'radial-gradient(circle, rgba(168, 85, 247, 0.2) 0%, transparent 72%)'
-              : 'transparent',
-          }}
-        />
-      )}
+      {/* Overlaid Layer A: AEON Welcome State (Idle View — dissolves smoothly with zero layout shift) */}
+      <div
+        aria-hidden={isSessionActive}
+        className={`pointer-events-none fixed inset-x-0 bottom-[calc(34px+env(safe-area-inset-bottom))] sm:bottom-[calc(48px+env(safe-area-inset-bottom))] z-20 flex flex-col items-center px-5 text-center aeon-welcome-layer ${
+          isSessionActive ? 'aeon-welcome-hidden' : 'aeon-welcome-visible'
+        }`}
+      >
+        <div className="max-w-lg flex flex-col items-center pointer-events-none">
+          <h1 className="font-display text-[24px] leading-[1.22] font-light tracking-[-0.02em] text-[#F4F4F6] uai-text-shadow-display">
+            Unlimited voice. Living memory.
+          </h1>
+          <p className="mt-2.5 text-[13px] leading-relaxed text-[#71717A] uai-text-shadow">
+            No timers. No clutter. Just speak whenever you’re ready.
+          </p>
 
-      {dragState.dragging && (
-        <div
-          aria-hidden="true"
-          className="pointer-events-none fixed z-50 -translate-x-1/2 -translate-y-1/2"
-          style={{ left: `${dragState.x}px`, top: `${dragState.y}px` }}
-        >
-          <div className="h-12 w-12 rounded-full eon-floating-capsule flex items-center justify-center border border-[#A855F7]/70 text-[#F4F4F6]">
-            <Mic className="w-5 h-5 text-[#A855F7]" />
+          <button
+            type="button"
+            disabled={isSessionActive}
+            onClick={() => onStartTalking()}
+            className={`mt-6 aeon-start-pill inline-flex items-center justify-center gap-2.5 text-[13.5px] font-medium tracking-[0.01em] whitespace-nowrap select-none touch-manipulation ${
+              isSessionActive ? 'pointer-events-none' : 'pointer-events-auto'
+            }`}
+          >
+            <Mic className="w-4 h-4 text-[#A855F7]" />
+            <span>Start Talking</span>
+          </button>
+
+          <div className="mt-5 flex flex-wrap items-center justify-center gap-x-5 gap-y-2 max-w-xl">
+            {AEON_STARTER_WHISPERS.map((whisper) => (
+              <button
+                key={whisper}
+                type="button"
+                disabled={isSessionActive}
+                onClick={() => onStartTalking(whisper)}
+                className={`text-[11px] leading-snug text-[#71717A] hover:text-[#F4F4F6] transition-colors duration-200 py-1 px-1.5 rounded-full hover:bg-white/[0.04] touch-manipulation ${
+                  isSessionActive ? 'pointer-events-none' : 'pointer-events-auto'
+                }`}
+              >
+                &ldquo;{whisper}&rdquo;
+              </button>
+            ))}
           </div>
         </div>
-      )}
+      </div>
 
-      {/* Floating VisionOS Bottom Voice Capsule */}
+      {/* Overlaid Layer B: Active Voice Captions & Minimal Bottom Control Pill (Mute, Pause, Keyboard Handoff, End) */}
       <div
+        aria-hidden={!isSessionActive && voiceStatus !== 'error'}
         onPointerEnter={onChromeHoverStart}
         onPointerLeave={onChromeHoverEnd}
         onPointerDown={onWakeChrome}
         onFocus={onWakeChrome}
-        className={`pointer-events-none fixed inset-x-0 bottom-[calc(24px+env(safe-area-inset-bottom))] z-30 flex flex-col items-center gap-3 px-3 eon-stage-chrome ${
-          stageChromeDimmed ? 'eon-stage-chrome-dimmed' : ''
+        className={`pointer-events-none fixed inset-x-0 bottom-[calc(24px+env(safe-area-inset-bottom))] z-30 flex flex-col items-center gap-3 px-4 aeon-active-dock-layer ${
+          isSessionActive || voiceStatus === 'error'
+            ? 'aeon-active-dock-visible'
+            : 'aeon-active-dock-hidden'
+        } ${isSessionActive ? 'eon-stage-chrome' : ''} ${
+          isSessionActive && stageChromeDimmed ? 'eon-stage-chrome-dimmed' : ''
         }`}
       >
         {voiceDialogueSlot}
 
-        <div className="pointer-events-auto eon-floating-capsule px-2 py-1.5 flex items-center gap-1.5">
-          {/* 1. Chat Shortcut */}
-          <button
-            type="button"
-            onClick={onToggleChat}
-            aria-label="Open AI Chat"
-            title="AI Chat"
-            className={`h-10 px-3.5 rounded-full text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap touch-manipulation ${
-              chatOpen
-                ? 'bg-[#A855F7]/22 text-[#F4F4F6] border border-[#A855F7]/45'
-                : 'text-[#A1A1AA] hover:text-[#F4F4F6] hover:bg-white/[0.05] border border-transparent'
-            }`}
-          >
-            <MessageSquare className="w-3.5 h-3.5" />
-            <span>Chat</span>
-          </button>
-
-          {/* 2. Focal Talk / Live Voice Button */}
-          <button
-            ref={micButtonRef}
-            type="button"
-            onPointerDown={handleMicPointerDown}
-            onPointerMove={handleMicPointerMove}
-            onPointerUp={(e) => finishMicPointer(e, false)}
-            onPointerCancel={(e) => finishMicPointer(e, true)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault();
-                if (!isConnecting) onToggleVoice();
-              }
-            }}
-            disabled={isConnecting}
-            aria-label={isVoiceActive ? 'End voice session' : 'Start live voice'}
-            className={`h-10 px-5 rounded-full text-xs font-semibold inline-flex items-center gap-2 transition-all whitespace-nowrap select-none touch-none ${
-              isVoiceActive
-                ? 'bg-[#A855F7] text-[#F4F4F6] shadow-[0_0_24px_rgba(168,85,247,0.45)]'
-                : isConnecting
-                  ? 'bg-[#A855F7]/25 text-[#F4F4F6] border border-[#A855F7]/50'
-                  : 'bg-[#A855F7]/18 hover:bg-[#A855F7]/28 text-[#F4F4F6] border border-[#A855F7]/45'
-            } ${dragState.dragging ? 'opacity-30 scale-95' : ''}`}
-          >
-            {isVoiceActive ? (
-              <>
-                <PhoneOff className="w-3.5 h-3.5" />
-                <span>End</span>
-              </>
-            ) : isConnecting ? (
-              <>
-                <Radio className="w-3.5 h-3.5 animate-pulse" />
-                <span>Connecting</span>
-              </>
+        {isSessionActive && (
+          <div className="pointer-events-auto eon-floating-capsule px-2 py-1.5 flex items-center gap-1.5">
+            {isConnecting ? (
+              <div className="h-10 px-4 inline-flex items-center gap-2 text-xs font-medium text-[#F4F4F6]">
+                <Radio className="w-3.5 h-3.5 text-[#A855F7] animate-pulse" />
+                <span>Listening…</span>
+              </div>
             ) : (
               <>
-                <Mic className="w-3.5 h-3.5 text-[#C084FC]" />
-                <span>Talk</span>
+                {/* 1. Mute */}
+                <button
+                  type="button"
+                  onClick={onToggleVoiceMute}
+                  aria-label={voiceMuted ? 'Unmute microphone' : 'Mute microphone'}
+                  title={voiceMuted ? 'Unmute' : 'Mute'}
+                  className={`h-10 px-3.5 rounded-full text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap touch-manipulation ${
+                    voiceMuted
+                      ? 'bg-[#F43F5E]/18 text-[#FDA4AF] border border-[#F43F5E]/38'
+                      : 'text-[#A1A1AA] hover:text-[#F4F4F6] hover:bg-white/[0.05] border border-transparent'
+                  }`}
+                >
+                  {voiceMuted ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
+                  <span className="hidden sm:inline">{voiceMuted ? 'Muted' : 'Mute'}</span>
+                </button>
+
+                {/* 2. Pause */}
+                <button
+                  type="button"
+                  onClick={onToggleVoicePause}
+                  aria-label={voicePaused ? 'Resume voice session' : 'Pause voice session'}
+                  title={voicePaused ? 'Resume' : 'Pause'}
+                  className={`h-10 px-3.5 rounded-full text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap touch-manipulation ${
+                    voicePaused
+                      ? 'bg-[#A855F7]/22 text-[#F4F4F6] border border-[#A855F7]/45'
+                      : 'text-[#A1A1AA] hover:text-[#F4F4F6] hover:bg-white/[0.05] border border-transparent'
+                  }`}
+                >
+                  {voicePaused ? (
+                    <Play className="w-3.5 h-3.5 text-[#A855F7]" />
+                  ) : (
+                    <Pause className="w-3.5 h-3.5" />
+                  )}
+                  <span className="hidden sm:inline">{voicePaused ? 'Resume' : 'Pause'}</span>
+                </button>
+
+                {/* 3. Keyboard Handoff */}
+                <button
+                  type="button"
+                  onClick={onKeyboardHandoff}
+                  aria-label="Keyboard Handoff"
+                  title="Keyboard Handoff"
+                  className={`h-10 px-3.5 rounded-full text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap touch-manipulation ${
+                    chatOpen
+                      ? 'bg-[#A855F7]/22 text-[#F4F4F6] border border-[#A855F7]/45'
+                      : 'text-[#A1A1AA] hover:text-[#F4F4F6] hover:bg-white/[0.05] border border-transparent'
+                  }`}
+                >
+                  <Keyboard className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Keyboard</span>
+                </button>
               </>
             )}
-          </button>
 
-          {/* 3. Always-On Wake Word OR Live Mute */}
-          {isVoiceActive ? (
+            {/* 4. End */}
             <button
               type="button"
-              onClick={onToggleVoiceMute}
-              aria-label={voiceMuted ? 'Unmute microphone' : 'Mute microphone'}
-              title={voiceMuted ? 'Unmute' : 'Mute'}
-              className={`h-10 w-10 rounded-full inline-flex items-center justify-center transition-colors touch-manipulation ${
-                voiceMuted
-                  ? 'bg-[#F43F5E]/20 text-[#FDA4AF] border border-[#F43F5E]/40'
-                  : 'text-[#A1A1AA] hover:text-[#F4F4F6] hover:bg-white/[0.05] border border-transparent'
-              }`}
+              onClick={onEndVoice}
+              aria-label="End voice session"
+              title="End"
+              className="h-10 px-4 rounded-full text-xs font-medium inline-flex items-center gap-1.5 bg-[#A855F7]/20 hover:bg-[#A855F7]/32 border border-[#A855F7]/45 text-[#F4F4F6] transition-colors whitespace-nowrap touch-manipulation"
             >
-              {voiceMuted ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+              <PhoneOff className="w-3.5 h-3.5 text-[#C084FC]" />
+              <span>End</span>
             </button>
-          ) : (
-            <button
-              type="button"
-              onClick={onToggleAlwaysOnHearing}
-              aria-label={alwaysOnHearing ? 'Disable Always-On AEON' : 'Enable Always-On AEON'}
-              title={
-                alwaysOnHearing
-                  ? wakeWordStatus === 'listening'
-                    ? 'Listening for "AEON"'
-                    : 'Always-On enabled'
-                  : 'Enable "AEON" wake word'
-              }
-              className={`h-10 px-3.5 rounded-full text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap touch-manipulation ${
-                alwaysOnHearing
-                  ? 'bg-[#A855F7]/20 text-[#F4F4F6] border border-[#A855F7]/45'
-                  : 'text-[#A1A1AA] hover:text-[#F4F4F6] hover:bg-white/[0.05] border border-transparent'
-              }`}
-            >
-              <Ear className={`w-3.5 h-3.5 ${alwaysOnHearing ? 'text-[#A855F7]' : ''}`} />
-              <span className="hidden sm:inline">AEON</span>
-            </button>
-          )}
-
-          {/* Captions Toggle (only when live voice is active) */}
-          {isVoiceActive && (
-            <button
-              type="button"
-              onClick={onToggleLiveTranscript}
-              aria-label={liveTranscriptEnabled ? 'Hide captions' : 'Show captions'}
-              title={liveTranscriptEnabled ? 'Hide captions' : 'Show captions'}
-              className={`h-10 w-10 rounded-full inline-flex items-center justify-center transition-colors touch-manipulation ${
-                liveTranscriptEnabled
-                  ? 'bg-[#A855F7]/20 text-[#F4F4F6] border border-[#A855F7]/45'
-                  : 'text-[#A1A1AA] hover:text-[#F4F4F6] hover:bg-white/[0.05] border border-transparent'
-              }`}
-            >
-              <Captions className="w-4 h-4" />
-            </button>
-          )}
-        </div>
+          </div>
+        )}
       </div>
     </>
   );

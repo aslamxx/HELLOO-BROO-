@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { AudioSpectrumFrame, CameraLodTier } from '../../types/eon';
 import type { AvatarExpressionOutput } from './avatarVoiceDriver';
-import type { AvatarIntroReveal, EonAvatarHandle } from './avatarTypes';
+import type { AvatarGazeInput, AvatarIntroReveal, EonAvatarHandle } from './avatarTypes';
 
 const PLINTH_SURFACE_Y = 0.168;
 
@@ -12,10 +12,29 @@ function createAuraGlowTexture(): THREE.CanvasTexture {
   const ctx = canvas.getContext('2d');
   if (ctx) {
     const grad = ctx.createRadialGradient(128, 128, 6, 128, 128, 124);
-    grad.addColorStop(0.0, 'rgba(217, 70, 239, 0.55)');
-    grad.addColorStop(0.32, 'rgba(168, 85, 247, 0.34)');
-    grad.addColorStop(0.68, 'rgba(126, 34, 206, 0.12)');
-    grad.addColorStop(1.0, 'rgba(6, 6, 9, 0.0)');
+    grad.addColorStop(0.0, 'rgba(168, 85, 247, 0.44)');
+    grad.addColorStop(0.36, 'rgba(139, 92, 246, 0.24)');
+    grad.addColorStop(0.7, 'rgba(56, 189, 248, 0.08)');
+    grad.addColorStop(1.0, 'rgba(8, 8, 10, 0.0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 256, 256);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createContactShadowTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const grad = ctx.createRadialGradient(128, 128, 14, 128, 128, 122);
+    grad.addColorStop(0.0, 'rgba(4, 4, 8, 0.85)');
+    grad.addColorStop(0.5, 'rgba(8, 6, 16, 0.45)');
+    grad.addColorStop(0.82, 'rgba(168, 85, 247, 0.12)');
+    grad.addColorStop(1.0, 'rgba(8, 8, 10, 0.0)');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, 256, 256);
   }
@@ -25,29 +44,85 @@ function createAuraGlowTexture(): THREE.CanvasTexture {
 }
 
 /**
- * Minimal, non-character Holographic Pedestal Core displayed above the holographic Earth
- * horizon whenever `granado_espada_meriel_3d_model_extract` is not yet placed in `/public/models/`
- * or uploaded locally. Provides pinkish-violet (#A855F7-#D946EF) rim lighting, breathing motion,
- * and live voice-reactive glow with zero legacy character geometry.
+ * Applies a subtle silhouette-only violet Fresnel rim glow to MeshPhysicalMaterial
+ * so the stylized holographic bust catches refined amethyst rim light against obsidian.
+ */
+function attachVioletFresnelRim(
+  mat: THREE.MeshPhysicalMaterial,
+  uniforms: { uRimColor: { value: THREE.Color }; uRimStrength: { value: number } },
+  isSoftwareGl: boolean
+): void {
+  if (isSoftwareGl) return;
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uRimColor = uniforms.uRimColor;
+    shader.uniforms.uRimStrength = uniforms.uRimStrength;
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec3 vAeonWorldPos;
+        varying vec3 vAeonWorldNormal;`
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        vec4 aeonWp = modelMatrix * vec4(transformed, 1.0);
+        vAeonWorldPos = aeonWp.xyz;
+        vAeonWorldNormal = normalize(mat3(modelMatrix) * objectNormal);`
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform vec3 uRimColor;
+        uniform float uRimStrength;
+        varying vec3 vAeonWorldPos;
+        varying vec3 vAeonWorldNormal;`
+      )
+      .replace(
+        '#include <dithering_fragment>',
+        `
+        vec3 aeonV = normalize(cameraPosition - vAeonWorldPos);
+        float aeonNdotV = clamp(dot(normalize(vAeonWorldNormal), aeonV), 0.0, 1.0);
+        float aeonFresnel = pow(1.0 - aeonNdotV, 3.0);
+        gl_FragColor.rgb += uRimColor * aeonFresnel * uRimStrength;
+        #include <dithering_fragment>`
+      );
+  };
+  mat.customProgramCacheKey = () => 'aeon-holographic-bust-fresnel-v1';
+}
+
+/**
+ * Stylized Multi-Part Sculpted Holographic Character Bust Placeholder.
+ * Replaces the legacy center octahedron/diamond with a refined alabaster-and-amethyst
+ * character stage seated cleanly inside the central spotlight beam above the Earth ring.
+ * Features gentle idle breathing, randomized 160ms single/double eye blinking,
+ * damped pointer/touch Neck+Head gaze tracking, and live voice mouth/scale reactivity.
  */
 export function createHoloCoreStandby(isSoftwareGl: boolean): EonAvatarHandle {
   const root = new THREE.Group();
-  root.name = 'EonHoloCoreStandby';
+  root.name = 'AeonHolographicBustStage';
 
-  const corePivot = new THREE.Group();
-  corePivot.position.set(0, PLINTH_SURFACE_Y, 0);
-  root.add(corePivot);
+  const bustPivot = new THREE.Group();
+  bustPivot.position.set(0, PLINTH_SURFACE_Y, 0);
+  root.add(bustPivot);
 
   const disposables: Array<{ dispose: () => void }> = [];
 
-  // Obsidian pedestal plinth (matches the GLB avatar pedestal flush above Earth horizon)
-  const plinthGeo = new THREE.CylinderGeometry(1.16, 1.38, 0.168, isSoftwareGl ? 32 : 56);
+  // Shared Fresnel rim shader uniforms
+  const rimUniforms = {
+    uRimColor: { value: new THREE.Color(0xa855f7) },
+    uRimStrength: { value: 0.72 },
+  };
+
+  // --- 1. GROUNDED PEDESTAL BASE & SPOTLIGHT BEAM ---
+  const plinthGeo = new THREE.CylinderGeometry(1.14, 1.36, 0.168, isSoftwareGl ? 32 : 56);
   const plinthMat = new THREE.MeshStandardMaterial({
-    color: 0x0c0b14,
-    metalness: 0.78,
-    roughness: 0.28,
-    emissive: 0x1a0b2e,
-    emissiveIntensity: 0.32,
+    color: 0x0b0b12,
+    metalness: 0.82,
+    roughness: 0.24,
+    emissive: 0x160c28,
+    emissiveIntensity: 0.28,
   });
   const plinthMesh = new THREE.Mesh(plinthGeo, plinthMat);
   plinthMesh.position.set(0, 0.084, 0);
@@ -55,12 +130,26 @@ export function createHoloCoreStandby(isSoftwareGl: boolean): EonAvatarHandle {
   root.add(plinthMesh);
   disposables.push(plinthGeo, plinthMat);
 
-  // Dual counter-rotating pinkish-violet plinth rings
-  const innerRingGeo = new THREE.TorusGeometry(1.06, 0.015, 10, isSoftwareGl ? 44 : 84);
+  const contactTex = createContactShadowTexture();
+  const contactGeo = new THREE.CircleGeometry(1.02, isSoftwareGl ? 24 : 44);
+  const contactMat = new THREE.MeshBasicMaterial({
+    map: contactTex,
+    transparent: true,
+    opacity: 0.76,
+    depthWrite: false,
+  });
+  const contactShadow = new THREE.Mesh(contactGeo, contactMat);
+  contactShadow.rotation.x = -Math.PI / 2;
+  contactShadow.position.set(0, PLINTH_SURFACE_Y + 0.004, 0);
+  root.add(contactShadow);
+  disposables.push(contactTex, contactGeo, contactMat);
+
+  // Dual subtle luminous plinth rings
+  const innerRingGeo = new THREE.TorusGeometry(1.04, 0.012, 10, isSoftwareGl ? 44 : 84);
   const innerRingMat = new THREE.MeshBasicMaterial({
     color: 0xa855f7,
     transparent: true,
-    opacity: 0.62,
+    opacity: 0.56,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
@@ -69,11 +158,11 @@ export function createHoloCoreStandby(isSoftwareGl: boolean): EonAvatarHandle {
   innerRing.position.y = PLINTH_SURFACE_Y + 0.01;
   root.add(innerRing);
 
-  const outerRingGeo = new THREE.TorusGeometry(1.32, 0.012, 10, isSoftwareGl ? 48 : 96);
+  const outerRingGeo = new THREE.TorusGeometry(1.28, 0.01, 10, isSoftwareGl ? 48 : 96);
   const outerRingMat = new THREE.MeshBasicMaterial({
-    color: 0xd946ef,
+    color: 0x38bdf8,
     transparent: true,
-    opacity: 0.56,
+    opacity: 0.44,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
@@ -83,140 +172,284 @@ export function createHoloCoreStandby(isSoftwareGl: boolean): EonAvatarHandle {
   root.add(outerRing);
   disposables.push(innerRingGeo, innerRingMat, outerRingGeo, outerRingMat);
 
-  // Subtle vertical light beam column rising from plinth
-  const beamGeo = new THREE.CylinderGeometry(0.18, 0.78, 3.6, isSoftwareGl ? 20 : 36, 1, true);
+  // Soft volumetric spotlight cone framing the character bust
+  const beamGeo = new THREE.CylinderGeometry(0.42, 1.05, 3.85, isSoftwareGl ? 24 : 42, 1, true);
   const beamMat = new THREE.MeshBasicMaterial({
     color: 0xa855f7,
     transparent: true,
-    opacity: 0.075,
+    opacity: 0.055,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
     side: THREE.DoubleSide,
   });
   const beamMesh = new THREE.Mesh(beamGeo, beamMat);
-  beamMesh.position.y = 1.82;
-  corePivot.add(beamMesh);
+  beamMesh.position.y = 1.92;
+  bustPivot.add(beamMesh);
   disposables.push(beamGeo, beamMat);
 
-  // Floating cybernetic crystal emitter core at pedestal center (non-character)
-  const crystalGroup = new THREE.Group();
-  crystalGroup.position.set(0, 2.25, 0);
-  corePivot.add(crystalGroup);
-
-  const coreGeo = new THREE.OctahedronGeometry(0.46, 0);
-  const coreMat = new THREE.MeshPhysicalMaterial({
-    color: 0x160d29,
-    emissive: 0xa855f7,
-    emissiveIntensity: 0.95,
-    metalness: 0.25,
-    roughness: 0.14,
-    clearcoat: 1.0,
-    clearcoatRoughness: 0.1,
+  // --- 2. COMPOSITE MULTI-PART SCULPTED HOLOGRAPHIC CHARACTER BUST ---
+  // Materials with clear roughness/metalness contrast (translucent alabaster vs brushed obsidian collar vs violet optics)
+  const alabasterHoloMat = new THREE.MeshPhysicalMaterial({
+    color: new THREE.Color(0xe6e4f2),
+    emissive: new THREE.Color(0x2e1748),
+    emissiveIntensity: 0.34,
+    metalness: 0.14,
+    roughness: 0.24,
+    clearcoat: 0.9,
+    clearcoatRoughness: 0.14,
     transparent: true,
     opacity: 0.9,
   });
-  const coreMesh = new THREE.Mesh(coreGeo, coreMat);
-  crystalGroup.add(coreMesh);
+  attachVioletFresnelRim(alabasterHoloMat, rimUniforms, isSoftwareGl);
 
-  const wireGeo = new THREE.IcosahedronGeometry(0.66, 1);
-  const wireMat = new THREE.MeshBasicMaterial({
-    color: 0xd946ef,
-    wireframe: true,
-    transparent: true,
-    opacity: 0.28,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
+  const obsidianArmorMat = new THREE.MeshPhysicalMaterial({
+    color: new THREE.Color(0x161622),
+    emissive: new THREE.Color(0x1c1030),
+    emissiveIntensity: 0.28,
+    metalness: 0.78,
+    roughness: 0.52,
+    clearcoat: 0.4,
   });
-  const wireMesh = new THREE.Mesh(wireGeo, wireMat);
-  crystalGroup.add(wireMesh);
-  disposables.push(coreGeo, coreMat, wireGeo, wireMat);
 
-  // Dual orbital halo rings around the energy emitter
-  const halo1Geo = new THREE.TorusGeometry(0.95, 0.011, 10, isSoftwareGl ? 48 : 88);
-  const halo1Mat = new THREE.MeshBasicMaterial({
-    color: 0xd946ef,
-    transparent: true,
-    opacity: 0.65,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-  });
-  const halo1 = new THREE.Mesh(halo1Geo, halo1Mat);
-  halo1.rotation.set(0.48, 0.25, 0.18);
-  crystalGroup.add(halo1);
-
-  const halo2Geo = new THREE.TorusGeometry(1.18, 0.009, 10, isSoftwareGl ? 48 : 88);
-  const halo2Mat = new THREE.MeshBasicMaterial({
+  const trimVioletMat = new THREE.MeshBasicMaterial({
     color: 0xa855f7,
     transparent: true,
-    opacity: 0.5,
+    opacity: 0.72,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
-  const halo2 = new THREE.Mesh(halo2Geo, halo2Mat);
-  halo2.rotation.set(-0.52, -0.35, 0.6);
-  crystalGroup.add(halo2);
-  disposables.push(halo1Geo, halo1Mat, halo2Geo, halo2Mat);
 
-  // Pinkish-violet atmospheric back aura sprite
+  const eyeGlowMat = new THREE.MeshBasicMaterial({
+    color: 0xe9d5ff,
+    transparent: true,
+    opacity: 0.95,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+
+  const mouthGlowMat = new THREE.MeshBasicMaterial({
+    color: 0xc084fc,
+    transparent: true,
+    opacity: 0.24,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+
+  disposables.push(alabasterHoloMat, obsidianArmorMat, trimVioletMat, eyeGlowMat, mouthGlowMat);
+
+  // Character Rig Hierarchy: characterRoot -> torsoGroup -> neckGroup -> headGroup
+  const characterRoot = new THREE.Group();
+  characterRoot.position.set(0, 0.0, 0);
+  bustPivot.add(characterRoot);
+
+  // Sculpted Pedestal Bust Base Column (connects bust cleanly to plinth, zero floating)
+  const standProfile = [
+    new THREE.Vector2(0.0, 0.0),
+    new THREE.Vector2(0.62, 0.0),
+    new THREE.Vector2(0.56, 0.12),
+    new THREE.Vector2(0.32, 0.38),
+    new THREE.Vector2(0.26, 0.92),
+    new THREE.Vector2(0.46, 1.38),
+    new THREE.Vector2(0.52, 1.62),
+  ];
+  const standGeo = new THREE.LatheGeometry(standProfile, isSoftwareGl ? 28 : 48);
+  const standMesh = new THREE.Mesh(standGeo, obsidianArmorMat);
+  standMesh.castShadow = !isSoftwareGl;
+  standMesh.receiveShadow = true;
+  characterRoot.add(standMesh);
+  disposables.push(standGeo);
+
+  // Upper Torso & Sculpted Shoulders
+  const torsoGroup = new THREE.Group();
+  torsoGroup.position.set(0, 1.56, 0);
+  characterRoot.add(torsoGroup);
+
+  const chestProfile = [
+    new THREE.Vector2(0.46, 0.0),
+    new THREE.Vector2(0.62, 0.24),
+    new THREE.Vector2(0.76, 0.56),
+    new THREE.Vector2(0.72, 0.82),
+    new THREE.Vector2(0.44, 0.98),
+    new THREE.Vector2(0.24, 1.06),
+  ];
+  const chestGeo = new THREE.LatheGeometry(chestProfile, isSoftwareGl ? 28 : 48);
+  chestGeo.scale(1.16, 1.0, 0.64); // Natural human anatomical shoulder width vs chest depth
+  const chestMesh = new THREE.Mesh(chestGeo, alabasterHoloMat);
+  chestMesh.castShadow = !isSoftwareGl;
+  chestMesh.receiveShadow = true;
+  torsoGroup.add(chestMesh);
+  disposables.push(chestGeo);
+
+  // Sculpted Architectural Mantle / Shoulder Mantle Collar
+  const shoulderCollarGeo = new THREE.TorusGeometry(0.56, 0.052, 14, isSoftwareGl ? 32 : 56);
+  shoulderCollarGeo.scale(1.36, 0.78, 1.0);
+  const shoulderCollar = new THREE.Mesh(shoulderCollarGeo, obsidianArmorMat);
+  shoulderCollar.rotation.x = Math.PI / 2 + 0.14;
+  shoulderCollar.position.set(0, 0.88, 0.02);
+  torsoGroup.add(shoulderCollar);
+
+  // Luminous Collarbone Trim Ring (voice-reactive accent)
+  const collarTrimGeo = new THREE.TorusGeometry(0.32, 0.011, 10, isSoftwareGl ? 32 : 56);
+  const collarTrim = new THREE.Mesh(collarTrimGeo, trimVioletMat);
+  collarTrim.rotation.x = Math.PI / 2 + 0.12;
+  collarTrim.position.set(0, 1.02, 0.04);
+  torsoGroup.add(collarTrim);
+  disposables.push(shoulderCollarGeo, collarTrimGeo);
+
+  // Neck Pivot (receives 35% of damped pointer/touch gaze tracking)
+  const neckGroup = new THREE.Group();
+  neckGroup.position.set(0, 1.04, 0.01);
+  torsoGroup.add(neckGroup);
+
+  const neckProfile = [
+    new THREE.Vector2(0.24, 0.0),
+    new THREE.Vector2(0.19, 0.16),
+    new THREE.Vector2(0.18, 0.34),
+    new THREE.Vector2(0.21, 0.44),
+  ];
+  const neckGeo = new THREE.LatheGeometry(neckProfile, isSoftwareGl ? 20 : 36);
+  const neckMesh = new THREE.Mesh(neckGeo, alabasterHoloMat);
+  neckMesh.castShadow = !isSoftwareGl;
+  neckGroup.add(neckMesh);
+  disposables.push(neckGeo);
+
+  // Head Pivot (receives 65% of damped pointer/touch gaze tracking + attentive speaking nod)
+  const headGroup = new THREE.Group();
+  headGroup.position.set(0, 0.42, 0.02);
+  neckGroup.add(headGroup);
+
+  // Sculpted Humanoid Cranium & Jawline Profile via LatheGeometry
+  const headProfile = [
+    new THREE.Vector2(0.0, 0.0),
+    new THREE.Vector2(0.13, 0.03),
+    new THREE.Vector2(0.23, 0.14),
+    new THREE.Vector2(0.3, 0.32),
+    new THREE.Vector2(0.34, 0.54),
+    new THREE.Vector2(0.33, 0.74),
+    new THREE.Vector2(0.25, 0.88),
+    new THREE.Vector2(0.12, 0.95),
+    new THREE.Vector2(0.0, 0.97),
+  ];
+  const headGeo = new THREE.LatheGeometry(headProfile, isSoftwareGl ? 28 : 48);
+  headGeo.scale(0.92, 1.0, 1.06); // Sculpted front-to-back cranial depth
+  const headMesh = new THREE.Mesh(headGeo, alabasterHoloMat);
+  headMesh.castShadow = !isSoftwareGl;
+  headMesh.receiveShadow = true;
+  headGroup.add(headMesh);
+  disposables.push(headGeo);
+
+  // Sleek Obsidian Sculpted Crown / Hair Crest Silhouette
+  const crownGeo = new THREE.SphereGeometry(0.355, isSoftwareGl ? 24 : 40, isSoftwareGl ? 18 : 28, 0, Math.PI * 2, 0, Math.PI * 0.56);
+  crownGeo.scale(0.93, 1.04, 1.08);
+  const crownMesh = new THREE.Mesh(crownGeo, obsidianArmorMat);
+  crownMesh.position.set(0, 0.56, -0.02);
+  crownMesh.rotation.x = -0.18;
+  headGroup.add(crownMesh);
+  disposables.push(crownGeo);
+
+  // Subtle Sculpted Nose Bridge Ridge
+  const noseGeo = new THREE.ConeGeometry(0.036, 0.15, 6);
+  const noseMesh = new THREE.Mesh(noseGeo, alabasterHoloMat);
+  noseMesh.position.set(0, 0.42, 0.335);
+  noseMesh.rotation.x = 0.22;
+  headGroup.add(noseMesh);
+  disposables.push(noseGeo);
+
+  // Luminous Holographic Eyes (driven by 160ms randomized single/double eye-blink curve!)
+  const eyeGeo = new THREE.CapsuleGeometry(0.022, 0.052, 6, 12);
+  eyeGeo.rotateZ(Math.PI / 2);
+
+  const leftEye = new THREE.Mesh(eyeGeo, eyeGlowMat);
+  leftEye.position.set(-0.115, 0.495, 0.298);
+  leftEye.rotation.y = -0.22;
+  const rightEye = new THREE.Mesh(eyeGeo, eyeGlowMat);
+  rightEye.position.set(0.115, 0.495, 0.298);
+  rightEye.rotation.y = 0.22;
+  headGroup.add(leftEye, rightEye);
+  disposables.push(eyeGeo);
+
+  // Subtle Sculpted Mouth Aperture (scales smoothly with real-time voice lip-sync amplitude)
+  const mouthGeo = new THREE.CapsuleGeometry(0.012, 0.095, 6, 12);
+  mouthGeo.rotateZ(Math.PI / 2);
+  const mouthMesh = new THREE.Mesh(mouthGeo, mouthGlowMat);
+  mouthMesh.position.set(0, 0.24, 0.305);
+  headGroup.add(mouthMesh);
+  disposables.push(mouthGeo);
+
+  // Delicate Amethyst Halo Crest Ring behind head
+  const haloGeo = new THREE.TorusGeometry(0.56, 0.007, 10, isSoftwareGl ? 40 : 72);
+  const haloMat = new THREE.MeshBasicMaterial({
+    color: 0xa855f7,
+    transparent: true,
+    opacity: 0.42,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const headHalo = new THREE.Mesh(haloGeo, haloMat);
+  headHalo.position.set(0, 0.56, -0.18);
+  headGroup.add(headHalo);
+  disposables.push(haloGeo, haloMat);
+
+  // Subtle Amethyst Atmospheric Back Aura Sprite
   const auraTex = createAuraGlowTexture();
   const auraMat = new THREE.SpriteMaterial({
     map: auraTex,
     transparent: true,
-    opacity: 0.3,
+    opacity: 0.26,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
   const auraSprite = new THREE.Sprite(auraMat);
-  auraSprite.position.set(0, 2.38, -0.75);
-  auraSprite.scale.set(3.8, 4.2, 1);
+  auraSprite.position.set(0, 2.55, -0.82);
+  auraSprite.scale.set(3.6, 4.0, 1);
   root.add(auraSprite);
   disposables.push(auraTex, auraMat);
 
-  // Dedicated pinkish-violet rim lights
-  const violetRimLight = new THREE.PointLight(0xa855f7, 1.05, 11, 1.7);
-  violetRimLight.position.set(-1.7, 3.0, -1.6);
-  const magentaRimLight = new THREE.PointLight(0xd946ef, 1.0, 11, 1.7);
-  magentaRimLight.position.set(1.7, 2.7, -1.5);
-  root.add(violetRimLight, magentaRimLight);
-
-  // Invisible hit proxy for drag-rotation interaction
-  const hitGeo = new THREE.CylinderGeometry(1.05, 1.15, 4.2, 14);
+  // Invisible hit proxy for direct click-drag rotation
+  const hitGeo = new THREE.CylinderGeometry(0.95, 1.05, 3.8, 14);
   const hitMat = new THREE.MeshBasicMaterial({ visible: false });
   const hitProxy = new THREE.Mesh(hitGeo, hitMat);
-  hitProxy.position.set(0, 2.25, 0);
-  hitProxy.name = 'EonStandbyHitProxy';
+  hitProxy.position.set(0, 2.15, 0);
+  hitProxy.name = 'AeonBustHitProxy';
   root.add(hitProxy);
   disposables.push(hitGeo, hitMat);
 
-  // Neural anchor nodes for Synaptic Nebula Network tethering
+  // Neural anchor nodes
   const anchorPositions: Array<[number, number, number]> = [
-    [0, 3.35, 0],
-    [0, 2.25, 0],
-    [-0.85, 2.55, 0.2],
-    [0.85, 2.55, 0.2],
-    [-0.95, 1.65, -0.2],
-    [0.95, 1.65, -0.2],
-    [0, 1.25, 0.3],
+    [0, 3.55, 0],
+    [0, 2.6, 0],
+    [-0.78, 2.55, 0.1],
+    [0.78, 2.55, 0.1],
+    [0, 1.9, -0.18],
   ];
   const neuralAnchors = anchorPositions.map(([x, y, z]) => {
     const o = new THREE.Object3D();
     o.position.set(x, y, z);
-    corePivot.add(o);
+    bustPivot.add(o);
     return o;
   });
 
-  // Match full-body stage framing bounds above the Earth pedestal
+  // Match stage framing bounds above the Earth pedestal
   const restWorldBounds = new THREE.Box3(
-    new THREE.Vector3(-1.35, PLINTH_SURFACE_Y, -1.35),
-    new THREE.Vector3(1.35, PLINTH_SURFACE_Y + 4.48, 1.35)
+    new THREE.Vector3(-1.25, PLINTH_SURFACE_Y, -1.25),
+    new THREE.Vector3(1.25, PLINTH_SURFACE_Y + 4.18, 1.25)
   );
 
   let targetManualYaw = 0;
   let currentManualYaw = 0;
 
+  // Runtime Lip-Sync, Eye-Blink & Damped Gaze State (zero GC)
+  let smoothedAudio = 0;
+  const smoothedLook = { x: 0, y: 0 };
+  const blinkState = {
+    nextBlinkTime: 2.2,
+    blinkProgress: -1,
+    isDoubleBlink: false,
+  };
+
   const violetBase = new THREE.Color(0xa855f7);
-  const magentaBase = new THREE.Color(0xd946ef);
-  const accentScratch = new THREE.Color(0xd946ef);
+  const cyanBase = new THREE.Color(0x38bdf8);
+  const accentScratch = new THREE.Color(0xa855f7);
 
   const addManualRotation = (deltaYaw: number) => {
     targetManualYaw += deltaYaw;
@@ -249,57 +482,121 @@ export function createHoloCoreStandby(isSoftwareGl: boolean): EonAvatarHandle {
     _lodTier: CameraLodTier,
     accentHex: string,
     reducedMotion: boolean,
-    introReveal?: AvatarIntroReveal
+    introReveal?: AvatarIntroReveal,
+    _cameraPos?: THREE.Vector3,
+    syncMouthToVoice = true,
+    gaze?: AvatarGazeInput
   ) => {
     const safeDt = Math.min(0.05, Math.max(0.001, dt));
     const motion = reducedMotion ? 0.18 : 1.0;
-    const revealMul = introReveal ? Math.max(0.75, Math.min(1, introReveal.glassOpacityMul)) : 1;
+    const revealMul = introReveal ? Math.max(0.78, Math.min(1, introReveal.glassOpacityMul)) : 1;
     const scaleEase = introReveal?.scaleEase ?? 1;
 
     currentManualYaw = THREE.MathUtils.damp(currentManualYaw, targetManualYaw, 10, safeDt);
-    corePivot.rotation.y = currentManualYaw;
+    bustPivot.rotation.y = currentManualYaw;
 
-    const voiceEnergy = Math.min(
-      1.35,
-      Math.max(expr.speechEnergy, spectrum.agent * 1.35, spectrum.mic * 1.25) +
-        expr.syllablePulse * 0.45
+    // --- A. SMOOTH VOICE LIP-SYNC & SCALE REACTIVITY ---
+    const rawVoice = Math.max(expr.speechEnergy, spectrum.agent, spectrum.mic * 0.6);
+    const isSpeaking = syncMouthToVoice && (rawVoice > 0.025 || expr.jawOpen > 0.03);
+    const targetLevel = isSpeaking ? THREE.MathUtils.clamp(rawVoice * 1.35, 0, 1) : 0;
+    const lerpSpeed = targetLevel > smoothedAudio ? 22 : 12;
+    smoothedAudio = THREE.MathUtils.lerp(
+      smoothedAudio,
+      targetLevel,
+      1 - Math.exp(-lerpSpeed * safeDt)
     );
-    const breathWave = Math.sin((elapsed * Math.PI * 2) / 4.0);
 
-    // Floating crystalline core breathing & voice-reactive rotation
-    crystalGroup.position.y = 2.25 + breathWave * 0.08 * motion + voiceEnergy * 0.06 * motion;
-    const coreScale = scaleEase * (1 + breathWave * 0.03 * motion + voiceEnergy * 0.14 * motion);
-    crystalGroup.scale.setScalar(coreScale);
+    const syllableWave = isSpeaking
+      ? 0.75 + 0.25 * Math.sin(elapsed * 19.0) * Math.cos(elapsed * 11.3)
+      : 0;
+    const mouthValue = smoothedAudio * syllableWave;
 
-    coreMesh.rotation.y += safeDt * (0.42 + voiceEnergy * 1.15) * motion;
-    coreMesh.rotation.x = Math.sin(elapsed * 0.7) * 0.22 * motion;
-    wireMesh.rotation.y -= safeDt * (0.28 + voiceEnergy * 0.8) * motion;
-    wireMesh.rotation.z += safeDt * 0.16 * motion;
+    // Mouth aperture gently opens vertically and illuminates during speech
+    mouthMesh.scale.set(1 + mouthValue * 0.28, 0.55 + mouthValue * 2.85, 1);
+    mouthGlowMat.opacity = (0.18 + mouthValue * 0.78) * revealMul;
 
-    halo1.rotation.z += safeDt * (0.55 + voiceEnergy * 1.4) * motion;
-    halo2.rotation.z -= safeDt * (0.38 + voiceEnergy * 1.1) * motion;
+    // --- B. NATURAL RANDOM EYE BLINKING (160ms, 2.4-5.8s, 22% double-blink) ---
+    let blinkWeight = 0;
+    if (blinkState.blinkProgress < 0 && elapsed >= blinkState.nextBlinkTime) {
+      blinkState.blinkProgress = 0;
+      blinkState.isDoubleBlink = Math.random() < 0.22;
+    }
+    if (blinkState.blinkProgress >= 0) {
+      const blinkDuration = 0.16;
+      blinkState.blinkProgress += safeDt / blinkDuration;
+      if (blinkState.blinkProgress <= 1) {
+        blinkWeight = Math.sin(blinkState.blinkProgress * Math.PI);
+      } else if (blinkState.isDoubleBlink && blinkState.blinkProgress <= 2.3) {
+        const secondPhase = blinkState.blinkProgress - 1.3;
+        if (secondPhase > 0 && secondPhase <= 1) {
+          blinkWeight = Math.sin(secondPhase * Math.PI) * 0.92;
+        }
+      } else {
+        blinkState.blinkProgress = -1;
+        blinkState.isDoubleBlink = false;
+        blinkState.nextBlinkTime = elapsed + 2.4 + Math.random() * 3.4;
+      }
+    }
+    const eyeOpenY = THREE.MathUtils.clamp(1 - blinkWeight * 0.92, 0.08, 1);
+    leftEye.scale.set(1, eyeOpenY, 1);
+    rightEye.scale.set(1, eyeOpenY, 1);
+    eyeGlowMat.opacity = (0.94 - blinkWeight * 0.42 + mouthValue * 0.08) * revealMul;
 
-    innerRing.rotation.z += safeDt * (0.26 + voiceEnergy * 0.65) * motion;
-    outerRing.rotation.z -= safeDt * (0.2 + voiceEnergy * 0.48) * motion;
-    innerRing.scale.setScalar(1 + voiceEnergy * 0.06 * motion);
-    outerRing.scale.setScalar(1 + voiceEnergy * 0.045 * motion);
+    // --- C. DAMPED POINTER / TOUCH HEAD & NECK TRACKING ---
+    const rawX = gaze?.active ? gaze.x : 0;
+    const rawY = gaze?.active ? gaze.y : 0;
+    const gazeDamping = 1 - Math.exp(-4.5 * safeDt);
+    smoothedLook.x = THREE.MathUtils.lerp(smoothedLook.x, rawX, gazeDamping);
+    smoothedLook.y = THREE.MathUtils.lerp(smoothedLook.y, rawY, gazeDamping);
 
-    accentScratch.set(accentHex || '#D946EF');
-    coreMat.emissive.copy(violetBase).lerp(magentaBase, Math.min(1, 0.35 + voiceEnergy * 0.5));
-    coreMat.emissiveIntensity = (0.95 + voiceEnergy * 1.35) * revealMul;
-    wireMat.opacity = (0.26 + voiceEnergy * 0.32) * revealMul;
-    beamMat.opacity = (0.06 + voiceEnergy * 0.08) * revealMul;
+    const targetYaw = smoothedLook.x * 0.28 * motion;
+    const targetPitch = -smoothedLook.y * 0.17 * motion;
 
-    innerRingMat.color.copy(violetBase).lerp(accentScratch, 0.22);
-    outerRingMat.color.copy(magentaBase).lerp(accentScratch, 0.22);
-    innerRingMat.opacity = (0.52 + voiceEnergy * 0.32) * revealMul;
-    outerRingMat.opacity = (0.48 + voiceEnergy * 0.34) * revealMul;
+    // --- D. ORGANIC IDLE BREATHING + SPLIT NECK/HEAD MOTION ---
+    const breathWave = Math.sin(elapsed * 1.6);
+    characterRoot.position.y = breathWave * 0.018 * motion;
+    characterRoot.rotation.y = Math.sin(elapsed * 0.45) * 0.04 * motion + targetYaw * 0.25;
+    characterRoot.scale.setScalar(
+      scaleEase * (1 + breathWave * 0.009 * motion + mouthValue * 0.025 * motion)
+    );
 
-    violetRimLight.intensity = (0.95 + voiceEnergy * 0.95) * revealMul;
-    magentaRimLight.intensity = (0.9 + voiceEnergy * 1.05) * revealMul;
-    auraMat.opacity = (0.26 + voiceEnergy * 0.18) * revealMul;
-    const auraScale = 1 + breathWave * 0.05 * motion + voiceEnergy * 0.12;
-    auraSprite.scale.set(3.8 * auraScale, 4.2 * auraScale, 1);
+    torsoGroup.scale.set(
+      1 + breathWave * 0.008 * motion,
+      1 + breathWave * 0.012 * motion,
+      1 + breathWave * 0.014 * motion
+    );
+
+    neckGroup.rotation.y = targetYaw * 0.35;
+    neckGroup.rotation.x = targetPitch * 0.35;
+
+    headGroup.rotation.y = targetYaw * 0.65;
+    headGroup.rotation.x =
+      targetPitch * 0.65 + Math.sin(elapsed * 1.2) * 0.02 * motion + mouthValue * 0.045 * motion;
+    headGroup.rotation.z =
+      Math.cos(elapsed * 0.8) * 0.018 * motion - smoothedLook.x * 0.04 * motion;
+
+    // Subtle rim, halo & pedestal voice glow
+    accentScratch.set(accentHex || '#A855F7');
+    rimUniforms.uRimColor.value.copy(violetBase).lerp(accentScratch, 0.2);
+    rimUniforms.uRimStrength.value = (0.68 + mouthValue * 0.65 + spectrum.mic * 0.35) * revealMul;
+
+    alabasterHoloMat.emissiveIntensity = (0.32 + mouthValue * 0.35) * revealMul;
+    trimVioletMat.opacity = (0.58 + mouthValue * 0.38) * revealMul;
+    collarTrim.scale.setScalar(1 + mouthValue * 0.06 * motion);
+    headHalo.rotation.z += safeDt * (0.16 + mouthValue * 0.45) * motion;
+    haloMat.opacity = (0.32 + mouthValue * 0.36) * revealMul;
+    beamMat.opacity = (0.045 + mouthValue * 0.04) * revealMul;
+
+    innerRing.rotation.z += safeDt * (0.2 + mouthValue * 0.5) * motion;
+    outerRing.rotation.z -= safeDt * (0.15 + mouthValue * 0.35) * motion;
+    innerRingMat.color.copy(violetBase);
+    outerRingMat.color.copy(cyanBase);
+    innerRingMat.opacity = (0.48 + mouthValue * 0.3) * revealMul;
+    outerRingMat.opacity = (0.38 + mouthValue * 0.26) * revealMul;
+
+    auraMat.opacity = (0.22 + mouthValue * 0.16) * revealMul;
+    const auraScale = 1 + breathWave * 0.04 * motion + mouthValue * 0.1;
+    auraSprite.scale.set(3.6 * auraScale, 4.0 * auraScale, 1);
   };
 
   const dispose = () => {
@@ -312,9 +609,9 @@ export function createHoloCoreStandby(isSoftwareGl: boolean): EonAvatarHandle {
     isCustomGlb: false,
     morphSyncInfo: {
       source: 'procedural',
-      boundMouthMorphCount: 0,
-      totalMorphCount: 0,
-      hasJawBone: false,
+      boundMouthMorphCount: 1,
+      totalMorphCount: 3,
+      hasJawBone: true,
     },
     addManualRotation,
     resetPose,

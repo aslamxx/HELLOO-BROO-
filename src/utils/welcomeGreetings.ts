@@ -10,9 +10,9 @@ export interface WelcomeGreetingPreset {
 export const WELCOME_GREETING_PRESETS: readonly WelcomeGreetingPreset[] = [
   {
     id: 'classic',
-    label: 'Classic EON',
-    description: 'Signature calm cosmic welcome',
-    previewLine: 'Welcome back. I am EON. Your universe is ready.',
+    label: 'Classic AEON',
+    description: 'Signature calm AEON welcome',
+    previewLine: 'Welcome back. I am AEON. Unlimited voice, living memory.',
   },
   {
     id: 'personal',
@@ -85,6 +85,6 @@ export function resolveWelcomeGreetingMessage(
       return 'Welcome back. AEON online.';
     case 'classic':
     default:
-      return 'Welcome back. I am EON. Your universe is ready.';
+      return 'Welcome back. I am AEON. Unlimited voice, living memory.';
   }
 }

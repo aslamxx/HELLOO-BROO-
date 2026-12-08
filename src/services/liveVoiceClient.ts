@@ -130,6 +130,7 @@ export class LiveVoiceClient {
   private levelRaf = 0;
   private callbacks: LiveVoiceCallbacks;
   private muted = false;
+  private paused = false;
   private liveReady = false;
   private hadSessionError = false;
   private pendingInitialPrompt: string | null = null;
@@ -155,6 +156,18 @@ export class LiveVoiceClient {
 
   setMuted(muted: boolean) {
     this.muted = muted;
+  }
+
+  setPaused(paused: boolean) {
+    this.paused = paused;
+    if (paused) {
+      this.stopOutputPlayback();
+      if (this.outputCtx && this.outputCtx.state === 'running') {
+        void this.outputCtx.suspend().catch(() => {});
+      }
+    } else if (this.outputCtx && this.outputCtx.state === 'suspended') {
+      void this.outputCtx.resume().catch(() => {});
+    }
   }
 
   setVolume(volume: number) {
@@ -228,7 +241,7 @@ export class LiveVoiceClient {
       }
     };
 
-    this.callbacks.onStatusChange('speaking', 'EON speaking...');
+    this.callbacks.onStatusChange('speaking', 'AEON speaking...');
     source.start(ctx.currentTime + 0.01);
     return true;
   }
@@ -279,7 +292,7 @@ export class LiveVoiceClient {
           this.browserSpeechActive = true;
           this.browserSpeechStartedMs = performance.now();
           this.ensureLevelLoopRunning();
-          this.callbacks.onStatusChange('speaking', 'EON speaking...');
+          this.callbacks.onStatusChange('speaking', 'AEON speaking...');
           finish(true);
         };
 
@@ -301,7 +314,7 @@ export class LiveVoiceClient {
               this.browserSpeechActive = true;
               this.browserSpeechStartedMs = performance.now();
               this.ensureLevelLoopRunning();
-              this.callbacks.onStatusChange('speaking', 'EON speaking...');
+              this.callbacks.onStatusChange('speaking', 'AEON speaking...');
               finish(true);
             } else {
               finish(false);
@@ -365,7 +378,7 @@ export class LiveVoiceClient {
           this.hadSessionError = true;
           this.callbacks.onStatusChange(
             'error',
-            'Microphone access was denied. Allow mic permission to speak with EON.'
+            'Microphone access was denied. Allow mic permission to speak with AEON.'
           );
           return;
         }
@@ -373,7 +386,7 @@ export class LiveVoiceClient {
         this.hadSessionError = true;
         this.callbacks.onStatusChange(
           'error',
-          'Microphone access was denied. Allow mic permission to speak with EON.'
+          'Microphone access was denied. Allow mic permission to speak with AEON.'
         );
         return;
       }
@@ -421,7 +434,7 @@ export class LiveVoiceClient {
       source.connect(this.inputAnalyser);
 
       const handlePcmChunk = (chunk: Float32Array) => {
-        if (this.muted || !this.liveReady) return;
+        if (this.muted || this.paused || !this.liveReady) return;
         if (this.ws && this.ws.readyState === WebSocket.OPEN) {
           const pcm16k =
             captureSampleRate !== 16000 ? downsampleTo16k(chunk, captureSampleRate) : chunk;
@@ -492,6 +505,7 @@ export class LiveVoiceClient {
             this.sendTextPrompt(promptToSend);
           }
         } else if (msg.type === 'audio' && msg.audio) {
+          if (this.paused) return;
           this.callbacks.onStatusChange('speaking');
           this.schedulePcmPlayback(msg.audio);
         } else if (msg.type === 'interrupted') {
@@ -588,8 +602,8 @@ export class LiveVoiceClient {
   private ensureLevelLoopRunning() {
     if (this.levelRaf) return;
     const tick = () => {
-      const micActive = Boolean(this.inputFft && this.mediaStream && !this.muted);
-      const agentActive = Boolean(this.outputFft && this.activeSources.size > 0);
+      const micActive = Boolean(this.inputFft && this.mediaStream && !this.muted && !this.paused);
+      const agentActive = Boolean(this.outputFft && this.activeSources.size > 0 && !this.paused);
       const synthActive =
         this.browserSpeechActive &&
         typeof window !== 'undefined' &&
@@ -704,6 +718,7 @@ export class LiveVoiceClient {
         // ignore
       }
     }
+    this.paused = false;
     this.pendingInitialPrompt = null;
     this.stopOutputPlayback();
     this.cleanupInputOnly();

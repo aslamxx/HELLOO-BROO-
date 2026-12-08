@@ -8,6 +8,7 @@ interface LiveSentenceCaptionCardProps {
   voiceStatus: VoiceSessionStatus;
   voiceStatusText: string;
   voiceMuted: boolean;
+  voicePaused?: boolean;
   liveTranscriptEnabled: boolean;
   userSentence: string;
   userSentenceKey: number;
@@ -76,6 +77,7 @@ export const LiveSentenceCaptionCard: React.FC<LiveSentenceCaptionCardProps> = (
   voiceStatus,
   voiceStatusText,
   voiceMuted,
+  voicePaused = false,
   liveTranscriptEnabled,
   userSentence,
   userSentenceKey,
@@ -101,7 +103,7 @@ export const LiveSentenceCaptionCard: React.FC<LiveSentenceCaptionCardProps> = (
       animate={{ opacity: 1, y: 0, scale: 1 }}
       exit={{ opacity: 0, y: 8, scale: 0.98 }}
       transition={kineticTransition}
-      className={`pointer-events-auto rounded-2xl eon-smoked-surface px-4 py-3 sm:px-5 sm:py-3.5 space-y-2.5 overflow-hidden ${
+      className={`pointer-events-auto w-full max-w-xl rounded-2xl eon-smoked-surface px-4 py-3 sm:px-5 sm:py-3.5 space-y-2.5 overflow-hidden ${
         dockCollapsed ? 'max-h-[28dvh] sm:max-h-[34dvh]' : 'max-h-[21dvh] sm:max-h-[26dvh]'
       }`}
     >
@@ -110,11 +112,13 @@ export const LiveSentenceCaptionCard: React.FC<LiveSentenceCaptionCardProps> = (
         <div className="flex items-center gap-2 min-w-0">
           <Volume2 className="w-3.5 h-3.5 text-[#A855F7] shrink-0" />
           <span className="font-mono text-[11px] font-medium tracking-[0.04em] text-[#F4F4F6] truncate">
-            {voiceStatus === 'speaking'
-              ? 'EON Speaking'
-              : voiceStatus === 'listening'
-                ? 'Listening'
-                : 'Voice Status'}
+            {voicePaused
+              ? 'Paused'
+              : voiceStatus === 'speaking'
+                ? 'AEON Speaking'
+                : voiceStatus === 'listening'
+                  ? 'Listening'
+                  : 'Voice Status'}
           </span>
         </div>
 
@@ -229,9 +233,11 @@ export const LiveSentenceCaptionCard: React.FC<LiveSentenceCaptionCardProps> = (
               >
                 {userSentence || (
                   <span className="text-[#71717A]">
-                    {voiceMuted
-                      ? 'Microphone muted — unmute to transcribe your voice.'
-                      : 'Listening — speak naturally or drag Mic onto EON for history...'}
+                    {voicePaused
+                      ? 'Session paused — tap Resume whenever you are ready.'
+                      : voiceMuted
+                        ? 'Microphone muted — unmute to speak.'
+                        : 'Listening — speak naturally whenever you are ready.'}
                   </span>
                 )}
               </motion.p>
@@ -240,14 +246,14 @@ export const LiveSentenceCaptionCard: React.FC<LiveSentenceCaptionCardProps> = (
         </div>
       )}
 
-      {/* Minimal Hint when User Transcript Hidden & EON Hasn't Spoken Yet */}
+      {/* Minimal Hint when User Transcript Hidden & AEON Hasn't Spoken Yet */}
       {isVoiceLive && !liveTranscriptEnabled && !agentSentence && (
         <p className="text-xs sm:text-sm text-[#A1A1AA] leading-relaxed">
-          Listening — drag Mic onto EON anytime to open your full transcript.
+          {voicePaused ? 'Session paused.' : 'Listening — speak naturally.'}
         </p>
       )}
 
-      {/* Single-Sentence Kinetic EON Spoken Caption */}
+      {/* Single-Sentence Kinetic AEON Spoken Caption */}
       {agentSentence && (
         <div
           aria-live="polite"
@@ -257,7 +263,7 @@ export const LiveSentenceCaptionCard: React.FC<LiveSentenceCaptionCardProps> = (
         >
           <div className="flex items-center justify-between gap-2">
             <span className="font-mono text-[10.5px] font-medium text-[#A855F7]">
-              EON
+              AEON
             </span>
             <span className="text-[10px] text-[#71717A]">
               Live response

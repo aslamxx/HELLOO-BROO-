@@ -332,8 +332,8 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
     const height = Math.max(1, container.clientHeight || window.innerHeight);
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x060914);
-    scene.fog = new THREE.FogExp2(0x070b18, 0.022);
+    scene.background = new THREE.Color(0x08080a);
+    scene.fog = new THREE.FogExp2(0x08080a, 0.015);
     sceneRef.current = scene;
 
     const camera = new THREE.PerspectiveCamera(46, width / Math.max(1, height), 0.05, 90);
@@ -361,7 +361,7 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
     renderer.setPixelRatio(pixelRatio);
     renderer.setSize(width, height);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 0.94;
+    renderer.toneMappingExposure = 0.96;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.shadowMap.enabled = !isSoftwareGl && !isIOS;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -369,42 +369,55 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
     renderer.domElement.style.display = 'block';
     container.appendChild(renderer.domElement);
 
-    // Procedural studio PBR environment for crisp brass, leather & skin reflections without glare
+    // Procedural studio PBR environment for crisp alabaster, metal & skin reflections without glare
     let envRT: THREE.WebGLRenderTarget | null = null;
     try {
       const pmrem = new THREE.PMREMGenerator(renderer);
       const roomEnv = new RoomEnvironment();
       envRT = pmrem.fromScene(roomEnv, 0.04);
       scene.environment = envRT.texture;
-      scene.environmentIntensity = 0.56;
+      scene.environmentIntensity = 0.48;
       roomEnv.dispose();
       pmrem.dispose();
     } catch {
       envRT = null;
     }
 
-    // Balanced Cinema Studio Lighting + Shadow-Casting Key Light + Smart Room Synced Accent
-    const hemiLight = new THREE.HemisphereLight(0xd6e6f5, 0x140f24, 0.38);
-    const shadowKeyLight = new THREE.DirectionalLight(0xfff0e6, 0.72);
-    shadowKeyLight.position.set(3.2, 8.6, 5.4);
+    // Three-Point Luxury Stage Lighting:
+    // 1. Soft alabaster key light (#F4F4F6, 1.6)
+    // 2. Amethyst rim spotlight (#A855F7, 3.2, angle 0.5, penumbra 0.8)
+    // 3. Holographic Earth pedestal cyan uplight (#38BDF8, 1.1)
+    const hemiLight = new THREE.HemisphereLight(0xf4f4f6, 0x0b0a14, 0.34);
+
+    const shadowKeyLight = new THREE.DirectionalLight(0xf4f4f6, 1.6);
+    shadowKeyLight.position.set(1.5, 4.2, 3.2);
+    shadowKeyLight.target.position.set(0, 2.2, 0);
     shadowKeyLight.castShadow = !isSoftwareGl && !isIOS;
     shadowKeyLight.shadow.mapSize.set(isMobileGpu ? 512 : 1024, isMobileGpu ? 512 : 1024);
     shadowKeyLight.shadow.camera.near = 1;
-    shadowKeyLight.shadow.camera.far = 24;
-    shadowKeyLight.shadow.camera.left = -7;
-    shadowKeyLight.shadow.camera.right = 7;
-    shadowKeyLight.shadow.camera.top = 7;
-    shadowKeyLight.shadow.camera.bottom = -7;
+    shadowKeyLight.shadow.camera.far = 22;
+    shadowKeyLight.shadow.camera.left = -6;
+    shadowKeyLight.shadow.camera.right = 6;
+    shadowKeyLight.shadow.camera.top = 6;
+    shadowKeyLight.shadow.camera.bottom = -6;
     shadowKeyLight.shadow.bias = -0.0005;
     shadowKeyLight.shadow.normalBias = 0.02;
 
-    const keyLight = new THREE.PointLight(0xa855f7, 0.88, 18, 1.75);
-    keyLight.position.set(-3.1, 4.1, 3.4);
-    const magentaRimLight = new THREE.PointLight(0xd946ef, 0.92, 16, 1.65);
-    magentaRimLight.position.set(3.4, 3.1, -2.4);
-    const crownFillLight = new THREE.PointLight(0xa855f7, 0.72, 16, 1.7);
-    crownFillLight.position.set(0, 5.6, -2.2);
-    scene.add(hemiLight, shadowKeyLight, keyLight, magentaRimLight, crownFillLight);
+    const rimSpotLight = new THREE.SpotLight(0xa855f7, 3.2, 16, 0.5, 0.8, 1.2);
+    rimSpotLight.position.set(-2.0, 4.6, -2.2);
+    rimSpotLight.target.position.set(0, 2.3, 0);
+
+    const pedestalUpLight = new THREE.PointLight(0x38bdf8, 1.1, 6, 1.4);
+    pedestalUpLight.position.set(0, 0.55, 0.8);
+
+    scene.add(
+      hemiLight,
+      shadowKeyLight,
+      shadowKeyLight.target,
+      rimSpotLight,
+      rimSpotLight.target,
+      pedestalUpLight
+    );
 
     // 360° Living Cinematic Photo + Volumetric Motion Backdrop Dome behind the Neural Cosmos
     const backdropDome = new CinematicBackdropDome(isSoftwareGl || isMobileGpu);
@@ -573,13 +586,13 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
     cosmosRef.current = cosmos;
     scene.add(cosmos.group);
 
-    // Interactive Synaptic Nebula Network linking EON's 3D body anchors to the background nebula
+    // Keep legacy cylindrical synaptic conduits detached so the AEON stage stays serene & debris-free
     const synapticNet = new SynapticNebulaNetwork(isSoftwareGl);
+    synapticNet.group.visible = false;
     synapticNetRef.current = synapticNet;
-    scene.add(synapticNet.group);
 
-    // Dynamic Cosmic Events Director (meteors, satellite, energy waves, bursts, vortices)
-    const cosmicDirector = new CosmicEventDirector(isSoftwareGl);
+    // Dynamic Cosmic Events Director (pooled meteors/waves/bursts; orbital cylindrical craft disabled)
+    const cosmicDirector = new CosmicEventDirector(isSoftwareGl, false);
     cosmicDirectorRef.current = cosmicDirector;
     scene.add(cosmicDirector.group);
 
@@ -855,31 +868,20 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
       updatePointerNdc(e.clientX, e.clientY);
       raycaster.setFromCamera(pointerNdc, camera);
 
-      // Affordance cursor when hovering EON directly, Cosmos nodes, or Synaptic Nebula nodes
+      // Affordance cursor when hovering AEON directly or interactive Cosmos nodes
       const avatar = avatarHandleRef.current;
       if (avatar?.hitProxy && raycaster.intersectObject(avatar.hitProxy, false).length > 0) {
         cosmos.setHoveredNode(null);
-        synapticNet.setHoveredNode(null);
         renderer.domElement.style.cursor = 'grab';
       } else {
         const hits = raycaster.intersectObjects(cosmos.hitMeshes, false);
         if (hits.length > 0) {
           const nodeId = hits[0].object.userData?.spatialNodeId as string | undefined;
           cosmos.setHoveredNode(nodeId ?? null);
-          synapticNet.setHoveredNode(null);
           renderer.domElement.style.cursor = 'pointer';
         } else {
-          const synapticHits = raycaster.intersectObjects(synapticNet.hitMeshes, false);
-          if (synapticHits.length > 0) {
-            const synId = synapticHits[0].object.userData?.synapticNodeId as string | undefined;
-            cosmos.setHoveredNode(null);
-            synapticNet.setHoveredNode(synId ?? null);
-            renderer.domElement.style.cursor = 'pointer';
-          } else {
-            cosmos.setHoveredNode(null);
-            synapticNet.setHoveredNode(null);
-            renderer.domElement.style.cursor = settingsRef.current.cameraLocked ? 'default' : 'grab';
-          }
+          cosmos.setHoveredNode(null);
+          renderer.domElement.style.cursor = settingsRef.current.cameraLocked ? 'default' : 'grab';
         }
       }
 
@@ -918,24 +920,6 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
           onSelectNodeRef.current(node);
           cameraCtrl.focusOnPoint(node.position, 2.85);
           pushRippleRef.current?.(node.position[0], node.position[1], node.position[2], node.colorHex);
-          return;
-        }
-      }
-
-      // Layer 1b: Interactive Synaptic Nebula Node selection + live burst pulse into EON
-      const synapticHits = raycaster.intersectObjects(synapticNet.hitMeshes, false);
-      if (synapticHits.length > 0) {
-        const synId = synapticHits[0].object.userData?.synapticNodeId as string | undefined;
-        const synNode = synapticNet.getNodeById(synId ?? null);
-        if (synNode) {
-          synapticNet.triggerNodePulse(synNode.id);
-          onSelectNodeRef.current(synNode);
-          pushRippleRef.current?.(
-            synNode.position[0],
-            synNode.position[1],
-            synNode.position[2],
-            synNode.colorHex
-          );
           return;
         }
       }
@@ -1027,6 +1011,28 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
       },
     });
 
+    // Global passive pointer & touch gaze tracking so AEON's Neck (35%) + Head (65%) gently follow cursor/touch
+    const gazeState = { x: 0, y: 0, lastActiveMs: 0 };
+    const gazeScratch = { x: 0, y: 0, active: false };
+    const updateGlobalGaze = (clientX: number, clientY: number) => {
+      const vw = Math.max(1, window.innerWidth);
+      const vh = Math.max(1, window.innerHeight);
+      gazeState.x = THREE.MathUtils.clamp((clientX / vw) * 2 - 1, -1, 1);
+      gazeState.y = THREE.MathUtils.clamp(-((clientY / vh) * 2 - 1), -1, 1);
+      gazeState.lastActiveMs = performance.now();
+    };
+    const onGlobalPointerMove = (e: PointerEvent) => {
+      updateGlobalGaze(e.clientX, e.clientY);
+    };
+    const onGlobalTouchMove = (e: TouchEvent) => {
+      const touch = e.touches[0];
+      if (touch) {
+        updateGlobalGaze(touch.clientX, touch.clientY);
+      }
+    };
+    window.addEventListener('pointermove', onGlobalPointerMove, { passive: true });
+    window.addEventListener('touchmove', onGlobalTouchMove, { passive: true });
+
     renderer.domElement.addEventListener('pointerdown', onPointerDown, { capture: true });
     renderer.domElement.addEventListener('pointermove', onPointerMove);
     renderer.domElement.addEventListener('pointerup', onPointerUp);
@@ -1104,8 +1110,6 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
 
     const voiceDriver = new AvatarVoiceDriver();
     const bulbColor = new THREE.Color(0x22d3ee);
-    // Pre-allocated zero-GC anchor buffer for live Synaptic Nebula Network tethering to EON's 3D skeleton
-    const eonAnchors: THREE.Vector3[] = Array.from({ length: 8 }, () => new THREE.Vector3());
     // Pre-allocated zero-GC vectors for per-frame camera-velocity motion blur computation
     const prevCamPos = camera.position.clone();
     const prevCamDir = new THREE.Vector3();
@@ -1171,16 +1175,13 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
         lodTier = cameraCtrl.update(dt, curSettings.reducedMotion);
       }
 
-      // 2. Sync Smart Room bulb color & brightness into 3D studio lighting (restrained so avatar face stays glare-free)
+      // 2. Sync Smart Room bulb color gently into particle field & uplight tint (keeping alabaster key light crisp)
       if (curRoom.bulbs.on) {
-        bulbColor.set(curRoom.bulbs.colorHex || '#22D3EE');
+        bulbColor.set(curRoom.bulbs.colorHex || '#38BDF8');
         const bFactor = Math.max(0.25, curRoom.bulbs.brightness / 100);
-        keyLight.color.lerp(bulbColor, 0.08);
-        keyLight.intensity = 0.65 + bFactor * 0.72;
         particleUniforms.uBulbTint.value.lerp(bulbColor, 0.08);
-        particleUniforms.uBulbMix.value = 0.25 * bFactor;
+        particleUniforms.uBulbMix.value = 0.22 * bFactor;
       } else {
-        keyLight.intensity = 0.55;
         particleUniforms.uBulbMix.value = 0.0;
       }
 
@@ -1228,8 +1229,11 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
         curSettings.reducedMotion,
         curSettings.syncMouthToVoice
       );
-      const activeAccentHex = curRoom.bulbs.on ? curRoom.bulbs.colorHex : '#22D3EE';
+      const activeAccentHex = curRoom.bulbs.on ? curRoom.bulbs.colorHex : '#A855F7';
       const activeAvatar = avatarHandleRef.current;
+      gazeScratch.x = gazeState.x;
+      gazeScratch.y = gazeState.y;
+      gazeScratch.active = gazeState.lastActiveMs > 0 && now - gazeState.lastActiveMs < 3500;
       activeAvatar?.update(
         dt,
         elapsed,
@@ -1240,20 +1244,9 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
         curSettings.reducedMotion,
         introState.reveal,
         camera.position,
-        curSettings.syncMouthToVoice
+        curSettings.syncMouthToVoice,
+        gazeScratch
       );
-
-      // Rhythmic 4-second sine-wave breathing scale animation simulating living presence
-      // (anchored flush on the obsidian plinth at y = 0.168 so the avatar breathes without floating)
-      if (activeAvatar) {
-        const breathMotion = curSettings.reducedMotion ? 0.2 : 1.0;
-        const breathSine4s = Math.sin((elapsed * Math.PI * 2) / 4.0);
-        activeAvatar.group.scale.set(
-          1 + breathSine4s * 0.011 * breathMotion,
-          1 + breathSine4s * 0.016 * breathMotion,
-          1 + breathSine4s * 0.014 * breathMotion
-        );
-      }
 
       // 7. Scroll/wheel & studio-index spatial parallax for holographic Earth horizon + Neural Cosmos update
       const curStudioIdx = activeStudioIndexRef.current;
@@ -1284,12 +1277,12 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
       // 8. Update Interactive Synaptic Nebula Network, Cinematic Backdrop, Cosmic Events, Visual Modes & Peer Beacons
       const audioEnergy = Math.max(spectrum.agent, spectrum.mic);
 
-      // Live audio-reactive pinkish-violet (#A855F7-#D946EF) studio rim lighting choreography
-      const voiceRimLift = Math.min(1, spectrum.agent * 1.45 + spectrum.mic * 1.2);
-      magentaRimLight.intensity = 0.92 + voiceRimLift * 0.95 + spectrum.agentMid * 0.4;
-      crownFillLight.intensity = 0.72 + voiceRimLift * 0.68 + spectrum.micTreble * 0.3;
+      // Live audio-reactive amethyst rim spotlight (#A855F7) & cyan pedestal uplight (#38BDF8) choreography
+      const voiceRimLift = Math.min(1, spectrum.agent * 1.45 + spectrum.mic * 1.15);
+      rimSpotLight.intensity = 3.2 + voiceRimLift * 1.45 + spectrum.agentMid * 0.45;
+      pedestalUpLight.intensity = 1.1 + voiceRimLift * 0.6 + spectrum.micTreble * 0.25;
 
-      // Project EON's 3D torso/core anchor to screen coordinates (zero GC) for magnetic Mic drop ring
+      // Project AEON's 3D torso/core anchor to screen coordinates (zero GC) for magnetic Mic drop ring
       const screenTargetRef = avatarScreenRef.current;
       if (screenTargetRef) {
         const rect = renderer.domElement.getBoundingClientRect();
@@ -1306,20 +1299,9 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
         screenTargetRef.current.visible = inView;
       }
 
-      const anchorCount = avatarHandleRef.current?.getNeuralAnchors?.(eonAnchors) ?? 0;
-      synapticNet.update(
-        dt,
-        elapsed,
-        eonAnchors,
-        anchorCount,
-        avatarState,
-        audioEnergy,
-        activeAccentHex,
-        curSettings.reducedMotion,
-        introState.cosmosOpacityMul
-      );
       backdropDome.update(dt, elapsed, audioEnergy, activeAccentHex, curSettings.reducedMotion);
-      cosmicDirector.update(dt, elapsed, !introState.active, curSettings.reducedMotion);
+      // Keep auto-scheduled background cosmic events paused so the quiet-luxury canvas stays calm (manual triggers still run)
+      cosmicDirector.update(dt, elapsed, false, curSettings.reducedMotion);
       visualModeCtrl.update(dt, elapsed, audioEnergy, curSettings.reducedMotion);
       peerBeacons.update(dt, elapsed);
 
@@ -1376,6 +1358,8 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
       resizeObserver.disconnect();
 
       touchGestureHandler.dispose();
+      window.removeEventListener('pointermove', onGlobalPointerMove);
+      window.removeEventListener('touchmove', onGlobalTouchMove);
       renderer.domElement.removeEventListener('pointerdown', onPointerDown, { capture: true });
       renderer.domElement.removeEventListener('pointermove', onPointerMove);
       renderer.domElement.removeEventListener('pointerup', onPointerUp);

@@ -1,9 +1,10 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Camera,
   Eye,
   Flame,
   Layers,
+  Link2,
   Music,
   Pause,
   Play,
@@ -37,6 +38,7 @@ interface SecretVisualDrawerProps {
   activePreset: HologramPreset;
   activeVisualMode: EonVisualMode;
   customGlbName: string | null;
+  customGlbUrl?: string | null;
   defaultModelFilename: string | null;
   glbError: string | null;
   avatarMorphInfo: AvatarMorphSyncInfo | null;
@@ -49,6 +51,7 @@ interface SecretVisualDrawerProps {
   onResetCamera: () => void;
   onReplayIntro: () => void;
   onUploadGlb: (files: FileList) => void;
+  onLoadGlbUrl?: (url: string) => void;
   onResetGlb: () => void;
   onSelectAmbientTrack: (trackId: AmbientTrackId) => void;
   onToggleAmbientPlay: () => void;
@@ -81,6 +84,7 @@ export const SecretVisualDrawer: React.FC<SecretVisualDrawerProps> = ({
   activePreset,
   activeVisualMode,
   customGlbName,
+  customGlbUrl,
   defaultModelFilename,
   glbError,
   avatarMorphInfo,
@@ -93,6 +97,7 @@ export const SecretVisualDrawer: React.FC<SecretVisualDrawerProps> = ({
   onResetCamera,
   onReplayIntro,
   onUploadGlb,
+  onLoadGlbUrl,
   onResetGlb,
   onSelectAmbientTrack,
   onToggleAmbientPlay,
@@ -100,6 +105,11 @@ export const SecretVisualDrawer: React.FC<SecretVisualDrawerProps> = ({
   onOpenSkillsPortal,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [glbUrlDraft, setGlbUrlDraft] = useState(customGlbUrl ?? '');
+
+  useEffect(() => {
+    setGlbUrlDraft(customGlbUrl ?? '');
+  }, [customGlbUrl]);
 
   useEffect(() => {
     if (!open) return;
@@ -360,7 +370,7 @@ export const SecretVisualDrawer: React.FC<SecretVisualDrawerProps> = ({
             </h3>
 
             <div className="text-xs text-[#A1A1AA] truncate">
-              {customGlbName || defaultModelFilename || 'Default Hologram Core'}
+              {customGlbName || defaultModelFilename || 'Stylized Holographic Bust'}
             </div>
 
             <div className="flex items-center gap-2">
@@ -394,6 +404,36 @@ export const SecretVisualDrawer: React.FC<SecretVisualDrawerProps> = ({
                 </button>
               )}
             </div>
+
+            {onLoadGlbUrl && (
+              <div className="flex items-center gap-2">
+                <div className="relative flex-1">
+                  <Link2 className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-[#71717A]" />
+                  <input
+                    type="url"
+                    value={glbUrlDraft}
+                    onChange={(e) => setGlbUrlDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && glbUrlDraft.trim()) {
+                        onLoadGlbUrl(glbUrlDraft.trim());
+                      }
+                    }}
+                    placeholder="https://.../avatar.glb"
+                    className="w-full h-9 rounded-xl border border-white/[0.08] bg-[#0B0C0E] pl-8 pr-3 text-xs text-[#F4F4F6] placeholder-[#71717A] outline-none focus:border-[#A855F7]/60"
+                  />
+                </div>
+                <button
+                  type="button"
+                  disabled={!glbUrlDraft.trim()}
+                  onClick={() => {
+                    if (glbUrlDraft.trim()) onLoadGlbUrl(glbUrlDraft.trim());
+                  }}
+                  className="h-9 px-3.5 rounded-xl bg-[#A855F7]/20 hover:bg-[#A855F7]/30 border border-[#A855F7]/45 text-xs font-medium text-[#F4F4F6] transition-colors disabled:opacity-40 whitespace-nowrap"
+                >
+                  Load
+                </button>
+              </div>
+            )}
 
             <label className="flex cursor-pointer items-center justify-between rounded-xl border border-white/[0.08] bg-[#0B0C0E] px-3.5 py-2.5 text-xs text-[#E4E4E7]">
               <span>

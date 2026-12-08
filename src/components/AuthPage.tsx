@@ -154,38 +154,31 @@ export const AuthPage: React.FC<AuthPageProps> = ({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="EON Account Access"
-      className="fixed inset-0 z-50 overflow-y-auto custom-scroll flex items-center justify-center p-4 sm:p-6 bg-[#05040A]/78 uai-page-enter"
+      aria-label="AEON Account Access"
+      className="fixed inset-0 z-50 overflow-y-auto custom-scroll flex items-center justify-center p-4 sm:p-6 bg-[#08080A]/86 backdrop-blur-md uai-page-enter"
     >
       {/* Subtle Obsidian Atmospheric Vignette */}
       <div aria-hidden="true" className="pointer-events-none fixed inset-0 overflow-hidden">
         <div
-          className="absolute -top-28 left-1/2 -translate-x-1/2 w-[580px] h-[340px] rounded-full opacity-45"
+          className="absolute -top-28 left-1/2 -translate-x-1/2 w-[540px] h-[300px] rounded-full opacity-40"
           style={{
             background:
-              'radial-gradient(circle, rgba(168,85,247,0.22) 0%, rgba(217,70,239,0.14) 48%, rgba(6,6,9,0) 76%)',
-          }}
-        />
-        <div
-          className="absolute -bottom-24 right-0 w-[440px] h-[320px] rounded-full opacity-38"
-          style={{
-            background:
-              'radial-gradient(circle, rgba(217,70,239,0.2) 0%, rgba(112,26,117,0.08) 52%, rgba(6,6,9,0) 78%)',
+              'radial-gradient(circle, rgba(168,85,247,0.16) 0%, rgba(8,8,10,0) 74%)',
           }}
         />
       </div>
 
       {/* Centered Account Modal */}
-      <div className="relative z-10 w-full max-w-[448px] my-auto rounded-2xl bg-[#0B0A14] border border-[rgba(217,70,239,0.26)] shadow-[0_28px_80px_rgba(3,2,8,0.9),0_0_40px_rgba(217,70,239,0.12)] overflow-hidden">
-        {/* Specular Top Hairline */}
+      <div className="relative z-10 w-full max-w-[440px] my-auto rounded-2xl eon-smoked-surface overflow-hidden">
+        {/* Hairline Top Rim */}
         <div
           aria-hidden="true"
-          className="h-[1.5px] w-full bg-gradient-to-r from-[#A855F7]/75 via-[#D946EF]/80 to-[#F472B6]/80"
+          className="h-[1px] w-full bg-gradient-to-r from-transparent via-[#A855F7]/65 to-transparent"
         />
 
         <div className="p-6 sm:p-7 space-y-5">
           {/* Brand Lockup */}
-          <div className="flex flex-col items-center text-center space-y-2.5">
+          <div className="flex flex-col items-center text-center space-y-3">
             <HelloEonLogo
               variant="modal"
               pulse={gateStage === 'hydrating' || gateStage === 'initializing'}
@@ -193,50 +186,50 @@ export const AuthPage: React.FC<AuthPageProps> = ({
 
             {gateStage === 'hydrating' && (
               <div className="space-y-1">
-                <h1 className="font-display text-xl font-semibold text-[#FFF5FC] text-balance">
+                <h1 className="font-display text-xl font-light tracking-[-0.02em] text-[#F4F4F6] text-balance">
                   Checking session
                 </h1>
-                <p className="text-xs sm:text-sm text-[#C7C3D8] leading-relaxed">
-                  Restoring your EON account before unlocking the universe.
+                <p className="text-xs sm:text-sm text-[#71717A] leading-relaxed">
+                  Restoring your AEON session before entering.
                 </p>
               </div>
             )}
 
             {gateStage === 'unauthenticated' && (
               <div className="space-y-1">
-                <h1 className="font-display text-xl sm:text-2xl font-semibold text-[#FFF5FC] text-balance">
-                  {mode === 'signup' ? 'Create your EON account' : 'Sign in to EON'}
+                <h1 className="font-display text-xl sm:text-2xl font-light tracking-[-0.02em] text-[#F4F4F6] text-balance">
+                  {mode === 'signup' ? 'Create your AEON account' : 'Sign in to AEON'}
                 </h1>
-                <p className="text-xs sm:text-sm text-[#C7C3D8] leading-relaxed">
+                <p className="text-xs sm:text-sm text-[#71717A] leading-relaxed">
                   {mode === 'signup'
-                    ? `Sync your voice profile, presets, chat threads, and workspace in ${destinationLabel}.`
-                    : `Continue to ${destinationLabel} with your saved preferences and chat history.`}
+                    ? `Sync your voice profile, living memory, and connectors in ${destinationLabel}.`
+                    : `Continue to ${destinationLabel} with your saved preferences and memory.`}
                 </p>
               </div>
             )}
 
             {gateStage === 'unverified' && (
               <div className="space-y-1">
-                <h1 className="font-display text-xl font-semibold text-[#FFF5FC] text-balance">
+                <h1 className="font-display text-xl font-light tracking-[-0.02em] text-[#F4F4F6] text-balance">
                   Verify your email to enter
                 </h1>
-                <p className="text-xs sm:text-sm text-[#C7C3D8] leading-relaxed">
-                  All studios and Live Voice remain locked until your email address is verified.
+                <p className="text-xs sm:text-sm text-[#71717A] leading-relaxed">
+                  Live Voice and Services remain locked until your email address is verified.
                 </p>
               </div>
             )}
 
             {gateStage === 'initializing' && (
               <div className="space-y-1">
-                <h1 className="font-display text-xl font-semibold text-[#FFF5FC] text-balance">
+                <h1 className="font-display text-xl font-light tracking-[-0.02em] text-[#F4F4F6] text-balance">
                   {initProgress.error
                     ? 'Session setup paused'
                     : `Welcome back, ${accountUser?.displayName || 'Explorer'}`}
                 </h1>
-                <p className="text-xs sm:text-sm text-[#C7C3D8] leading-relaxed">
+                <p className="text-xs sm:text-sm text-[#71717A] leading-relaxed">
                   {initProgress.error
-                    ? 'We could not finish initializing your EON cloud session.'
-                    : 'Syncing your EON profile and workspace...'}
+                    ? 'We could not finish initializing your AEON cloud session.'
+                    : 'Syncing your AEON profile and living memory...'}
                 </p>
               </div>
             )}
@@ -264,14 +257,14 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                 </p>
                 <p className="text-xs text-[#B8B0CE] leading-relaxed">
                   Open the verification link we sent to your inbox, then tap the button below to
-                  unlock EON and initialize your Firestore session.
+                  unlock AEON and initialize your session.
                 </p>
               </div>
 
               {verificationNote && (
                 <div
                   role="status"
-                  className="rounded-xl bg-[#D946EF]/14 border border-[#E879F9]/35 px-3.5 py-2.5 text-xs text-[#FCE7F3] leading-relaxed"
+                  className="rounded-xl bg-[#A855F7]/14 border border-[#A855F7]/35 px-3.5 py-2.5 text-xs text-[#F4F4F6] leading-relaxed"
                 >
                   {verificationNote}
                 </div>
@@ -299,7 +292,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                     <ShieldCheck className="w-4 h-4" />
                   )}
                   <span>
-                    {verificationBusy ? 'Checking Verification...' : "I've Verified — Unlock EON"}
+                    {verificationBusy ? 'Checking Verification...' : "I've Verified — Unlock AEON"}
                   </span>
                 </button>
 
@@ -444,17 +437,17 @@ export const AuthPage: React.FC<AuthPageProps> = ({
               <div
                 role="tablist"
                 aria-label="Account access mode"
-                className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#090910] border border-white/10"
+                className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#0B0C0E] border border-white/[0.08]"
               >
                 <button
                   type="button"
                   role="tab"
                   aria-selected={mode === 'login'}
                   onClick={() => onSwitchMode('login')}
-                  className={`min-h-[40px] rounded-lg text-xs sm:text-sm font-semibold transition-all whitespace-nowrap touch-manipulation ${
+                  className={`min-h-[40px] rounded-lg text-xs sm:text-sm font-medium transition-all whitespace-nowrap touch-manipulation ${
                     mode === 'login'
-                      ? 'bg-gradient-to-r from-[#A855F7]/30 to-[#EC4899]/30 text-[#FFF5FC] border border-[#F472B6]/45'
-                      : 'text-[#B8B0CE] hover:text-white border border-transparent'
+                      ? 'bg-[#A855F7]/22 text-[#F4F4F6] border border-[#A855F7]/45'
+                      : 'text-[#71717A] hover:text-[#F4F4F6] border border-transparent'
                   }`}
                 >
                   Sign In
@@ -464,10 +457,10 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                   role="tab"
                   aria-selected={mode === 'signup'}
                   onClick={() => onSwitchMode('signup')}
-                  className={`min-h-[40px] rounded-lg text-xs sm:text-sm font-semibold transition-all whitespace-nowrap touch-manipulation ${
+                  className={`min-h-[40px] rounded-lg text-xs sm:text-sm font-medium transition-all whitespace-nowrap touch-manipulation ${
                     mode === 'signup'
-                      ? 'bg-gradient-to-r from-[#A855F7]/30 to-[#EC4899]/30 text-[#FFF5FC] border border-[#F472B6]/45'
-                      : 'text-[#B8B0CE] hover:text-white border border-transparent'
+                      ? 'bg-[#A855F7]/22 text-[#F4F4F6] border border-[#A855F7]/45'
+                      : 'text-[#71717A] hover:text-[#F4F4F6] border border-transparent'
                   }`}
                 >
                   Create Account
@@ -548,9 +541,9 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                         maxLength={80}
                         value={displayName}
                         onChange={(e) => setDisplayName(e.target.value)}
-                        placeholder="How should EON address you?"
+                        placeholder="How should AEON address you?"
                         disabled={busy}
-                        className="w-full min-h-[44px] pl-10 pr-3.5 rounded-xl bg-[#090910] border border-white/12 text-sm text-[#F5F3FF] placeholder:text-[#78728F] focus:border-[#E879F9] focus:outline-none transition-colors"
+                        className="w-full min-h-[44px] pl-10 pr-3.5 rounded-xl bg-[#0B0C0E] border border-white/[0.08] text-sm text-[#F4F4F6] placeholder:text-[#71717A] focus:border-[#A855F7]/60 focus:outline-none transition-colors"
                       />
                     </div>
                   </div>
@@ -559,12 +552,12 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                 <div className="space-y-1.5">
                   <label
                     htmlFor="auth-email"
-                    className="block text-xs font-medium text-[#DECBE9]"
+                    className="block text-xs font-medium text-[#A1A1AA]"
                   >
                     Email Address
                   </label>
                   <div className="relative">
-                    <Mail className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#9B95B3]" />
+                    <Mail className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#71717A]" />
                     <input
                       id="auth-email"
                       type="email"
@@ -575,7 +568,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                       onChange={(e) => setEmail(e.target.value)}
                       placeholder="you@example.com"
                       disabled={busy}
-                      className="w-full min-h-[44px] pl-10 pr-3.5 rounded-xl bg-[#090910] border border-white/12 text-sm text-[#F5F3FF] placeholder:text-[#78728F] focus:border-[#E879F9] focus:outline-none transition-colors"
+                      className="w-full min-h-[44px] pl-10 pr-3.5 rounded-xl bg-[#0B0C0E] border border-white/[0.08] text-sm text-[#F4F4F6] placeholder:text-[#71717A] focus:border-[#A855F7]/60 focus:outline-none transition-colors"
                     />
                   </div>
                 </div>
@@ -583,12 +576,12 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                 <div className="space-y-1.5">
                   <label
                     htmlFor="auth-password"
-                    className="block text-xs font-medium text-[#DECBE9]"
+                    className="block text-xs font-medium text-[#A1A1AA]"
                   >
                     Password
                   </label>
                   <div className="relative">
-                    <Lock className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#9B95B3]" />
+                    <Lock className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#71717A]" />
                     <input
                       id="auth-password"
                       type={showPassword ? 'text' : 'password'}
@@ -600,13 +593,13 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                         mode === 'signup' ? 'At least 6 characters' : 'Enter your password'
                       }
                       disabled={busy}
-                      className="w-full min-h-[44px] pl-10 pr-11 rounded-xl bg-[#090910] border border-white/12 text-sm text-[#F5F3FF] placeholder:text-[#78728F] focus:border-[#E879F9] focus:outline-none transition-colors"
+                      className="w-full min-h-[44px] pl-10 pr-11 rounded-xl bg-[#0B0C0E] border border-white/[0.08] text-sm text-[#F4F4F6] placeholder:text-[#71717A] focus:border-[#A855F7]/60 focus:outline-none transition-colors"
                     />
                     <button
                       type="button"
                       onClick={() => setShowPassword((v) => !v)}
                       aria-label={showPassword ? 'Hide password' : 'Show password'}
-                      className="absolute right-2 top-1/2 -translate-y-1/2 h-9 w-9 rounded-lg flex items-center justify-center text-[#9B95B3] hover:text-[#F5F3FF] transition-colors touch-manipulation"
+                      className="absolute right-2 top-1/2 -translate-y-1/2 h-9 w-9 rounded-lg flex items-center justify-center text-[#71717A] hover:text-[#F4F4F6] transition-colors touch-manipulation"
                     >
                       {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                     </button>
@@ -626,7 +619,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                   ) : (
                     <>
                       <Sparkles className="w-4 h-4" />
-                      <span>{mode === 'signup' ? 'Create EON Account' : 'Unlock EON'}</span>
+                      <span>{mode === 'signup' ? 'Create AEON Account' : 'Unlock AEON'}</span>
                     </>
                   )}
                 </button>

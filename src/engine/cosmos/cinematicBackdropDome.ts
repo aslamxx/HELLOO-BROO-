@@ -1,38 +1,36 @@
 import * as THREE from 'three';
 import type { BackdropSceneId, EonVisualMode } from '../../types/eon';
-import cosmosNebulaUrl from '../../assets/images/cosmos_deep_nebula_cinema_1795882057437.jpg';
-import auroraObsidianUrl from '../../assets/images/aurora_obsidian_mirror_cinema_1795882058314.jpg';
 
 const MODE_BACKDROP_PALETTES: Record<
   EonVisualMode,
   { primary: string; secondary: string; warm: string }
 > = {
-  ai_intelligence: { primary: '#0e3c5c', secondary: '#311a5e', warm: '#8b4e38' },
-  scientific: { primary: '#0b4452', secondary: '#143354', warm: '#2f6d78' },
-  cosmic: { primary: '#132a5c', secondary: '#4c1659', warm: '#9e476e' },
-  financial: { primary: '#0c3b46', secondary: '#252152', warm: '#4c7a34' },
-  architectural: { primary: '#14364a', secondary: '#242b47', warm: '#9c6844' },
+  ai_intelligence: { primary: '#2563eb', secondary: '#7c3aed', warm: '#38bdf8' },
+  scientific: { primary: '#0e7490', secondary: '#312e81', warm: '#38bdf8' },
+  cosmic: { primary: '#3b2894', secondary: '#8b5cf6', warm: '#38bdf8' },
+  financial: { primary: '#0f5c6e', secondary: '#3b2478', warm: '#38bdf8' },
+  architectural: { primary: '#1e4e6e', secondary: '#4c2685', warm: '#60a5fa' },
 };
 
 const BACKDROP_VERTEX_SHADER = /* glsl */ `
   varying vec3 vWorldDir;
-  varying vec2 vUv;
 
   void main() {
-    vUv = uv;
     vec4 worldPos = modelMatrix * vec4(position, 1.0);
     vWorldDir = normalize(worldPos.xyz);
     gl_Position = projectionMatrix * viewMatrix * worldPos;
   }
 `;
 
+/**
+ * 100% Seamless 360° x 180° Volumetric Cosmic Dome Fragment Shader.
+ * Evaluated strictly from the 3D unit direction vector (vWorldDir) —
+ * zero 2D rectangular image projection, zero atan()/UV wrap seam,
+ * zero polar pinching/blur, and zero visible picture edges anywhere on the sphere.
+ */
 const BACKDROP_FRAGMENT_SHADER = /* glsl */ `
   precision highp float;
 
-  uniform sampler2D uPhotoNebula;
-  uniform sampler2D uPhotoAurora;
-  uniform float uPhotoNebulaLoaded;
-  uniform float uPhotoAuroraLoaded;
   uniform float uNebulaWeight;
   uniform float uAuroraWeight;
   uniform float uTime;
@@ -45,7 +43,6 @@ const BACKDROP_FRAGMENT_SHADER = /* glsl */ `
   uniform vec3 uAccent;
 
   varying vec3 vWorldDir;
-  varying vec2 vUv;
 
   float hash31(vec3 p) {
     p = fract(p * 0.1031);
@@ -53,10 +50,17 @@ const BACKDROP_FRAGMENT_SHADER = /* glsl */ `
     return fract((p.x + p.y) * p.z);
   }
 
+  vec3 hash33(vec3 p) {
+    p = fract(p * vec3(0.1031, 0.1030, 0.0973));
+    p += dot(p, p.yxz + 33.33);
+    return fract((p.xxy + p.yxx) * p.zyx);
+  }
+
+  // Smooth C2 quintic 3D value noise (isotropic, seamless across all 3D directions)
   float noise3(vec3 p) {
     vec3 i = floor(p);
     vec3 f = fract(p);
-    f = f * f * (3.0 - 2.0 * f);
+    vec3 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
 
     float n000 = hash31(i + vec3(0.0, 0.0, 0.0));
     float n100 = hash31(i + vec3(1.0, 0.0, 0.0));
@@ -67,158 +71,216 @@ const BACKDROP_FRAGMENT_SHADER = /* glsl */ `
     float n011 = hash31(i + vec3(0.0, 1.0, 1.0));
     float n111 = hash31(i + vec3(1.0, 1.0, 1.0));
 
-    float nx00 = mix(n000, n100, f.x);
-    float nx10 = mix(n010, n110, f.x);
-    float nx01 = mix(n001, n101, f.x);
-    float nx11 = mix(n011, n111, f.x);
+    float nx00 = mix(n000, n100, u.x);
+    float nx10 = mix(n010, n110, u.x);
+    float nx01 = mix(n001, n101, u.x);
+    float nx11 = mix(n011, n111, u.x);
 
-    float nxy0 = mix(nx00, nx10, f.y);
-    float nxy1 = mix(nx01, nx11, f.y);
+    float nxy0 = mix(nx00, nx10, u.y);
+    float nxy1 = mix(nx01, nx11, u.y);
 
-    return mix(nxy0, nxy1, f.z);
+    return mix(nxy0, nxy1, u.z);
   }
 
-  float fbmFast(vec3 p) {
-    float val = 0.56 * noise3(p);
-    val += 0.28 * noise3(p * 2.04 + vec3(1.7, -1.2, 0.9));
-    return val;
-  }
-
-  float fbm(vec3 p) {
+  float fbm3(vec3 p) {
+    mat3 rot = mat3(
+       0.00,  0.80,  0.60,
+      -0.80,  0.36, -0.48,
+      -0.60, -0.48,  0.64
+    );
     float val = 0.0;
     float amp = 0.52;
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 3; i++) {
       val += amp * noise3(p);
-      p = p * 2.04 + vec3(1.7, -1.2, 0.9);
+      p = rot * p * 2.02 + vec3(1.37, -0.91, 0.64);
       amp *= 0.5;
     }
     return val;
   }
 
-  // Seamless mirrored panoramic UV with continuous cinematic camera drift
-  vec2 computeCinemaPhotoUv(vec3 dir, float driftTime) {
-    float az = atan(dir.x, -dir.z); // 0 directly behind EON (-Z)
-    float uRaw = az / 3.14159265 * 0.5 + 0.5 + driftTime * 0.012;
-    // Mirror-wrap horizontally so there is zero hard seam anywhere in 360°
-    float uMirrored = abs(fract(uRaw * 0.5) * 2.0 - 1.0);
-    // Gentle cinema vertical breathing & elevation framing
-    float elev = asin(clamp(dir.y, -1.0, 1.0)) / 1.5707963;
-    float v = clamp(elev * 0.72 + 0.44 + sin(driftTime * 0.22) * 0.014, 0.03, 0.97);
-    return vec2(uMirrored, v);
+  float fbm5(vec3 p) {
+    mat3 rot = mat3(
+       0.00,  0.80,  0.60,
+      -0.80,  0.36, -0.48,
+      -0.60, -0.48,  0.64
+    );
+    float val = 0.0;
+    float amp = 0.50;
+    for (int i = 0; i < 5; i++) {
+      val += amp * noise3(p);
+      p = rot * p * 2.03 + vec3(1.37, -0.91, 0.64);
+      amp *= 0.5;
+    }
+    return val;
+  }
+
+  // Smooth continuous 3D rotation around Y so the entire cosmos drifts with zero wrap discontinuity
+  vec3 rotateY(vec3 v, float angle) {
+    float c = cos(angle);
+    float s = sin(angle);
+    return vec3(c * v.x + s * v.z, v.y, -s * v.x + c * v.z);
+  }
+
+  // Crisp, circular, anti-aliased 3D cellular pinpoint stars (zero voxel squares, zero polar distortion)
+  vec3 sampleStarLayer(vec3 dir, float scale, float threshold, float time) {
+    vec3 sp = dir * scale;
+    vec3 cell = floor(sp);
+    vec3 local = fract(sp) - 0.5;
+
+    vec3 rnd = hash33(cell);
+    float presence = step(threshold, rnd.x);
+    if (presence < 0.5) return vec3(0.0);
+
+    vec3 jitter = (rnd - 0.5) * 0.44;
+    float dist = length(local - jitter);
+
+    // Tight pinpoint Gaussian falloff so every star stays razor-sharp and never clips cell boundaries
+    float core = exp(-dist * dist * 185.0);
+    float softGlow = exp(-dist * dist * 76.0) * 0.24;
+    float twinkle = 0.72 + 0.28 * sin(time * (1.2 + rnd.y * 2.6) + rnd.z * 62.8318);
+
+    // Realistic stellar color temperature (crisp alabaster, cool ice-blue, soft lavender-white)
+    vec3 tint = mix(
+      vec3(0.76, 0.90, 1.00),
+      mix(vec3(0.96, 0.96, 0.99), vec3(0.84, 0.74, 1.00), rnd.y),
+      rnd.z
+    );
+    float brightness = (0.45 + 0.55 * fract(rnd.x * 17.3)) * twinkle;
+    return tint * (core + softGlow) * brightness;
   }
 
   void main() {
     vec3 dir = normalize(vWorldDir);
     float speed = mix(1.0, 0.12, uReducedMotion);
-    float t = uTime * 0.095 * speed;
+    float t = uTime * 0.042 * speed;
 
-    // 1) Volumetric FBM living motion-picture aurora & nebula atmosphere
-    vec3 p = dir * 2.55;
+    // Gentle continuous 3D sky rotation (mathematically periodic & seamless everywhere)
+    vec3 skyDir = rotateY(dir, t * 0.28);
+
+    // Matte obsidian (#08080A) base that matches scene.background seamlessly across all 360°
+    vec3 baseObsidian = vec3(0.0314, 0.0314, 0.0392);
+    vec3 zenithObsidian = vec3(0.0235, 0.0255, 0.0385);
+    vec3 col = mix(baseObsidian, zenithObsidian, smoothstep(-0.35, 0.85, dir.y));
+
+    // -------------------------------------------------------------------------
+    // 1. 3D Domain-Warped Volumetric Cosmic Nebula & Milky Way Band (Zero Seams)
+    // -------------------------------------------------------------------------
+    vec3 galacticAxis = normalize(vec3(0.32, 0.84, 0.43));
+    float planeDist = abs(dot(skyDir, galacticAxis));
+    float galacticBand = exp(-planeDist * planeDist * 5.2);
+    float broadHalo = exp(-planeDist * planeDist * 1.45);
+
+    vec3 p = skyDir * 2.35;
     vec3 warp;
-    float cloudA;
-    float cloudB;
+    float nebPrimary;
+    float nebSecondary;
+    float dustRift;
+
     if (uFastQuality > 0.5) {
-      float w1 = fbmFast(p + vec3(t * 0.65, -t * 0.35, t * 0.25));
-      warp = vec3(w1, fract(w1 * 1.7 + 0.25), 1.0 - w1);
-      cloudA = fbmFast(p * 1.15 + warp * 1.15 + vec3(t * 0.45, 0.0, -t * 0.3));
-      cloudB = fbmFast(p * 1.75 - warp * 0.95 + vec3(-t * 0.35, t * 0.28, t * 0.4));
+      float wA = fbm3(p + vec3(t * 0.32, -t * 0.18, t * 0.22));
+      float wB = fbm3(p * 1.35 + vec3(-t * 0.24, t * 0.28, -t * 0.16) + 3.7);
+      warp = vec3(wA - 0.5, wB - 0.5, (wA - wB) * 0.7);
+      nebPrimary = fbm3(p * 1.25 + warp * 1.35 + vec3(t * 0.22, 0.0, -t * 0.18));
+      nebSecondary = fbm3(p * 2.15 - warp * 1.15 + vec3(-t * 0.18, t * 0.14, t * 0.2));
+      dustRift = fbm3(p * 3.1 + warp * 1.1 + vec3(5.2, -2.4, 1.9));
     } else {
       warp = vec3(
-        fbm(p + vec3(t * 0.7, -t * 0.4, t * 0.3)),
-        fbm(p + vec3(-t * 0.5, t * 0.6, -t * 0.25) + 4.2),
-        fbm(p + vec3(t * 0.35, t * 0.25, -t * 0.55) + 8.7)
-      );
-      cloudA = fbm(p * 1.15 + warp * 1.65 + vec3(t * 0.55, 0.0, -t * 0.35));
-      cloudB = fbm(p * 1.9 - warp * 1.35 + vec3(-t * 0.4, t * 0.35, t * 0.5));
+        fbm3(p + vec3(t * 0.35, -t * 0.2, t * 0.22)),
+        fbm3(p + vec3(-t * 0.25, t * 0.3, -t * 0.18) + 4.1),
+        fbm3(p + vec3(t * 0.18, t * 0.15, -t * 0.3) + 8.3)
+      ) - 0.5;
+      nebPrimary = fbm5(p * 1.18 + warp * 1.65 + vec3(t * 0.22, 0.0, -t * 0.16));
+      nebSecondary = fbm5(p * 2.1 - warp * 1.35 + vec3(-t * 0.18, t * 0.16, t * 0.22));
+      dustRift = fbm3(p * 3.35 + warp * 1.25 + vec3(5.2, -2.4, 1.9));
     }
 
-    float horizonBand = exp(-pow((dir.y - 0.14) * 2.8, 2.0));
-    float ribbonWave = sin(dir.x * 5.2 + dir.z * 3.8 + warp.x * 5.6 - t * 3.2) * 0.5 + 0.5;
-    float silkCurtain = pow(ribbonWave, 3.0) * horizonBand * (0.45 + cloudA * 0.65);
+    float violetCloud = smoothstep(0.32, 0.84, nebPrimary) * (0.34 + broadHalo * 0.72);
+    float cyanWisp = smoothstep(0.42, 0.88, nebSecondary) * (0.24 + galacticBand * 0.88);
+    float coreFilaments = pow(smoothstep(0.46, 0.86, nebPrimary * 0.55 + nebSecondary * 0.45), 1.6) * galacticBand;
+    // Organic dark cosmic dust lanes carving velvety contrast inside the bright galactic band
+    float dustCarve = smoothstep(0.42, 0.78, dustRift) * galacticBand * 0.55;
 
-    vec3 deepObsidian = vec3(0.012, 0.016, 0.032);
-    vec3 zenithDark = vec3(0.008, 0.011, 0.024);
-    vec3 volumetricCol = mix(deepObsidian, zenithDark, clamp(dir.y * 0.7 + 0.3, 0.0, 1.0));
-    volumetricCol += uColorPrimary * smoothstep(0.32, 0.82, cloudA) * 0.52;
-    volumetricCol += uColorSecondary * smoothstep(0.38, 0.86, cloudB) * 0.46;
-    volumetricCol += mix(uColorPrimary, uAccent, 0.45) * silkCurtain * (0.38 + uEnergy * 0.22);
+    vec3 deepViolet = mix(vec3(0.24, 0.11, 0.48), uColorSecondary, 0.42);
+    vec3 softAmethyst = vec3(0.545, 0.361, 0.965); // #8B5CF6
+    vec3 softCyan = mix(vec3(0.220, 0.741, 0.973), uColorWarm, 0.35); // #38BDF8
+    vec3 deepCobalt = mix(vec3(0.06, 0.14, 0.34), uColorPrimary, 0.35);
 
-    // 2) High-resolution real photographic panoramas with living cinema optical drift & shimmer
-    vec2 photoUv = computeCinemaPhotoUv(dir, uTime * speed);
-    // Subtle fluid atmospheric distortion so the real photography breathes like a living cinema shot
-    vec2 motionUv = photoUv + vec2(warp.x - 0.5, warp.y - 0.5) * 0.012 * speed;
-    vec3 nebPhoto = texture2D(uPhotoNebula, clamp(motionUv, 0.01, 0.99)).rgb * uPhotoNebulaLoaded;
-    vec3 aurPhoto = texture2D(uPhotoAurora, clamp(motionUv, 0.01, 0.99)).rgb * uPhotoAuroraLoaded;
+    vec3 cosmosLayer = vec3(0.0);
+    cosmosLayer += deepCobalt * violetCloud * 0.34;
+    cosmosLayer += deepViolet * violetCloud * 0.42;
+    cosmosLayer += softAmethyst * coreFilaments * (0.28 + uEnergy * 0.10);
+    cosmosLayer += softCyan * cyanWisp * (0.20 + uEnergy * 0.08);
+    cosmosLayer *= (1.0 - dustCarve);
 
-    // Rich cinema grading on the real photographs so EON pops cleanly in the foreground
-    nebPhoto = pow(max(nebPhoto, vec3(0.0)), vec3(1.12)) * 0.78;
-    aurPhoto = pow(max(aurPhoto, vec3(0.0)), vec3(1.1)) * 0.72;
+    // -------------------------------------------------------------------------
+    // 2. Seamless 3D Volumetric Silk Aurora Curtains (aurora_obsidian mode)
+    // -------------------------------------------------------------------------
+    float horizonBelt = exp(-pow((dir.y - 0.16) * 2.7, 2.0));
+    float ribbonA = sin(skyDir.x * 5.6 + skyDir.z * 4.2 + warp.x * 6.4 - t * 4.5) * 0.5 + 0.5;
+    float ribbonB = sin(skyDir.x * 3.8 - skyDir.z * 6.1 + warp.y * 5.8 + t * 3.6) * 0.5 + 0.5;
+    float curtain = (pow(ribbonA, 3.2) * 0.65 + pow(ribbonB, 3.8) * 0.45) * horizonBelt * (0.5 + nebPrimary * 0.65);
 
-    float photoStrength = clamp(uNebulaWeight + uAuroraWeight, 0.0, 1.0);
-    vec3 blendedPhoto = nebPhoto * uNebulaWeight + aurPhoto * uAuroraWeight;
+    vec3 auroraLayer = vec3(0.0);
+    auroraLayer += mix(softCyan, softAmethyst, 0.38) * curtain * (0.48 + uEnergy * 0.22);
+    auroraLayer += mix(deepViolet, uAccent, 0.32) * violetCloud * 0.26;
 
-    // Blend living volumetric aurora motion over the real photographic cinema canvas
-    vec3 col = mix(volumetricCol, blendedPhoto + volumetricCol * 0.36, photoStrength);
+    // -------------------------------------------------------------------------
+    // 3. Quiet Luxury Void Veil (volumetric_void mode)
+    // -------------------------------------------------------------------------
+    vec3 voidLayer = deepViolet * violetCloud * 0.11 + softCyan * cyanWisp * 0.06;
 
-    // Subtle shimmering silk aurora & voice-reactive atmospheric pulse over the backdrop
-    col += mix(uColorWarm, uAccent, 0.5) * silkCurtain * (0.20 + uEnergy * 0.26);
+    float nebW = clamp(uNebulaWeight, 0.0, 1.0);
+    float aurW = clamp(uAuroraWeight, 0.0, 1.0);
+    float voidW = clamp(1.0 - nebW - aurW, 0.0, 1.0);
 
-    // Soft atmospheric nebula back-glow centered behind EON (-Z) to visually unify avatar, filaments, and sky
-    float centerAlign = max(0.0, dot(normalize(vec3(dir.x, (dir.y - 0.12) * 1.15, dir.z)), vec3(0.0, 0.0, -1.0)));
-    float focalGlow = pow(centerAlign, 4.2) * (0.24 + uEnergy * 0.16);
-    col += mix(uColorPrimary, uAccent, 0.35) * focalGlow;
-    col += uColorWarm * pow(centerAlign, 9.0) * (0.14 + uEnergy * 0.10);
+    col += cosmosLayer * nebW + auroraLayer * aurW + voidLayer * voidW;
 
-    // Pinpoint optical cinema star twinkle (brightest stars softly catch HDR bloom)
-    vec3 starCell = floor(dir * 150.0);
-    float starRnd = hash31(starCell);
-    float starPoint = smoothstep(0.992, 0.9995, starRnd);
-    float twinkle = 0.55 + 0.45 * sin(uTime * (1.8 + starRnd * 3.5) + starRnd * 62.0);
-    vec3 starTint = mix(vec3(0.68, 0.9, 1.0), vec3(1.0, 0.86, 0.76), fract(starRnd * 19.3));
-    col += starTint * starPoint * twinkle * 0.78 * smoothstep(-0.1, 0.25, dir.y);
+    // Gentle continuous deep-space atmospheric glow behind the central stage (-Z)
+    float stageAlign = max(0.0, dot(normalize(vec3(dir.x, (dir.y - 0.08) * 1.15, dir.z)), vec3(0.0, 0.0, -1.0)));
+    col += mix(softAmethyst, softCyan, 0.32) * pow(stageAlign, 4.5) * (0.075 + uEnergy * 0.055);
 
-    // Smooth atmospheric mist into the dark obsidian mirror floor horizon (zero harsh seam)
-    float lowerFade = smoothstep(-0.32, 0.12, dir.y);
-    vec3 floorHorizonMist = vec3(0.018, 0.024, 0.048);
-    col = mix(floorHorizonMist, col, mix(0.32, 1.0, lowerFade));
+    // -------------------------------------------------------------------------
+    // 4. Crisp Multi-Depth 3D Spherical Pinpoint Stars (Zero Blur, Zero Seams)
+    // -------------------------------------------------------------------------
+    float starFade = smoothstep(-0.32, 0.10, dir.y);
+    vec3 stars = sampleStarLayer(skyDir, 86.0, 0.915, uTime * speed) * 0.82;
+    stars += sampleStarLayer(rotateY(skyDir, 1.17), 148.0, 0.945, uTime * speed + 9.4) * 0.58;
+    // Slightly denser faint star dust concentrated smoothly along the galactic band
+    stars += sampleStarLayer(rotateY(skyDir, 2.31), 210.0, 0.935 - galacticBand * 0.055, uTime * speed + 21.0) * (0.28 + galacticBand * 0.38);
+    col += stars * mix(0.28, 1.0, starFade) * (0.55 + 0.45 * (nebW + aurW));
 
-    // Keep nebula velvety rich while letting pinpoint stars and focal highlights breathe softly
-    col = min(col, vec3(0.76));
+    // Smooth continuous obsidian transition in the lower hemisphere (zero hard horizon line)
+    float lowerSoft = smoothstep(-0.62, 0.04, dir.y);
+    col = mix(baseObsidian, col, mix(0.22, 1.0, lowerSoft));
+
+    // Preserve velvety quiet-luxury dynamic range so foreground avatar & typography stay crisp
+    col = min(col, vec3(0.68));
 
     gl_FragColor = vec4(col, 1.0);
   }
 `;
 
 /**
- * 360° Living Cinematic Photo + Volumetric Motion Backdrop Dome.
- * Combines real generated cosmic/aurora photography with continuous cinema drift,
- * atmospheric parallax breathing, and volumetric aurora ribbons — lazy-loading
- * inactive scenes to keep mobile startup memory and GPU cost lean.
+ * 360° Seamless Volumetric Cosmic & Aurora Backdrop Dome.
+ * Rendered purely from 3D unit direction vectors (no flat photo UV wrapping),
+ * guaranteeing continuous cosmic skies in every direction with zero seams,
+ * zero picture cutoffs, and zero polar blur.
  */
 export class CinematicBackdropDome {
   readonly mesh: THREE.Mesh;
   private material: THREE.ShaderMaterial;
   private geometry: THREE.SphereGeometry;
-  private disposables: Array<{ dispose: () => void }> = [];
-  private textureLoader = new THREE.TextureLoader();
-  private nebulaRequested = false;
-  private auroraRequested = false;
-  private disposed = false;
 
-  private targetPrimary = new THREE.Color('#0e3c5c');
-  private targetSecondary = new THREE.Color('#311a5e');
-  private targetWarm = new THREE.Color('#8b4e38');
-  private targetAccent = new THREE.Color('#22d3ee');
+  private targetPrimary = new THREE.Color('#2563eb');
+  private targetSecondary = new THREE.Color('#7c3aed');
+  private targetWarm = new THREE.Color('#38bdf8');
+  private targetAccent = new THREE.Color('#a855f7');
 
   private targetNebulaWeight = 1;
   private targetAuroraWeight = 0;
 
   constructor(lightweightMode = false) {
-    const emptyTex = new THREE.DataTexture(new Uint8Array([8, 10, 18, 255]), 1, 1, THREE.RGBAFormat);
-    emptyTex.needsUpdate = true;
-    this.disposables.push(emptyTex);
-
-    this.geometry = new THREE.SphereGeometry(56, lightweightMode ? 32 : 56, lightweightMode ? 22 : 36);
+    this.geometry = new THREE.SphereGeometry(58, lightweightMode ? 32 : 48, lightweightMode ? 22 : 32);
     this.material = new THREE.ShaderMaterial({
       vertexShader: BACKDROP_VERTEX_SHADER,
       fragmentShader: BACKDROP_FRAGMENT_SHADER,
@@ -226,10 +288,6 @@ export class CinematicBackdropDome {
       depthWrite: false,
       fog: false,
       uniforms: {
-        uPhotoNebula: { value: emptyTex },
-        uPhotoAurora: { value: emptyTex },
-        uPhotoNebulaLoaded: { value: 0 },
-        uPhotoAuroraLoaded: { value: 0 },
         uNebulaWeight: { value: 1 },
         uAuroraWeight: { value: 0 },
         uTime: { value: 0 },
@@ -247,44 +305,7 @@ export class CinematicBackdropDome {
     this.mesh.renderOrder = -10;
   }
 
-  private ensureSceneTexture(sceneId: BackdropSceneId) {
-    if (sceneId === 'cosmos_nebula' && !this.nebulaRequested) {
-      this.nebulaRequested = true;
-      this.textureLoader.load(cosmosNebulaUrl, (tex) => {
-        if (this.disposed) {
-          tex.dispose();
-          return;
-        }
-        tex.colorSpace = THREE.SRGBColorSpace;
-        tex.wrapS = THREE.MirroredRepeatWrapping;
-        tex.wrapT = THREE.ClampToEdgeWrapping;
-        tex.minFilter = THREE.LinearMipmapLinearFilter;
-        tex.magFilter = THREE.LinearFilter;
-        this.disposables.push(tex);
-        this.material.uniforms.uPhotoNebula.value = tex;
-        this.material.uniforms.uPhotoNebulaLoaded.value = 1;
-      });
-    } else if (sceneId === 'aurora_obsidian' && !this.auroraRequested) {
-      this.auroraRequested = true;
-      this.textureLoader.load(auroraObsidianUrl, (tex) => {
-        if (this.disposed) {
-          tex.dispose();
-          return;
-        }
-        tex.colorSpace = THREE.SRGBColorSpace;
-        tex.wrapS = THREE.MirroredRepeatWrapping;
-        tex.wrapT = THREE.ClampToEdgeWrapping;
-        tex.minFilter = THREE.LinearMipmapLinearFilter;
-        tex.magFilter = THREE.LinearFilter;
-        this.disposables.push(tex);
-        this.material.uniforms.uPhotoAurora.value = tex;
-        this.material.uniforms.uPhotoAuroraLoaded.value = 1;
-      });
-    }
-  }
-
   setBackdropScene(sceneId: BackdropSceneId) {
-    this.ensureSceneTexture(sceneId);
     if (sceneId === 'cosmos_nebula') {
       this.targetNebulaWeight = 1;
       this.targetAuroraWeight = 0;
@@ -314,7 +335,7 @@ export class CinematicBackdropDome {
     u.uNebulaWeight.value += (this.targetNebulaWeight - u.uNebulaWeight.value) * blendSpeed;
     u.uAuroraWeight.value += (this.targetAuroraWeight - u.uAuroraWeight.value) * blendSpeed;
 
-    this.targetAccent.set(accentHex || '#22d3ee');
+    this.targetAccent.set(accentHex || '#a855f7');
     const lerpAmt = Math.min(1, dt * 2.2);
     (u.uColorPrimary.value as THREE.Color).lerp(this.targetPrimary, lerpAmt);
     (u.uColorSecondary.value as THREE.Color).lerp(this.targetSecondary, lerpAmt);
@@ -323,8 +344,6 @@ export class CinematicBackdropDome {
   }
 
   dispose() {
-    this.disposed = true;
-    this.disposables.forEach((d) => d.dispose());
     this.geometry.dispose();
     this.material.dispose();
   }

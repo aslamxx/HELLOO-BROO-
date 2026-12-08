@@ -31,13 +31,13 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
       <button
         type="button"
         onClick={() => void handleClick()}
-        aria-label="Install EON App"
-        title="Install EON"
+        aria-label="Install AEON App"
+        title="Install AEON"
         className={`h-7 sm:h-8 ${
           compact ? 'px-2' : 'px-2.5'
-        } rounded-lg uai-watercolor-chip text-[#FFF5FC] uai-text-shadow flex items-center justify-center gap-1.5 text-[11px] font-medium transition-all shrink-0 whitespace-nowrap touch-manipulation ${className}`}
+        } rounded-full uai-watercolor-chip text-[#F4F4F6] flex items-center justify-center gap-1.5 text-[11px] font-medium transition-all shrink-0 whitespace-nowrap touch-manipulation ${className}`}
       >
-        <Download className="w-3.5 h-3.5 text-[#F472B6] drop-shadow-[0_1px_6px_rgba(244,114,182,0.55)]" />
+        <Download className="w-3.5 h-3.5 text-[#A855F7]" />
         <span className={compact ? 'hidden sm:inline' : ''}>Install</span>
       </button>
 
@@ -45,7 +45,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
         <div
           role="dialog"
           aria-modal="true"
-          aria-label="Install EON on iOS"
+          aria-label="Install AEON on iOS"
           className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-4 bg-black/75"
           onClick={() => setShowIOSGuide(false)}
         >
@@ -55,14 +55,14 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
           >
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-xl bg-[#D946EF]/15 border border-[#F472B6]/35 flex items-center justify-center shrink-0">
-                  <Smartphone className="w-4 h-4 text-[#F472B6]" />
+                <div className="w-9 h-9 rounded-xl bg-[#A855F7]/15 border border-[#A855F7]/35 flex items-center justify-center shrink-0">
+                  <Smartphone className="w-4 h-4 text-[#A855F7]" />
                 </div>
                 <div>
-                  <h3 className="font-display text-sm font-semibold text-[#FFF5FC]">
-                    Install EON
+                  <h3 className="font-display text-sm font-medium text-[#F4F4F6]">
+                    Install AEON
                   </h3>
-                  <p className="text-xs text-[#C7C3D8]">Full-screen Home Screen app</p>
+                  <p className="text-xs text-[#71717A]">Full-screen Home Screen app</p>
                 </div>
               </div>
               <button

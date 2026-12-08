@@ -1,15 +1,20 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Bell,
+  Box,
   Database,
   Ear,
+  Link2,
   Mic,
+  RotateCcw,
   Sparkles,
+  Upload,
   User,
   Volume2,
   X,
 } from 'lucide-react';
 import type {
+  AvatarMorphSyncInfo,
   ConversationToneMode,
   EonSettings,
   EonVoiceName,
@@ -25,9 +30,17 @@ interface SettingsModalProps {
   open: boolean;
   settings: EonSettings;
   isTestingVoice: boolean;
+  customGlbName?: string | null;
+  customGlbUrl?: string | null;
+  defaultModelFilename?: string | null;
+  glbError?: string | null;
+  avatarMorphInfo?: AvatarMorphSyncInfo | null;
   onClose: () => void;
   onUpdateSettings: (patch: Partial<EonSettings>) => void;
   onTestVoice: (voiceName: EonVoiceName, greetingStyle?: WelcomeGreetingStyle) => void;
+  onUploadGlb?: (files: FileList) => void;
+  onLoadGlbUrl?: (url: string) => void;
+  onResetGlb?: () => void;
   onOpenDataHistory?: () => void;
 }
 
@@ -50,18 +63,32 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   open,
   settings,
   isTestingVoice,
+  customGlbName,
+  customGlbUrl,
+  defaultModelFilename,
+  glbError,
+  avatarMorphInfo,
   onClose,
   onUpdateSettings,
   onTestVoice,
+  onUploadGlb,
+  onLoadGlbUrl,
+  onResetGlb,
   onOpenDataHistory,
 }) => {
   const [micDevices, setMicDevices] = useState<MediaDeviceInfo[]>([]);
   const [handleDraft, setHandleDraft] = useState(settings.userHandle);
+  const [glbUrlDraft, setGlbUrlDraft] = useState(customGlbUrl ?? '');
   const [notifPerm, setNotifPerm] = useState(getNotificationPermission());
+  const glbFileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     setHandleDraft(settings.userHandle);
   }, [settings.userHandle]);
+
+  useEffect(() => {
+    setGlbUrlDraft(customGlbUrl ?? '');
+  }, [customGlbUrl]);
 
   useEffect(() => {
     if (!open) return;
@@ -100,6 +127,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     if (cleaned !== settings.userHandle) {
       onUpdateSettings({ userHandle: cleaned });
     }
+  };
+
+  const commitGlbUrl = () => {
+    const trimmed = glbUrlDraft.trim();
+    if (!trimmed || !onLoadGlbUrl) return;
+    onLoadGlbUrl(trimmed);
   };
 
   return (
@@ -284,7 +317,97 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           </section>
 
-          {/* 3. Profile & Alerts */}
+          {/* 3. 3D Character Avatar (.glb Upload & URL Hook) */}
+          {(onUploadGlb || onLoadGlbUrl) && (
+            <section className="tab-scroll-item space-y-3 border-t border-white/[0.08] pt-6">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.16em] text-[#A1A1AA]">
+                  <Box className="h-3.5 w-3.5 text-[#A855F7]" />
+                  3D Character Avatar (.GLB)
+                </h3>
+                {customGlbName && onResetGlb && (
+                  <button
+                    type="button"
+                    onClick={onResetGlb}
+                    className="h-7 px-2.5 rounded-lg border border-white/[0.08] bg-[#0B0C0E] hover:border-white/[0.18] text-[11px] text-[#A1A1AA] hover:text-[#F4F4F6] inline-flex items-center gap-1 transition-colors"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    Reset
+                  </button>
+                )}
+              </div>
+
+              <div className="flex items-center justify-between gap-2 rounded-xl border border-white/[0.08] bg-[#0B0C0E] px-3.5 py-2.5 text-xs">
+                <span className="text-[#F4F4F6] truncate">
+                  {customGlbName || defaultModelFilename || 'Stylized Holographic Bust'}
+                </span>
+                {avatarMorphInfo && avatarMorphInfo.boundMouthMorphCount > 0 && (
+                  <span className="font-mono text-[10px] text-[#C084FC] shrink-0">
+                    {avatarMorphInfo.boundMouthMorphCount} lip-sync morphs
+                  </span>
+                )}
+              </div>
+
+              {onUploadGlb && (
+                <div className="flex items-center gap-2">
+                  <input
+                    ref={glbFileInputRef}
+                    type="file"
+                    multiple
+                    accept=".glb,.gltf,.bin,.png,.jpg,.jpeg,.webp"
+                    className="hidden"
+                    onChange={(e) => {
+                      const files = e.target.files;
+                      if (files && files.length > 0) onUploadGlb(files);
+                      e.target.value = '';
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => glbFileInputRef.current?.click()}
+                    className="w-full h-9 rounded-xl border border-white/[0.08] bg-white/[0.04] hover:border-[#A855F7]/50 text-xs font-medium text-[#F4F4F6] inline-flex items-center justify-center gap-1.5 transition-colors"
+                  >
+                    <Upload className="h-3.5 w-3.5 text-[#A855F7]" />
+                    Upload .GLB / .GLTF Model
+                  </button>
+                </div>
+              )}
+
+              {onLoadGlbUrl && (
+                <div className="flex gap-2">
+                  <div className="relative flex-1">
+                    <Link2 className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[#71717A]" />
+                    <input
+                      type="url"
+                      value={glbUrlDraft}
+                      onChange={(e) => setGlbUrlDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') commitGlbUrl();
+                      }}
+                      placeholder="https://.../avatar.glb"
+                      className="w-full h-9 rounded-xl border border-white/[0.08] bg-[#0B0C0E] pl-8 pr-3 text-xs text-[#F4F4F6] placeholder-[#71717A] outline-none focus:border-[#A855F7]/60"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={commitGlbUrl}
+                    disabled={!glbUrlDraft.trim()}
+                    className="h-9 px-4 rounded-xl bg-[#A855F7]/20 hover:bg-[#A855F7]/30 border border-[#A855F7]/45 text-xs font-medium text-[#F4F4F6] transition-colors disabled:opacity-40 whitespace-nowrap"
+                  >
+                    Load
+                  </button>
+                </div>
+              )}
+
+              {glbError && (
+                <div className="rounded-lg border border-[#F43F5E]/40 bg-[#F43F5E]/10 px-3 py-2 text-xs text-[#FDA4AF]">
+                  {glbError}
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* 4. Profile & Alerts */}
           <section className="tab-scroll-item space-y-3 border-t border-white/[0.08] pt-6 pb-2">
             <h3 className="flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.16em] text-[#A1A1AA]">
               <User className="h-3.5 w-3.5 text-[#A855F7]" />

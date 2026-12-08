@@ -4,7 +4,7 @@ import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import type { AudioSpectrumFrame, CameraLodTier } from '../../types/eon';
 import type { AvatarExpressionOutput } from './avatarVoiceDriver';
-import type { AvatarIntroReveal, EonAvatarHandle } from './avatarTypes';
+import type { AvatarGazeInput, AvatarIntroReveal, EonAvatarHandle } from './avatarTypes';
 
 /**
  * Primary 3D Avatar Model Identity: `granado_espada_meriel_3d_model_extract`
@@ -244,18 +244,18 @@ function collectMorphBindings(mesh: THREE.Mesh): BoundMorphTarget | null {
 
   for (const [rawName, idx] of Object.entries(dict)) {
     const n = rawName.toLowerCase();
-    if (/jaw.?open|mouth.?open|vrc\.v_aa|viseme_aa|^aa$|open_mouth/.test(n)) {
+    if (/jaw.?open|mouth.?open|vrc\.v_aa|viseme_aa|^aa$|^a$|open_mouth/.test(n)) {
       entry.jawOpenIndices.push(idx);
-      if (/aa/.test(n)) entry.visemeAAIndices.push(idx);
-    } else if (/viseme_e|viseme_ih|vrc\.v_e|vrc\.v_ih|mouth.?stretch|mouth.?wide/.test(n)) {
+      if (/aa|^a$/.test(n)) entry.visemeAAIndices.push(idx);
+    } else if (/viseme_e|viseme_ih|vrc\.v_e|vrc\.v_ih|mouth.?stretch|mouth.?wide|^e$/.test(n)) {
       entry.mouthWideIndices.push(idx);
       entry.visemeEEIndices.push(idx);
-    } else if (/viseme_o|viseme_u|vrc\.v_oh|vrc\.v_ou|mouth.?funnel|mouth.?pucker/.test(n)) {
+    } else if (/viseme_o|viseme_u|vrc\.v_oh|vrc\.v_ou|mouth.?funnel|mouth.?pucker|^o$/.test(n)) {
       entry.mouthFunnelIndices.push(idx);
       entry.visemeOOIndices.push(idx);
     } else if (/mouth.?close|viseme_pp|viseme_sil|vrc\.v_pp|mouth.?press/.test(n)) {
       entry.mouthCloseIndices.push(idx);
-    } else if (/blink|eye.?close/.test(n)) {
+    } else if (/eyeblinkleft|eyeblinkright|eyesclosed|blink_left|blink_right|blink|eye.?close/.test(n)) {
       entry.blinkIndices.push(idx);
     } else if (/brow.?inner.?up|brow.?up|brow.?outer.?up/.test(n)) {
       entry.browIndices.push(idx);
@@ -786,7 +786,7 @@ function buildGlbAvatarHandle(gltf: GLTF, isSoftwareGl: boolean): EonAvatarHandl
     mixer = new THREE.AnimationMixer(model);
     const idleClip =
       gltf.animations.find((clip) => /idle|breath|stand/i.test(clip.name)) || gltf.animations[0];
-    mixer.clipAction(idleClip).play();
+    mixer.clipAction(idleClip).reset().fadeIn(0.4).play();
   }
 
   const violetDefault = new THREE.Color(0xa855f7);
@@ -795,9 +795,16 @@ function buildGlbAvatarHandle(gltf: GLTF, isSoftwareGl: boolean): EonAvatarHandl
   const accentScratch = new THREE.Color(0xd946ef);
 
   let smoothedSpeak = 0;
+  let smoothedAudio = 0;
   let mouthSyncWasActive = false;
   let targetManualYaw = 0;
   let currentManualYaw = 0;
+  const smoothedLook = { x: 0, y: 0 };
+  const blinkState = {
+    nextBlinkTime: 2.2,
+    blinkProgress: -1,
+    isDoubleBlink: false,
+  };
 
   const addManualRotation = (deltaYaw: number) => {
     targetManualYaw += deltaYaw;
@@ -832,7 +839,8 @@ function buildGlbAvatarHandle(gltf: GLTF, isSoftwareGl: boolean): EonAvatarHandl
     reducedMotion: boolean,
     introReveal?: AvatarIntroReveal,
     _cameraPos?: THREE.Vector3,
-    syncMouthToVoice = true
+    syncMouthToVoice = true,
+    gaze?: AvatarGazeInput
   ) => {
     const safeDt = Math.min(0.05, Math.max(0.001, dt));
     const motion = reducedMotion ? 0.18 : 1.0;
@@ -859,13 +867,68 @@ function buildGlbAvatarHandle(gltf: GLTF, isSoftwareGl: boolean): EonAvatarHandl
     const audioEnergy = Math.min(1, Math.max(spectrum.agent, spectrum.mic));
     const speechEnergy = expr.speechEnergy;
     const syllablePulse = expr.syllablePulse;
-    const targetSpeak =
-      speechEnergy > 0.035 || expr.jawOpen > 0.035 || spectrum.agent > 0.035 ? 1 : 0;
+    const isSpeaking =
+      syncMouthToVoice &&
+      (speechEnergy > 0.03 || expr.jawOpen > 0.03 || spectrum.agent > 0.03);
+    const targetSpeak = isSpeaking ? 1 : 0;
     smoothedSpeak += (targetSpeak - smoothedSpeak) * Math.min(1, safeDt * 8.0);
 
+    // --- A. REAL-TIME VOICE LIP-SYNC ENVELOPE (fast attack, natural decay + syllable wave) ---
+    const targetLevel = isSpeaking
+      ? THREE.MathUtils.clamp(Math.max(spectrum.agent, speechEnergy) * 1.35, 0, 1)
+      : 0;
+    const audioLerpSpeed = targetLevel > smoothedAudio ? 22 : 12;
+    smoothedAudio = THREE.MathUtils.lerp(
+      smoothedAudio,
+      targetLevel,
+      1 - Math.exp(-audioLerpSpeed * safeDt)
+    );
+    const syllableWave = isSpeaking
+      ? 0.75 + 0.25 * Math.sin(elapsed * 19.0) * Math.cos(elapsed * 11.3)
+      : 0;
+    const mouthValue = smoothedAudio * syllableWave;
+
+    // --- B. NATURAL RANDOM EYE BLINKING (160ms, 2.4-5.8s, 22% double-blink) ---
+    let blinkWeight = 0;
+    if (blinkState.blinkProgress < 0 && elapsed >= blinkState.nextBlinkTime) {
+      blinkState.blinkProgress = 0;
+      blinkState.isDoubleBlink = Math.random() < 0.22;
+    }
+    if (blinkState.blinkProgress >= 0) {
+      const blinkDuration = 0.16;
+      blinkState.blinkProgress += safeDt / blinkDuration;
+      if (blinkState.blinkProgress <= 1) {
+        blinkWeight = Math.sin(blinkState.blinkProgress * Math.PI);
+      } else if (blinkState.isDoubleBlink && blinkState.blinkProgress <= 2.3) {
+        const secondPhase = blinkState.blinkProgress - 1.3;
+        if (secondPhase > 0 && secondPhase <= 1) {
+          blinkWeight = Math.sin(secondPhase * Math.PI) * 0.92;
+        }
+      } else {
+        blinkState.blinkProgress = -1;
+        blinkState.isDoubleBlink = false;
+        blinkState.nextBlinkTime = elapsed + 2.4 + Math.random() * 3.4;
+      }
+    }
+
+    // --- C. DAMPED POINTER / TOUCH HEAD & NECK TRACKING (natural human limits) ---
+    const rawGazeX = gaze?.active ? gaze.x : 0;
+    const rawGazeY = gaze?.active ? gaze.y : 0;
+    const gazeDamping = 1 - Math.exp(-4.5 * safeDt);
+    smoothedLook.x = THREE.MathUtils.lerp(smoothedLook.x, rawGazeX, gazeDamping);
+    smoothedLook.y = THREE.MathUtils.lerp(smoothedLook.y, rawGazeY, gazeDamping);
+
+    // Constrained natural angles: ±16 deg yaw (0.28 rad), ±10 deg pitch (0.17 rad)
+    const targetYaw = smoothedLook.x * 0.28 * motion;
+    const targetPitch = -smoothedLook.y * 0.17 * motion;
+
     if (!hasSkeletonRig) {
-      // Unrigged sculpted model: grounded procedural breathing & subtle living sway anchored at feet (y = 0)
-      motionPivot.position.set(0, isFullBody ? 0 : expr.breathOffset * 0.65 * motion, 0);
+      // Unrigged sculpted model: grounded procedural breathing & subtle gaze/sway anchored at feet (y = 0)
+      motionPivot.position.set(
+        0,
+        (isFullBody ? Math.sin(elapsed * 1.6) * 0.012 : expr.breathOffset * 0.65) * motion,
+        0
+      );
 
       const scaleY = scaleEmergence * (1 + (breathSigned * 0.0045 + syllablePulse * 0.0038) * motion);
       const scaleZ =
@@ -876,52 +939,56 @@ function buildGlbAvatarHandle(gltf: GLTF, isSoftwareGl: boolean): EonAvatarHandl
       motionPivot.scale.set(scaleX, scaleY, scaleZ);
 
       const pitchGesture = THREE.MathUtils.clamp(
-        (expr.headPitch * 0.34 + expr.nodImpulse * 0.88 + expr.torsoLean * 0.55) * motion,
-        -0.06,
-        0.07
+        (targetPitch * 0.4 + expr.headPitch * 0.25 + mouthValue * 0.035) * motion,
+        -0.08,
+        0.09
       );
       const yawGesture = THREE.MathUtils.clamp(
-        (expr.headYaw * 0.76 + Math.sin(elapsed * 0.44) * 0.022) * motion,
-        -0.12,
-        0.12
+        (targetYaw * 0.55 + Math.sin(elapsed * 0.45) * 0.04) * motion,
+        -0.18,
+        0.18
       );
       const rollGesture = THREE.MathUtils.clamp(
-        (expr.bodySway * 1.1 + expr.headRoll * 0.5 + Math.sin(elapsed * 2.3) * 0.009 * syllablePulse) *
-          motion,
-        -0.042,
-        0.042
+        (Math.cos(elapsed * 0.8) * 0.016 - smoothedLook.x * 0.03) * motion,
+        -0.05,
+        0.05
       );
       motionPivot.rotation.set(pitchGesture, yawGesture, rollGesture);
     } else {
       motionPivot.scale.setScalar(scaleEmergence);
-      motionPivot.position.y = (isFullBody ? expr.breathOffset * 0.22 : expr.breathOffset) * motion;
-      motionPivot.rotation.set(0, 0, 0);
+      motionPivot.position.y = Math.sin(elapsed * 1.6) * 0.012 * motion;
+      motionPivot.rotation.set(0, Math.sin(elapsed * 0.45) * 0.04 * motion + targetYaw * 0.25, 0);
 
-      if (bones.head) {
+      if (bones.neck) {
+        const neckYaw = targetYaw * 0.35;
+        const neckPitch = targetPitch * 0.35;
         if (mixer && !reducedMotion) {
-          bones.head.bone.rotation.x += (expr.headPitch * 0.65 + expr.nodImpulse) * motion;
-          bones.head.bone.rotation.y += expr.headYaw * 0.72 * motion;
-          bones.head.bone.rotation.z += expr.headRoll * 0.65 * motion;
+          bones.neck.bone.rotation.y += neckYaw;
+          bones.neck.bone.rotation.x += neckPitch;
         } else {
-          bones.head.bone.rotation.x = bones.head.restX + (expr.headPitch * 0.72 + expr.nodImpulse) * motion;
-          bones.head.bone.rotation.y = bones.head.restY + expr.headYaw * 0.78 * motion;
-          bones.head.bone.rotation.z = bones.head.restZ + expr.headRoll * 0.7 * motion;
+          bones.neck.bone.rotation.y = bones.neck.restY + neckYaw;
+          bones.neck.bone.rotation.x = bones.neck.restX + neckPitch;
         }
       }
 
-      if (bones.neck) {
+      if (bones.head) {
+        const headYaw = targetYaw * 0.65;
+        const headPitch =
+          targetPitch * 0.65 + Math.sin(elapsed * 1.2) * 0.02 * motion + mouthValue * 0.045 * motion;
+        const headRoll = Math.cos(elapsed * 0.8) * 0.018 * motion - smoothedLook.x * 0.04 * motion;
         if (mixer && !reducedMotion) {
-          bones.neck.bone.rotation.y += expr.headYaw * 0.28 * motion;
-          bones.neck.bone.rotation.x += (expr.headPitch * 0.24 + expr.nodImpulse * 0.35) * motion;
+          bones.head.bone.rotation.y += headYaw;
+          bones.head.bone.rotation.x += headPitch;
+          bones.head.bone.rotation.z += headRoll;
         } else {
-          bones.neck.bone.rotation.y = bones.neck.restY + expr.headYaw * 0.32 * motion;
-          bones.neck.bone.rotation.x =
-            bones.neck.restX + (expr.headPitch * 0.28 + expr.nodImpulse * 0.35) * motion;
+          bones.head.bone.rotation.y = bones.head.restY + headYaw;
+          bones.head.bone.rotation.x = bones.head.restX + headPitch;
+          bones.head.bone.rotation.z = bones.head.restZ + headRoll;
         }
       }
 
       if (bones.chest) {
-        const chestBreath = ((breathWave - 0.5) * 0.032 + expr.torsoLean * 0.5) * motion;
+        const chestBreath = ((breathWave - 0.5) * 0.03 + expr.torsoLean * 0.4) * motion;
         if (mixer && !reducedMotion) {
           bones.chest.bone.rotation.x += chestBreath;
         } else {
@@ -929,7 +996,7 @@ function buildGlbAvatarHandle(gltf: GLTF, isSoftwareGl: boolean): EonAvatarHandl
           bones.chest.bone.rotation.z = bones.chest.restZ + expr.bodySway * motion;
         }
       } else if (bones.spine) {
-        const spineBreath = ((breathWave - 0.5) * 0.024 + expr.torsoLean * 0.45) * motion;
+        const spineBreath = ((breathWave - 0.5) * 0.022 + expr.torsoLean * 0.35) * motion;
         if (mixer && !reducedMotion) {
           bones.spine.bone.rotation.x += spineBreath;
         } else {
@@ -939,7 +1006,7 @@ function buildGlbAvatarHandle(gltf: GLTF, isSoftwareGl: boolean): EonAvatarHandl
 
       if (bones.jaw && !hasJawMorph) {
         if (syncMouthToVoice) {
-          const jawOpenRad = THREE.MathUtils.clamp(expr.jawOpen, 0, 1) * 0.24;
+          const jawOpenRad = THREE.MathUtils.clamp(Math.max(mouthValue, expr.jawOpen), 0, 1) * 0.28;
           if (mixer && !reducedMotion) {
             bones.jaw.bone.rotation.x += jawOpenRad;
           } else {
@@ -951,7 +1018,7 @@ function buildGlbAvatarHandle(gltf: GLTF, isSoftwareGl: boolean): EonAvatarHandl
       }
     }
 
-    // Drive morph targets strictly from real audio FFT when Sync Mouth to Voice is enabled
+    // Drive morph targets strictly from real audio envelope & randomized eye blinking
     const shouldDriveMouthMorphs = syncMouthToVoice || mouthSyncWasActive;
     let maxMouthWeight = 0;
     if (syncMouthToVoice) {
@@ -960,13 +1027,13 @@ function buildGlbAvatarHandle(gltf: GLTF, isSoftwareGl: boolean): EonAvatarHandl
 
     for (const target of boundMorphs) {
       if (shouldDriveMouthMorphs) {
-        const jawVal = THREE.MathUtils.clamp(expr.jawOpen, 0, 1);
-        const wideVal = THREE.MathUtils.clamp(expr.mouthWide, 0, 1);
-        const funnelVal = THREE.MathUtils.clamp(expr.mouthFunnel, 0, 0.88);
+        const jawVal = THREE.MathUtils.clamp(Math.max(mouthValue, expr.jawOpen * 0.9), 0, 1);
+        const wideVal = THREE.MathUtils.clamp(Math.max(mouthValue * 0.45, expr.mouthWide * 0.7), 0, 1);
+        const funnelVal = THREE.MathUtils.clamp(Math.max(mouthValue * 0.45, expr.mouthFunnel * 0.7), 0, 0.88);
         const closeVal = THREE.MathUtils.clamp(expr.mouthClose, 0, 0.65);
-        const aaVal = THREE.MathUtils.clamp(Math.max(expr.jawOpen * 0.85, expr.visemeAA), 0, 1);
-        const eeVal = THREE.MathUtils.clamp(expr.visemeEE, 0, 0.92);
-        const ooVal = THREE.MathUtils.clamp(expr.visemeOO, 0, 0.88);
+        const aaVal = THREE.MathUtils.clamp(Math.max(mouthValue, expr.visemeAA), 0, 1);
+        const eeVal = THREE.MathUtils.clamp(Math.max(mouthValue * 0.45, expr.visemeEE * 0.8), 0, 0.92);
+        const ooVal = THREE.MathUtils.clamp(Math.max(mouthValue * 0.45, expr.visemeOO * 0.8), 0, 0.88);
 
         const releaseSnap =
           !syncMouthToVoice &&
@@ -997,7 +1064,7 @@ function buildGlbAvatarHandle(gltf: GLTF, isSoftwareGl: boolean): EonAvatarHandl
         for (const idx of target.visemeOOIndices) target.influences[idx] = wOO;
       }
       for (const idx of target.blinkIndices) {
-        target.influences[idx] = THREE.MathUtils.clamp(expr.eyeBlink, 0, 1);
+        target.influences[idx] = THREE.MathUtils.clamp(blinkWeight, 0, 1);
       }
       for (const idx of target.browIndices) {
         target.influences[idx] = THREE.MathUtils.clamp(expr.browLift, 0, 0.85);

@@ -3,6 +3,7 @@ import { MotionConfig } from 'motion/react';
 import {
   ChevronDown,
   Database,
+  EyeOff,
   LogIn,
   LogOut,
   Settings,
@@ -20,6 +21,7 @@ import { BottomControlDock } from './components/BottomControlDock';
 import { ChatDrawer } from './components/ChatDrawer';
 import { ChatOnlyOverlayWindow } from './components/ChatOnlyOverlayWindow';
 import { ConfirmMutationModal } from './components/ConfirmMutationModal';
+import { ConnectorsHub, type ConnectorSubView } from './components/ConnectorsHub';
 import { ExplorePanel } from './components/ExplorePanel';
 import { GmailPage } from './components/GmailPage';
 import {
@@ -31,19 +33,11 @@ import { OfflineIndicator } from './components/OfflineIndicator';
 import { PlannerPanel, type PlannerTabId } from './components/PlannerPanel';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { SecretVisualDrawer } from './components/SecretVisualDrawer';
+import { ServicesHub, type ServiceSubView } from './components/ServicesHub';
 import { SettingsModal } from './components/SettingsModal';
 import { SkillsPortalModal } from './components/SkillsPortalModal';
 import { DataHistoryModal } from './components/DataHistoryModal';
 import { SmartRoomSidebar } from './components/SmartRoomSidebar';
-import {
-  BrainLatticeEmblem,
-  ChatPulseEmblem,
-  ExploreCompassEmblem,
-  GmailEnvelopeEmblem,
-  PlannerGridEmblem,
-  RoomMatrixEmblem,
-  StageOrbEmblem,
-} from './components/StudioEmblems';
 import { AwakeningOverlay } from './components/AwakeningOverlay';
 import { HelloEonLogo } from './components/HelloEonLogo';
 import {
@@ -167,6 +161,34 @@ const ACTIVE_CHAT_THREAD_STORAGE_PREFIX = 'hello-eon-active-chat-thread-v1-';
 const LOCATION_AUTOCAPTURE_STORAGE_KEY = 'hello_eon_loc_autocapture_v1';
 const LOGIN_LOGGED_SESSION_PREFIX = 'hello_eon_login_logged_v1_';
 const LOCATION_CAPTURED_SESSION_PREFIX = 'hello_eon_loc_captured_v1_';
+const CUSTOM_GLB_URL_STORAGE_KEY = 'aeon_custom_glb_url_v1';
+
+function extractAvatarLabelFromUrl(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl, window.location.origin);
+    const segment = parsed.pathname.split('/').filter(Boolean).pop();
+    return segment ? decodeURIComponent(segment) : rawUrl;
+  } catch {
+    return rawUrl;
+  }
+}
+
+function loadInitialCustomAvatarAsset(): CustomAvatarAsset | null {
+  try {
+    const saved = window.localStorage.getItem(CUSTOM_GLB_URL_STORAGE_KEY)?.trim();
+    if (!saved) return null;
+    if (/^(https?:\/\/|\/)/i.test(saved)) {
+      return {
+        url: saved,
+        name: extractAvatarLabelFromUrl(saved),
+        source: 'url',
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
 
 function loadInitialLocationAutoCapture(): boolean {
   try {
@@ -181,7 +203,7 @@ function createWelcomeMessage(): ChatMessage {
   return {
     id: 'welcome-1',
     role: 'assistant',
-    text: 'Hello, I am EON — your AI assistant. Ask me anything, organize your day, control your Smart Room, or format your writing with Pulse Format.',
+    text: 'Hello, I am AEON — unlimited voice and living memory. Speak naturally, organize your day, or polish rough thoughts with Pulse Format.',
     mode: 'companion',
     timestamp: new Date().toISOString(),
   };
@@ -190,7 +212,7 @@ function createWelcomeMessage(): ChatMessage {
 const INITIAL_PRESET: HologramPreset = {
   id: 'eon-neural-cosmos',
   name: 'Neural Cosmos',
-  creator: 'EON',
+  creator: 'AEON',
   formation: 'eon_constellation',
   cyanWeight: 0.95,
   ultravioletWeight: 0.85,
@@ -200,14 +222,14 @@ const INITIAL_PRESET: HologramPreset = {
   audioGain: 1.35,
   speed: 1.0,
   cameraPreset: 'hero',
-  bulbColorHex: '#D946EF',
+  bulbColorHex: '#A855F7',
   createdAt: new Date().toISOString(),
 };
 
 const INITIAL_SMART_ROOM: SmartRoomState = {
   ac: { on: true, tempC: 22, mode: 'cool' },
   projector: { on: false, source: 'HDMI 1', ambientSync: true },
-  bulbs: { on: true, brightness: 76, colorHex: '#D946EF', sceneName: 'Orchid Focus' },
+  bulbs: { on: true, brightness: 76, colorHex: '#A855F7', sceneName: 'Amethyst Focus' },
   plugs: { geyserOn: false, deskRigOn: true, autoOffMins: 45 },
 };
 
@@ -215,7 +237,7 @@ const INITIAL_LOCAL_SHEET_ROWS: SheetTaskRow[] = [
   {
     rowNumber: 2,
     date: new Date().toISOString().slice(0, 10),
-    task: 'Review today’s priorities with EON AI Assistant',
+    task: 'Review today’s priorities with AEON',
     category: 'Work',
     priority: 'High',
     status: 'Pending',
@@ -422,9 +444,11 @@ export default function App() {
   const [musicAutoplayBlocked, setMusicAutoplayBlocked] = useState(false);
   const [visualMode, setVisualMode] = useState<EonVisualMode>('ai_intelligence');
 
-  // Spatial Inspection & 3D Avatar Asset State (granado_espada_meriel_3d_model_extract / uploaded .glb/.gltf)
+  // Spatial Inspection & 3D Avatar Asset State (stylized holographic bust / uploaded or remote .glb/.gltf)
   const [selectedNode, setSelectedNode] = useState<SpatialNode | null>(null);
-  const [customAvatarAsset, setCustomAvatarAsset] = useState<CustomAvatarAsset | null>(null);
+  const [customAvatarAsset, setCustomAvatarAsset] = useState<CustomAvatarAsset | null>(() =>
+    loadInitialCustomAvatarAsset()
+  );
   const [defaultModelFilename, setDefaultModelFilename] = useState<string | null>(null);
   const [glbError, setGlbError] = useState<string | null>(null);
 
@@ -469,9 +493,15 @@ export default function App() {
   const liveAgentLastSegIdxRef = useRef(0);
   const activeStudioIndexRef = useRef(0);
   const headerRef = useRef<HTMLElement | null>(null);
-  const [headerHeight, setHeaderHeight] = useState<number>(50);
+  const [headerHeight, setHeaderHeight] = useState<number>(56);
+  const [activeAeonTab, setActiveAeonTab] = useState<'voice' | 'connectors' | 'services'>('voice');
+  const [connectorSubView, setConnectorSubView] = useState<ConnectorSubView>('overview');
+  const [serviceSubView, setServiceSubView] = useState<ServiceSubView>('overview');
+  const [voicePaused, setVoicePaused] = useState(false);
+  const [incognitoMode, setIncognitoMode] = useState(false);
+  const incognitoModeRef = useRef(false);
   const tabNavRef = useRef<HTMLElement | null>(null);
-  const tabButtonRefs = useRef<Partial<Record<TopNavKey, HTMLButtonElement | null>>>({});
+  const tabButtonRefs = useRef<Partial<Record<'voice' | 'connectors' | 'services', HTMLButtonElement | null>>>({});
   const tabIndicatorRef = useRef<HTMLSpanElement | null>(null);
   const studioTrackRef = useRef<HTMLDivElement | null>(null);
   const programmaticTrackScrollRef = useRef(false);
@@ -767,10 +797,14 @@ export default function App() {
   useEffect(() => {
     return () => {
       if (customAvatarAsset) {
-        URL.revokeObjectURL(customAvatarAsset.url);
+        if (customAvatarAsset.url.startsWith('blob:')) {
+          URL.revokeObjectURL(customAvatarAsset.url);
+        }
         if (customAvatarAsset.resourceMap) {
           for (const blobUrl of Object.values(customAvatarAsset.resourceMap)) {
-            URL.revokeObjectURL(blobUrl);
+            if (blobUrl.startsWith('blob:')) {
+              URL.revokeObjectURL(blobUrl);
+            }
           }
         }
       }
@@ -819,6 +853,19 @@ export default function App() {
 
   const handleAddPreference = useCallback(
     async (key: string, value: string, category: AdaptivePreference['category']) => {
+      if (incognitoModeRef.current) {
+        const localPref: AdaptivePreference = {
+          id: `incog-pref-${Date.now()}`,
+          key,
+          value,
+          category,
+          confidence: 0.9,
+          updatedAt: new Date().toISOString(),
+        };
+        setPreferences((prev) => [localPref, ...prev]);
+        showToast('Incognito active — kept locally for this session');
+        return;
+      }
       const resp = await fetch('/api/memory/preference', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -921,6 +968,7 @@ export default function App() {
 
   const logHabitEvent = useCallback(
     async (action: string, category: HabitEvent['category'], detail: string) => {
+      if (incognitoModeRef.current) return;
       try {
         await fetch('/api/memory/habit', {
           method: 'POST',
@@ -1518,7 +1566,7 @@ export default function App() {
     activeChatThreadIdRef.current = null;
     setMessages([createWelcomeMessage()]);
     localPulseFormatsRef.current.clear();
-    showToast('Signed out of EON');
+    showToast('Signed out of AEON');
   };
 
   const handleConnectExistingSheet = async (idOrUrl: string) => {
@@ -1629,7 +1677,7 @@ export default function App() {
       const cfg = bridgeConfigRef.current;
       if (cfg.routineNotifications) {
         sendEonNotification(
-          `EON · ${routine.name}`,
+          `AEON · ${routine.name}`,
           routine.description || 'Smart Room routine activated.'
         );
       }
@@ -1662,7 +1710,7 @@ export default function App() {
 
     try {
       if (type === 'create_sheet') {
-        const title = String(payload.title || 'EON — Daily Tasks');
+        const title = String(payload.title || 'AEON — Daily Tasks');
         const created = await createDailyTaskSpreadsheet(title);
         setSpreadsheetId(created.spreadsheetId);
         setSpreadsheetUrl(created.spreadsheetUrl);
@@ -2305,7 +2353,7 @@ export default function App() {
             ]);
 
             const fbUser = firebaseUserRef.current;
-            if (fbUser && fbUser.emailVerified) {
+            if (fbUser && fbUser.emailVerified && !incognitoModeRef.current) {
               let targetId = activeChatThreadIdRef.current;
               if (!targetId) {
                 targetId = createChatThreadId();
@@ -2423,7 +2471,12 @@ export default function App() {
     setMessages((prev) => [...prev.filter((m) => m.id !== 'welcome-1'), voiceMsg]);
 
     const fbUser = firebaseUserRef.current;
-    if (fbUser && fbUser.emailVerified && isSessionUnlockedRef.current) {
+    if (
+      fbUser &&
+      fbUser.emailVerified &&
+      isSessionUnlockedRef.current &&
+      !incognitoModeRef.current
+    ) {
       let targetThreadId = activeChatThreadIdRef.current;
       if (!targetThreadId) {
         targetThreadId = createChatThreadId();
@@ -2560,6 +2613,53 @@ export default function App() {
     [roomId]
   );
 
+  const handleStartTalking = useCallback(
+    async (whisperPrompt?: string) => {
+      if (!isSessionUnlockedRef.current) return;
+      setActiveAeonTab('voice');
+      setVoicePaused(false);
+      setVoiceMuted(false);
+      liveVoiceRef.current?.setMuted(false);
+      liveVoiceRef.current?.setPaused(false);
+      void acquireScreenWakeLock();
+
+      setIncomingRipple({
+        id: `aeon-start-${Date.now()}`,
+        x: 0,
+        y: 2.55,
+        z: 0,
+        colorHex: '#A855F7',
+        intensity: 1.05,
+        senderHandle: 'AEON',
+        createdAt: Date.now(),
+      });
+
+      const trimmed = whisperPrompt?.trim();
+      await startLiveVoiceSession(
+        trimmed
+          ? {
+              initialWakePrompt: trimmed,
+              seedUserCaption: trimmed,
+            }
+          : undefined
+      );
+    },
+    [startLiveVoiceSession]
+  );
+
+  const handleEndVoice = useCallback(() => {
+    flushAllVoiceTurnsToHistory();
+    setVoicePaused(false);
+    setVoiceMuted(false);
+    liveVoiceRef.current?.setPaused(false);
+    liveVoiceRef.current?.setMuted(false);
+    liveVoiceRef.current?.disconnect();
+    void releaseScreenWakeLock();
+    lastVoiceTurnSpeakerRef.current = null;
+    setLiveUserLine('');
+    setLiveAgentLine('');
+  }, [flushAllVoiceTurnsToHistory]);
+
   const handleToggleVoice = async () => {
     if (!isSessionUnlockedRef.current) return;
     if (
@@ -2567,14 +2667,10 @@ export default function App() {
       voiceStatus === 'speaking' ||
       voiceStatus === 'connecting'
     ) {
-      flushAllVoiceTurnsToHistory();
-      liveVoiceRef.current?.disconnect();
-      lastVoiceTurnSpeakerRef.current = null;
-      setLiveUserLine('');
-      setLiveAgentLine('');
+      handleEndVoice();
       return;
     }
-    await startLiveVoiceSession();
+    await handleStartTalking();
   };
 
   // Handle "AEON" Always-On Wake Word Detection -> Ripple + Immediate Live or Air-Gapped Local Voice Response
@@ -2722,6 +2818,33 @@ export default function App() {
     liveVoiceRef.current?.setMuted(next);
   };
 
+  const handleToggleVoicePause = useCallback(() => {
+    setVoicePaused((prev) => {
+      const next = !prev;
+      liveVoiceRef.current?.setPaused(next);
+      avatarStateRef.current = next ? 'idle' : 'listening';
+      showToast(next ? 'Voice session paused' : 'Listening resumed');
+      return next;
+    });
+  }, [showToast]);
+
+  const handleToggleIncognito = useCallback(() => {
+    setIncognitoMode((prev) => {
+      const next = !prev;
+      incognitoModeRef.current = next;
+      showToast(
+        next
+          ? 'Incognito active — chats & memories paused from cloud'
+          : 'Incognito off — cloud memory sync resumed'
+      );
+      return next;
+    });
+  }, [showToast]);
+
+  const handleKeyboardHandoff = useCallback(() => {
+    setChatOverlayOpen(true);
+  }, []);
+
   const handleToggleLiveTranscript = useCallback(() => {
     const voiceActive = voiceStatus === 'listening' || voiceStatus === 'speaking';
     setLiveTranscriptEnabled((prev) => {
@@ -2734,9 +2857,9 @@ export default function App() {
       showToast(
         next
           ? voiceActive
-            ? 'Live transcription on — showing what EON hears'
-            : 'Live transcription enabled — start Talk to see what EON hears'
-          : 'Live voice transcription hidden'
+            ? 'Live captions on'
+            : 'Live captions enabled'
+          : 'Live captions hidden'
       );
       return next;
     });
@@ -2945,7 +3068,7 @@ export default function App() {
 
   const persistChatMessageIfSynced = useCallback(
     async (threadId: string | null, message: ChatMessage, titleHint?: string) => {
-      if (!threadId) return;
+      if (!threadId || incognitoModeRef.current) return;
       const fbUser = firebaseUserRef.current;
       if (!fbUser || !fbUser.emailVerified) {
         return;
@@ -3204,6 +3327,11 @@ export default function App() {
     }
 
     setGlbError(null);
+    try {
+      window.localStorage.removeItem(CUSTOM_GLB_URL_STORAGE_KEY);
+    } catch {
+      // ignore storage errors
+    }
     const primaryUrl = URL.createObjectURL(primaryFile);
     const resourceMap: Record<string, string> = {};
     for (const file of fileList) {
@@ -3219,15 +3347,45 @@ export default function App() {
     setCustomAvatarAsset({
       url: primaryUrl,
       name: primaryFile.name,
+      source: 'file',
       resourceMap: Object.keys(resourceMap).length > 0 ? resourceMap : undefined,
     });
     showToast(`Loading 3D avatar: ${primaryFile.name}`);
   };
 
+  const handleLoadGlbUrl = (rawUrl: string) => {
+    const trimmed = rawUrl.trim();
+    if (!/^(https?:\/\/|\/)/i.test(trimmed)) {
+      const errMsg = 'Enter a valid http(s):// or /path URL to a .glb or .gltf model.';
+      setGlbError(errMsg);
+      showToast(errMsg);
+      return;
+    }
+
+    setGlbError(null);
+    const name = extractAvatarLabelFromUrl(trimmed);
+    try {
+      window.localStorage.setItem(CUSTOM_GLB_URL_STORAGE_KEY, trimmed);
+    } catch {
+      // ignore storage quota errors
+    }
+    setCustomAvatarAsset({
+      url: trimmed,
+      name,
+      source: 'url',
+    });
+    showToast(`Loading 3D avatar: ${name}`);
+  };
+
   const handleResetGlb = () => {
     setGlbError(null);
+    try {
+      window.localStorage.removeItem(CUSTOM_GLB_URL_STORAGE_KEY);
+    } catch {
+      // ignore storage errors
+    }
     setCustomAvatarAsset(null);
-    showToast('Restored default EON avatar configuration');
+    showToast('Restored stylized holographic bust');
   };
 
   const handleOpenOrbFeature = (target: NonNullable<SpatialNode['actionTarget']>) => {
@@ -3261,12 +3419,13 @@ export default function App() {
   };
 
   const isVoiceLive = voiceStatus === 'listening' || voiceStatus === 'speaking';
+  const isVoiceSessionActive = voiceStatus === 'connecting' || isVoiceLive;
   const isEonSpeaking =
     voiceStatus === 'speaking' || speakingMessageId !== null || testingVoice;
 
   // Screen Wake Lock: automatically keep screen awake while Live Voice session is active
   useEffect(() => {
-    if (!isVoiceLive) {
+    if (!isVoiceSessionActive) {
       void releaseScreenWakeLock();
       return;
     }
@@ -3283,57 +3442,91 @@ export default function App() {
       document.removeEventListener('visibilitychange', onVisibility);
       void releaseScreenWakeLock();
     };
-  }, [isVoiceLive]);
+  }, [isVoiceSessionActive]);
 
   type TopNavKey = Exclude<AuthRedirectTarget, 'sound'>;
-  const activeTopNav: TopNavKey = gmailOpen
-    ? 'gmail'
-    : plannerOpen
-      ? 'sheets'
-      : chatOpen
-        ? 'chat'
-        : roomOpen
-          ? 'room'
-          : radarOpen
-            ? 'explore'
-            : brainOpen
-              ? 'brain'
-              : 'assistant';
+  type AeonTabKey = 'voice' | 'connectors' | 'services';
+  const AEON_TAB_ORDER: AeonTabKey[] = ['voice', 'connectors', 'services'];
+  const activeTopNav: TopNavKey =
+    activeAeonTab === 'connectors'
+      ? connectorSubView === 'gmail'
+        ? 'gmail'
+        : connectorSubView === 'planner'
+          ? 'sheets'
+          : 'room'
+      : activeAeonTab === 'services'
+        ? serviceSubView === 'search'
+          ? 'explore'
+          : serviceSubView === 'memory'
+            ? 'brain'
+            : 'chat'
+        : 'assistant';
 
-  const STUDIO_ORDER: TopNavKey[] = [
-    'assistant',
-    'chat',
-    'gmail',
-    'sheets',
-    'room',
-    'explore',
-    'brain',
-  ];
-  const activeStudioIndex = Math.max(0, STUDIO_ORDER.indexOf(activeTopNav));
+  const activeStudioIndex = Math.max(0, AEON_TAB_ORDER.indexOf(activeAeonTab));
   activeStudioIndexRef.current = activeStudioIndex;
 
-  const topNavItems: Array<{ id: TopNavKey; label: string; icon: React.ReactNode }> = [
-    { id: 'assistant', label: 'Live Stage', icon: <StageOrbEmblem className="w-3.5 h-3.5" /> },
-    { id: 'chat', label: 'AI Chat', icon: <ChatPulseEmblem className="w-3.5 h-3.5" /> },
-    { id: 'gmail', label: 'Mail Inbox', icon: <GmailEnvelopeEmblem className="w-3.5 h-3.5" /> },
-    { id: 'sheets', label: 'Day Planner', icon: <PlannerGridEmblem className="w-3.5 h-3.5" /> },
-    { id: 'room', label: 'Smart Home', icon: <RoomMatrixEmblem className="w-3.5 h-3.5" /> },
-    { id: 'explore', label: 'Web Search', icon: <ExploreCompassEmblem className="w-3.5 h-3.5" /> },
-    { id: 'brain', label: 'My Memory', icon: <BrainLatticeEmblem className="w-3.5 h-3.5" /> },
+  const aeonTabItems: Array<{ id: AeonTabKey; label: string }> = [
+    { id: 'voice', label: 'Live Voice' },
+    { id: 'connectors', label: 'Connectors' },
+    { id: 'services', label: 'Services' },
   ];
+
+  const applyAeonTab = useCallback((tab: AeonTabKey) => {
+    setAuthRouteMode(null);
+    setChatOverlayOpen(false);
+    setAccountMenuOpen(false);
+    setSelectedNode(null);
+    setActiveAeonTab(tab);
+    setGmailOpen(false);
+    setPlannerOpen(false);
+    setChatOpen(false);
+    setRoomOpen(false);
+    setRadarOpen(false);
+    setBrainOpen(false);
+    pushAppRoute(tab === 'voice' ? 'assistant' : tab === 'connectors' ? 'room' : 'chat');
+  }, []);
+
+  const handleSelectAeonTab = useCallback(
+    (tab: AeonTabKey) => {
+      if (!isSessionUnlockedRef.current) return;
+      lastSwipeCommittedIndexRef.current = null;
+      if (tab === 'connectors') {
+        setConnectorSubView('overview');
+      } else if (tab === 'services') {
+        setServiceSubView('overview');
+      }
+      applyAeonTab(tab);
+    },
+    [applyAeonTab]
+  );
 
   const applyStudioNavState = useCallback((key: TopNavKey) => {
     setAuthRouteMode(null);
     setChatOverlayOpen(false);
     setAccountMenuOpen(false);
     setSelectedNode(null);
-    setGmailOpen(key === 'gmail');
-    setPlannerOpen(key === 'sheets');
-    if (key === 'sheets') setPlannerTab('sheets');
-    setChatOpen(key === 'chat');
-    setRoomOpen(key === 'room');
-    setRadarOpen(key === 'explore');
-    setBrainOpen(key === 'brain');
+    if (key === 'gmail') {
+      setActiveAeonTab('connectors');
+      setConnectorSubView('gmail');
+    } else if (key === 'sheets') {
+      setActiveAeonTab('connectors');
+      setConnectorSubView('planner');
+      setPlannerTab('sheets');
+    } else if (key === 'room') {
+      setActiveAeonTab('connectors');
+      setConnectorSubView('room');
+    } else if (key === 'chat') {
+      setActiveAeonTab('services');
+      setServiceSubView('chat');
+    } else if (key === 'explore') {
+      setActiveAeonTab('services');
+      setServiceSubView('search');
+    } else if (key === 'brain') {
+      setActiveAeonTab('services');
+      setServiceSubView('memory');
+    } else {
+      setActiveAeonTab('voice');
+    }
     pushAppRoute(key);
   }, []);
 
@@ -3346,7 +3539,7 @@ export default function App() {
     [applyStudioNavState]
   );
 
-  // Secret triple-click on EON title toggles hidden Visual & Debug Controls
+  // Secret triple-click on AEON header logo toggles hidden Visual & Debug Controls
   const handleAppTitleClick = useCallback(() => {
     const now = Date.now();
     const recent = [...titleClickTimestampsRef.current.filter((t) => now - t < 650), now];
@@ -3356,18 +3549,19 @@ export default function App() {
       setSecretVisualDrawerOpen((open) => !open);
       return;
     }
-    handleSelectTopNav('assistant');
+    handleSelectAeonTab('voice');
     cameraActionRef.current?.resetCamera();
-  }, [handleSelectTopNav]);
+  }, [handleSelectAeonTab]);
 
-  // Progressive disclosure (auto-dim floating capsules to 0.35 on 3D Stage idle/voice; crisp 1.0 in studios)
+  // Progressive disclosure (auto-dim active bottom pill to 0.35 on Live Voice stage while speaking/listening)
   const [stageIdleDimmed, setStageIdleDimmed] = useState(false);
   const stageIdleTimerRef = useRef<number | null>(null);
   const stageChromeHoverRef = useRef(false);
 
   const canAutoDimStage =
     isSessionUnlocked &&
-    activeTopNav === 'assistant' &&
+    activeAeonTab === 'voice' &&
+    isVoiceSessionActive &&
     !authRouteMode &&
     !accountMenuOpen &&
     !secretVisualDrawerOpen &&
@@ -3387,7 +3581,7 @@ export default function App() {
         setStageIdleDimmed(false);
         return;
       }
-      const timeout = delayMs ?? (isVoiceLive || isEonSpeaking ? 1100 : 4200);
+      const timeout = delayMs ?? (isVoiceLive || isEonSpeaking ? 1800 : 4200);
       stageIdleTimerRef.current = window.setTimeout(() => {
         if (!stageChromeHoverRef.current) {
           setStageIdleDimmed(true);
@@ -3399,8 +3593,8 @@ export default function App() {
 
   const wakeStageChrome = useCallback(() => {
     setStageIdleDimmed(false);
-    scheduleStageIdleDim(isVoiceLive || isEonSpeaking ? 2600 : 4500);
-  }, [isEonSpeaking, isVoiceLive, scheduleStageIdleDim]);
+    scheduleStageIdleDim(2800);
+  }, [scheduleStageIdleDim]);
 
   const handleStageChromeHoverStart = useCallback(() => {
     stageChromeHoverRef.current = true;
@@ -3436,7 +3630,7 @@ export default function App() {
 
   const stageChromeDimmed = canAutoDimStage && stageIdleDimmed;
 
-  // Measure floating top capsule height so overlays and studio padding stay aligned
+  // Measure sticky header height for locked viewport math (calc(100dvh - headerHeight))
   useEffect(() => {
     if (!isSessionUnlocked) {
       setHeaderHeight(0);
@@ -3446,7 +3640,7 @@ export default function App() {
     if (!headerEl) return;
     const measure = () => {
       const nextH = Math.round(headerEl.getBoundingClientRect().height);
-      if (nextH > 0) setHeaderHeight(nextH + 16);
+      if (nextH > 0) setHeaderHeight(nextH);
     };
     measure();
     const ro = new ResizeObserver(measure);
@@ -3455,12 +3649,12 @@ export default function App() {
   }, [isSessionUnlocked]);
 
   // Helper to position the GPU-composited sliding tab indicator under the active tab
-  const positionTabIndicator = useCallback((key: TopNavKey, animate: boolean) => {
+  const positionTabIndicator = useCallback((key: AeonTabKey, animate: boolean) => {
     const indicator = tabIndicatorRef.current;
     const btn = tabButtonRefs.current[key];
     if (!indicator || !btn) return;
-    const inset = 10;
-    const width = Math.max(16, btn.offsetWidth - inset * 2);
+    const inset = 12;
+    const width = Math.max(18, btn.offsetWidth - inset * 2);
     const left = btn.offsetLeft + inset;
     if (!animate) {
       indicator.style.transition = 'none';
@@ -3470,7 +3664,6 @@ export default function App() {
     indicator.style.opacity = '1';
     indicator.style.transform = `translate3d(${left}px, 0, 0) scaleX(${width})`;
     if (!animate) {
-      // Force style commit so subsequent animated transitions glide smoothly
       void indicator.offsetWidth;
       indicator.style.transition = '';
     }
@@ -3479,15 +3672,15 @@ export default function App() {
   // Glide sliding indicator & auto-center active tab in horizontal strip on mobile/narrow viewports
   useEffect(() => {
     if (!isSessionUnlocked) return;
-    positionTabIndicator(activeTopNav, true);
+    positionTabIndicator(activeAeonTab, true);
 
     const nav = tabNavRef.current;
-    const btn = tabButtonRefs.current[activeTopNav];
+    const btn = tabButtonRefs.current[activeAeonTab];
     if (nav && btn && nav.scrollWidth > nav.clientWidth + 2) {
       const targetScrollLeft = btn.offsetLeft - nav.clientWidth / 2 + btn.offsetWidth / 2;
       nav.scrollTo({ left: Math.max(0, targetScrollLeft), behavior: 'smooth' });
     }
-  }, [activeTopNav, isSessionUnlocked, positionTabIndicator]);
+  }, [activeAeonTab, isSessionUnlocked, positionTabIndicator]);
 
   // Keep sliding indicator aligned on header/tab-bar resize
   useEffect(() => {
@@ -3495,7 +3688,7 @@ export default function App() {
     const nav = tabNavRef.current;
     if (!nav) return;
     const ro = new ResizeObserver(() => {
-      positionTabIndicator(STUDIO_ORDER[activeStudioIndexRef.current], false);
+      positionTabIndicator(AEON_TAB_ORDER[activeStudioIndexRef.current] ?? 'voice', false);
     });
     ro.observe(nav);
     return () => ro.disconnect();
@@ -3548,7 +3741,7 @@ export default function App() {
     return () => ro.disconnect();
   }, []);
 
-  // Commit snapped studio index after touch swipe / trackpad horizontal flick settles
+  // Commit snapped tab index after touch swipe / trackpad horizontal flick settles
   const settleStudioTrackSwipe = useCallback(() => {
     const track = studioTrackRef.current;
     if (!track || !isSessionUnlockedRef.current) return;
@@ -3560,20 +3753,20 @@ export default function App() {
     if (w <= 0) return;
     const settledIdx = Math.max(
       0,
-      Math.min(STUDIO_ORDER.length - 1, Math.round(track.scrollLeft / w))
+      Math.min(AEON_TAB_ORDER.length - 1, Math.round(track.scrollLeft / w))
     );
-    const settledKey = STUDIO_ORDER[settledIdx];
+    const settledTab = AEON_TAB_ORDER[settledIdx];
     const indicator = tabIndicatorRef.current;
     if (indicator) {
       indicator.style.transition = '';
     }
     if (settledIdx !== activeStudioIndexRef.current) {
       lastSwipeCommittedIndexRef.current = settledIdx;
-      applyStudioNavState(settledKey);
+      applyAeonTab(settledTab);
     } else {
-      positionTabIndicator(settledKey, true);
+      positionTabIndicator(settledTab, true);
     }
-  }, [applyStudioNavState, positionTabIndicator]);
+  }, [applyAeonTab, positionTabIndicator]);
 
   // Attach native scrollend listener when supported for instant snap completion
   useEffect(() => {
@@ -3602,19 +3795,19 @@ export default function App() {
     if (w <= 0) return;
 
     if (!programmaticTrackScrollRef.current) {
-      const progress = Math.max(0, Math.min(STUDIO_ORDER.length - 1, track.scrollLeft / w));
+      const progress = Math.max(0, Math.min(AEON_TAB_ORDER.length - 1, track.scrollLeft / w));
       const i0 = Math.floor(progress);
-      const i1 = Math.min(STUDIO_ORDER.length - 1, Math.ceil(progress));
+      const i1 = Math.min(AEON_TAB_ORDER.length - 1, Math.ceil(progress));
       const t = progress - i0;
-      const btn0 = tabButtonRefs.current[STUDIO_ORDER[i0]];
-      const btn1 = tabButtonRefs.current[STUDIO_ORDER[i1]];
+      const btn0 = tabButtonRefs.current[AEON_TAB_ORDER[i0]];
+      const btn1 = tabButtonRefs.current[AEON_TAB_ORDER[i1]];
       const indicator = tabIndicatorRef.current;
       if (btn0 && btn1 && indicator) {
-        const inset = 10;
+        const inset = 12;
         const left0 = btn0.offsetLeft + inset;
-        const width0 = Math.max(16, btn0.offsetWidth - inset * 2);
+        const width0 = Math.max(18, btn0.offsetWidth - inset * 2);
         const left1 = btn1.offsetLeft + inset;
-        const width1 = Math.max(16, btn1.offsetWidth - inset * 2);
+        const width1 = Math.max(18, btn1.offsetWidth - inset * 2);
         const lerpLeft = left0 + (left1 - left0) * t;
         const lerpWidth = width0 + (width1 - width0) * t;
         indicator.style.transition = 'none';
@@ -3631,17 +3824,9 @@ export default function App() {
     }, 115);
   }, [settleStudioTrackSwipe]);
 
-  // Alt + Left/Right Arrow smooth studio navigation across all 7 studios
+  // Alt + Left/Right Arrow smooth tab navigation across Live Voice, Connectors, Services
   useEffect(() => {
-    const order: TopNavKey[] = [
-      'assistant',
-      'chat',
-      'gmail',
-      'sheets',
-      'room',
-      'explore',
-      'brain',
-    ];
+    const order: AeonTabKey[] = ['voice', 'connectors', 'services'];
     const onStudioKey = (e: KeyboardEvent) => {
       if (!isSessionUnlockedRef.current || !e.altKey) return;
       if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
@@ -3655,11 +3840,11 @@ export default function App() {
       e.preventDefault();
       const delta = e.key === 'ArrowRight' ? 1 : -1;
       const nextIndex = (activeStudioIndexRef.current + delta + order.length) % order.length;
-      handleSelectTopNav(order[nextIndex]);
+      handleSelectAeonTab(order[nextIndex]);
     };
     window.addEventListener('keydown', onStudioKey);
     return () => window.removeEventListener('keydown', onStudioKey);
-  }, [handleSelectTopNav]);
+  }, [handleSelectAeonTab]);
 
   const handleNavigateToAuth = useCallback(
     (mode: AuthPageMode, redirectOverride?: AuthRedirectTarget) => {
@@ -3698,7 +3883,7 @@ export default function App() {
       });
       showToast(
         isNewAccount
-          ? `Welcome to EON, ${user.displayName}`
+          ? `Welcome to AEON, ${user.displayName}`
           : `Welcome back, ${user.displayName}`
       );
     },
@@ -3718,45 +3903,40 @@ export default function App() {
     <MotionConfig reducedMotion="user">
     <div
       className="relative h-[100dvh] w-full flex flex-col bg-[#08080A] text-[#F4F4F6] overflow-hidden"
-      style={{ '--eon-header-height': `${headerHeight}px` } as React.CSSProperties}
+      style={
+        {
+          '--aeon-header-height': `${isSessionUnlocked ? headerHeight : 0}px`,
+          '--eon-header-height': `${isSessionUnlocked ? headerHeight : 0}px`,
+        } as React.CSSProperties
+      }
     >
-      {/* VisionOS-Inspired Floating Smoked-Glass Navigation Capsule (border-radius: 9999px) */}
+      {/* Sticky Smoked-Glass Horizontal Header (Far-left AEON cutout, Centered 3 tabs, Far-right Incognito + Account) */}
       {isSessionUnlocked && (
       <header
         ref={headerRef}
-        onPointerEnter={handleStageChromeHoverStart}
-        onPointerLeave={handleStageChromeHoverEnd}
-        onPointerDown={wakeStageChrome}
-        onFocus={wakeStageChrome}
-        className={`fixed top-[calc(14px+env(safe-area-inset-top))] left-1/2 -translate-x-1/2 z-40 max-w-[calc(100vw-20px)] h-[46px] px-2.5 sm:px-3.5 eon-floating-capsule eon-stage-chrome flex items-center gap-1.5 sm:gap-2.5 ${
-          stageChromeDimmed ? 'eon-stage-chrome-dimmed' : ''
-        }`}
+        className="sticky top-0 z-40 w-full aeon-sticky-header grid grid-cols-[1fr_auto_1fr] items-center px-3.5 sm:px-6 shrink-0"
       >
-        {/* Zone 1: Compact Audio-Reactive EON Brand Mark (triple-click for hidden visual controls) */}
-        <button
-          type="button"
-          onClick={handleAppTitleClick}
-          aria-label="EON — Live Stage"
-          className="relative z-10 h-8 pl-0.5 pr-1 inline-flex items-center hover:opacity-100 transition-[opacity,transform] active:scale-[0.98] whitespace-nowrap shrink-0 rounded-full touch-manipulation"
-        >
-          <HelloEonLogo
-            variant="header"
-            audioSpectrumRef={audioSpectrumRef}
-            voiceActive={isVoiceLive || isEonSpeaking}
-          />
-        </button>
+        {/* Zone 1 (Far-Left): Standalone Transparent AEON Cutout Logo (triple-click for hidden visual controls) */}
+        <div className="flex items-center justify-start min-w-0">
+          <button
+            type="button"
+            onClick={handleAppTitleClick}
+            aria-label="AEON — Live Voice"
+            className="inline-flex items-center py-1 rounded-lg hover:opacity-100 transition-opacity active:scale-[0.98] shrink-0 touch-manipulation"
+          >
+            <HelloEonLogo variant="header" />
+          </button>
+        </div>
 
-        <span aria-hidden="true" className="h-4 w-px bg-white/[0.08] shrink-0" />
-
-        {/* Zone 2: Horizontally Scrollable Studio Tabs with Muted Amethyst Sliding Indicator */}
+        {/* Zone 2 (Center): 3 Horizontal Tabs (Live Voice, Connectors, Services) with Gliding Underline Indicator */}
         <nav
           ref={tabNavRef}
-          aria-label="Main studios"
-          className="flex-1 min-w-0 h-full eon-tab-strip relative flex items-stretch"
+          aria-label="Primary navigation"
+          className="h-full eon-tab-strip relative flex items-stretch justify-center max-w-[62vw] sm:max-w-none"
         >
-          <div className="relative inline-flex items-stretch gap-0.5 px-0.5 min-w-max h-full">
-            {topNavItems.map((item) => {
-              const active = !authRouteMode && activeTopNav === item.id;
+          <div className="relative inline-flex items-stretch gap-1 sm:gap-2 px-1 min-w-max h-full">
+            {aeonTabItems.map((item) => {
+              const active = !authRouteMode && activeAeonTab === item.id;
               return (
                 <button
                   key={item.id}
@@ -3766,25 +3946,18 @@ export default function App() {
                   type="button"
                   role="tab"
                   aria-selected={active}
-                  onClick={() => handleSelectTopNav(item.id)}
-                  className={`relative px-2.5 sm:px-3 h-full inline-flex items-center gap-1.5 text-[12px] font-medium transition-colors duration-200 whitespace-nowrap shrink-0 touch-manipulation ${
+                  onClick={() => handleSelectAeonTab(item.id)}
+                  className={`relative px-3 sm:px-4 h-full inline-flex items-center text-[12.5px] font-medium transition-colors duration-200 whitespace-nowrap shrink-0 touch-manipulation ${
                     active
                       ? 'text-[#F4F4F6]'
                       : 'text-[#71717A] hover:text-[#F4F4F6]'
                   }`}
                 >
-                  <span
-                    className={`relative z-10 transition-colors duration-200 ${
-                      active ? 'text-[#A855F7]' : 'text-[#71717A]'
-                    }`}
-                  >
-                    {item.icon}
-                  </span>
                   <span className="relative z-10 tracking-[0.01em]">{item.label}</span>
                 </button>
               );
             })}
-            {/* Animated Sliding Active Tab Indicator (Muted Amethyst · cubic-bezier(0.16, 1, 0.3, 1)) */}
+            {/* Animated Sliding Active Tab Underline (cubic-bezier(0.16, 1, 0.3, 1)) */}
             <span
               ref={tabIndicatorRef}
               aria-hidden="true"
@@ -3793,11 +3966,10 @@ export default function App() {
           </div>
         </nav>
 
-        <span aria-hidden="true" className="h-4 w-px bg-white/[0.08] shrink-0" />
-
-        {/* Zone 3: Minimal Hairline Utility Controls */}
-        <div className="relative z-10 flex items-center gap-1 shrink-0">
+        {/* Zone 3 (Far-Right): Subtle Incognito Toggle Icon + Quiet Account Access */}
+        <div className="flex items-center justify-end gap-1.5 sm:gap-2 min-w-0">
           <PWAInstallButton compact />
+
           {accountUser ? (
             <div className="relative">
               <button
@@ -3805,7 +3977,7 @@ export default function App() {
                 onClick={() => setAccountMenuOpen((v) => !v)}
                 aria-expanded={accountMenuOpen}
                 aria-label="Account Menu"
-                className="h-8 pl-1 pr-2 rounded-full bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-[#F4F4F6] flex items-center gap-1.5 text-[11px] font-medium transition-colors shrink-0 whitespace-nowrap touch-manipulation"
+                className="h-8 pl-1 pr-1.5 rounded-full bg-white/[0.03] hover:bg-white/[0.07] border border-white/[0.08] text-[#F4F4F6] flex items-center gap-1 transition-colors shrink-0 touch-manipulation"
               >
                 {accountUser.photoURL ? (
                   <img
@@ -3815,13 +3987,10 @@ export default function App() {
                     className="w-5 h-5 rounded-full object-cover"
                   />
                 ) : (
-                  <span className="w-5 h-5 rounded-full bg-[#A855F7]/25 border border-[#A855F7]/45 text-[9px] font-semibold text-[#F4F4F6] flex items-center justify-center">
+                  <span className="w-5 h-5 rounded-full bg-[#A855F7]/22 border border-[#A855F7]/40 text-[9px] font-semibold text-[#F4F4F6] flex items-center justify-center">
                     {accountInitials}
                   </span>
                 )}
-                <span className="hidden lg:inline max-w-[84px] truncate text-[#F4F4F6]">
-                  {accountUser.displayName}
-                </span>
                 <ChevronDown className="w-3 h-3 text-[#71717A]" />
               </button>
 
@@ -3834,14 +4003,16 @@ export default function App() {
                   />
                   <div className="absolute right-0 mt-3 w-64 rounded-2xl eon-smoked-surface p-3 z-40 space-y-1.5">
                     <div className="pb-2.5 mb-1 border-b border-white/[0.08] space-y-0.5">
-                      <p className="text-sm font-semibold text-[#F4F4F6] truncate">
+                      <p className="text-sm font-medium text-[#F4F4F6] truncate">
                         {accountUser.displayName}
                       </p>
                       <p className="text-xs text-[#71717A] truncate">{accountUser.email}</p>
                       <p className="text-[11px] text-[#A855F7] pt-0.5">
-                        {cloudSyncActive
-                          ? 'EON Cloud Sync Active'
-                          : 'Verified EON Account'}
+                        {incognitoMode
+                          ? 'Incognito · Cloud Saving Paused'
+                          : cloudSyncActive
+                            ? 'AEON Cloud Sync Active'
+                            : 'Verified AEON Account'}
                       </p>
                     </div>
 
@@ -3907,178 +4078,216 @@ export default function App() {
             <button
               type="button"
               onClick={() => handleNavigateToAuth('login')}
-              className="h-8 px-3 rounded-full bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-[#F4F4F6] flex items-center gap-1.5 text-[11px] font-medium transition-colors shrink-0 whitespace-nowrap touch-manipulation"
+              className="h-8 px-3 rounded-full bg-white/[0.03] hover:bg-white/[0.07] border border-white/[0.08] text-[#F4F4F6] flex items-center gap-1.5 text-[11px] font-medium transition-colors shrink-0 whitespace-nowrap touch-manipulation"
             >
               <LogIn className="w-3.5 h-3.5 text-[#A855F7]" />
               <span>Sign In</span>
             </button>
           )}
 
+          {/* Far-Right Subtle Incognito Toggle Icon (Pauses saving chats & memories to cloud) */}
           <button
             type="button"
-            onClick={() => setSettingsOpen(true)}
-            aria-label="Preferences"
-            title="Preferences"
-            className="h-8 w-8 rounded-full bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-[#A1A1AA] hover:text-[#F4F4F6] flex items-center justify-center transition-colors shrink-0 touch-manipulation"
+            onClick={handleToggleIncognito}
+            aria-pressed={incognitoMode}
+            aria-label={
+              incognitoMode
+                ? 'Incognito mode active — click to resume cloud saving'
+                : 'Enable Incognito mode — pause cloud saving'
+            }
+            title={
+              incognitoMode
+                ? 'Incognito On (cloud saving paused)'
+                : 'Incognito Mode (pause cloud saving)'
+            }
+            className={`h-8 w-8 rounded-full border flex items-center justify-center transition-all shrink-0 touch-manipulation ${
+              incognitoMode
+                ? 'bg-[#A855F7]/20 border-[#A855F7]/50 text-[#C084FC] shadow-[0_0_16px_rgba(168,85,247,0.28)]'
+                : 'bg-transparent hover:bg-white/[0.05] border-white/[0.06] hover:border-white/[0.14] text-[#71717A] hover:text-[#F4F4F6]'
+            }`}
           >
-            <Settings className="w-3.5 h-3.5" />
+            <EyeOff className="w-3.5 h-3.5" />
           </button>
         </div>
       </header>
       )}
 
+      {/* Fixed Full-Bleed 3D WebGL Stage — extends edge-to-edge behind header and down behind starter whispers (zero bottom strip) */}
+      <div
+        aria-hidden={!isSessionUnlocked}
+        className={`fixed inset-0 w-screen h-[100dvh] z-0 overflow-hidden bg-[#08080A] transition-[transform,opacity,filter] duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] will-change-transform ${
+          !isSessionUnlocked
+            ? 'scale-[1.03] blur-[14px] brightness-[0.38] saturate-[0.85] pointer-events-none select-none'
+            : isVoiceSessionActive
+              ? 'scale-[1.035] opacity-100'
+              : 'scale-100 opacity-100'
+        }`}
+      >
+        {/* Subtle Organic 15s Breathing Halo Centered Behind the AEON Avatar */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden"
+        >
+          <div
+            className="h-[340px] w-[340px] sm:h-[460px] sm:w-[460px] rounded-full uai-orb-float"
+            style={{
+              background:
+                'radial-gradient(circle, rgba(168, 85, 247, 0.14) 0%, rgba(168, 85, 247, 0.045) 44%, rgba(8, 8, 10, 0) 72%)',
+            }}
+          />
+        </div>
+
+        {/* Full-Viewport Interactive WebGL Canvas */}
+        <div className="relative w-full h-full">
+          <HologramCanvas
+            preset={activePreset}
+            smartRoom={smartRoom}
+            audioSpectrumRef={audioSpectrumRef}
+            avatarStateRef={avatarStateRef}
+            avatarScreenPosRef={avatarScreenPosRef}
+            activeStudioIndex={activeStudioIndex}
+            incomingRipple={incomingRipple}
+            incomingPeerBeacon={incomingPeerBeacon}
+            participants={participants}
+            visualMode={visualMode}
+            settings={settings}
+            customAvatarAsset={customAvatarAsset}
+            selectedNodeId={isSessionUnlocked ? (selectedNode?.id ?? null) : null}
+            introActive={isSessionUnlocked && introActive}
+            skipIntroNonce={skipIntroNonce}
+            replayIntroNonce={replayIntroNonce}
+            cameraActionRef={cameraActionRef}
+            onSelectNode={(node) => {
+              if (isSessionUnlockedRef.current) setSelectedNode(node);
+            }}
+            onIdleOrbitInterrupted={() => {
+              if (isSessionUnlockedRef.current) updateSettings({ idleOrbit: false });
+            }}
+            onGlbError={(msg) => {
+              setGlbError(msg);
+              if (isSessionUnlockedRef.current) showToast(msg);
+            }}
+            onDefaultAvatarDetected={setDefaultModelFilename}
+            onAvatarMorphInfo={setAvatarMorphInfo}
+            onSpawnRipple={handleSpawnRipple}
+            onLocalCursorMove={handleLocalCursorMove}
+            onIntroProgress={handleIntroProgress}
+            onIntroGreetingCue={handleIntroGreetingCue}
+            onIntroComplete={handleIntroComplete}
+          />
+        </div>
+
+        {/* Subtle Obsidian Depth Atmosphere */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 z-[1] uai-ambient-aura"
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 z-[1] uai-landing-aurora"
+        />
+      </div>
+
       {/* Offline Status Pill (auto-hidden when online) */}
       {isSessionUnlocked && <OfflineIndicator />}
 
-      {/* Full-Bleed 100dvh Viewport with Horizontal Scroll-Snap Studio Track */}
-      <main className="relative w-full h-[100dvh] overflow-hidden bg-[#08080A]">
-        {/* Feedback Toast — Floating cleanly below the smoked-glass top capsule */}
+      {/* Transparent Foreground Viewport Over Fixed Full-Bleed 3D Canvas */}
+      <main
+        className={`relative z-10 flex-1 min-h-0 w-full overflow-hidden bg-transparent ${
+          isSessionUnlocked && activeAeonTab === 'voice' && authGateStage === null
+            ? 'pointer-events-none'
+            : 'pointer-events-auto'
+        }`}
+      >
+        {/* Feedback Toast — Floating cleanly below the sticky smoked-glass header */}
         {isSessionUnlocked && toast && (
           <div
             role="status"
-            className="pointer-events-none fixed top-[72px] right-4 z-40 max-w-xs rounded-full eon-floating-capsule px-4 py-2 text-xs text-[#F4F4F6]"
+            className="pointer-events-none fixed top-[68px] right-4 z-40 max-w-xs rounded-full eon-floating-capsule px-4 py-2 text-xs text-[#F4F4F6]"
           >
             {toast}
           </div>
         )}
 
-        {/* EON Account Authentication Gate Modal */}
+        {/* AEON Account Authentication Gate Modal */}
         {authGateStage !== null && (
-          <AuthPage
-            gateStage={authGateStage}
-            mode={authRouteMode ?? 'login'}
-            redirectTarget={authRedirectTarget}
-            defaultVoice={settings.voiceName}
-            accountUser={accountUser}
-            googleBusy={authLoading}
-            verificationBusy={verificationBusy}
-            verificationNote={verificationNote}
-            initProgress={sessionInitProgress}
-            onSwitchMode={(nextMode) => {
-              setAuthRouteMode(nextMode);
-              pushAuthRoute(nextMode, authRedirectTarget);
-            }}
-            onGoogleAuthenticate={handleGoogleSignIn}
-            onEmailAuthenticated={handleEmailAuthenticated}
-            onResendVerification={handleResendVerification}
-            onRefreshVerification={handleRefreshVerification}
-            onRetrySessionInit={() => setSessionInitNonce((n) => n + 1)}
-            onSignOut={handleGoogleSignOut}
-          />
+          <div className="pointer-events-auto">
+            <AuthPage
+              gateStage={authGateStage}
+              mode={authRouteMode ?? 'login'}
+              redirectTarget={authRedirectTarget}
+              defaultVoice={settings.voiceName}
+              accountUser={accountUser}
+              googleBusy={authLoading}
+              verificationBusy={verificationBusy}
+              verificationNote={verificationNote}
+              initProgress={sessionInitProgress}
+              onSwitchMode={(nextMode) => {
+                setAuthRouteMode(nextMode);
+                pushAuthRoute(nextMode, authRedirectTarget);
+              }}
+              onGoogleAuthenticate={handleGoogleSignIn}
+              onEmailAuthenticated={handleEmailAuthenticated}
+              onResendVerification={handleResendVerification}
+              onRefreshVerification={handleRefreshVerification}
+              onRetrySessionInit={() => setSessionInitNonce((n) => n + 1)}
+              onSignOut={handleGoogleSignOut}
+            />
+          </div>
         )}
 
-        {/* Horizontal scroll-snap-type: x mandatory Track across all 8 Studios */}
+        {/* Horizontal scroll-snap-type: x mandatory Track across Live Voice, Connectors, Services */}
         <div
           ref={studioTrackRef}
           onScroll={handleStudioTrackScroll}
-          className={`eon-studio-track ${!isSessionUnlocked ? '!overflow-x-hidden' : ''}`}
+          className={`eon-studio-track bg-transparent ${!isSessionUnlocked ? '!overflow-x-hidden' : ''}`}
         >
-          {/* Slide 0: Live 3D Hologram Stage */}
+          {/* Slide 0: Live Voice (Transparent overlay over the Fixed Full-Bleed 3D Avatar Stage) */}
           <div
             role="tabpanel"
-            aria-label="3D Hologram Stage"
-            className="eon-studio-slide bg-[#060609]"
+            aria-label="Live Voice"
+            className="eon-studio-slide bg-transparent pointer-events-none"
           >
-            <div
-              aria-hidden={!isSessionUnlocked}
-              className={`absolute inset-0 transition-[transform,opacity,filter] duration-500 ease-out will-change-transform ${
-                !isSessionUnlocked
-                  ? 'scale-[1.03] blur-[14px] brightness-[0.38] saturate-[0.85] pointer-events-none select-none'
-                  : 'scale-100 opacity-100'
-              }`}
-            >
-              <HologramCanvas
-                preset={activePreset}
-                smartRoom={smartRoom}
-                audioSpectrumRef={audioSpectrumRef}
-                avatarStateRef={avatarStateRef}
-                avatarScreenPosRef={avatarScreenPosRef}
-                activeStudioIndex={activeStudioIndex}
-                incomingRipple={incomingRipple}
-                incomingPeerBeacon={incomingPeerBeacon}
-                participants={participants}
-                visualMode={visualMode}
-                settings={settings}
-                customAvatarAsset={customAvatarAsset}
-                selectedNodeId={isSessionUnlocked ? (selectedNode?.id ?? null) : null}
-                introActive={isSessionUnlocked && introActive}
-                skipIntroNonce={skipIntroNonce}
-                replayIntroNonce={replayIntroNonce}
-                cameraActionRef={cameraActionRef}
-                onSelectNode={(node) => {
-                  if (isSessionUnlockedRef.current) setSelectedNode(node);
-                }}
-                onIdleOrbitInterrupted={() => {
-                  if (isSessionUnlockedRef.current) updateSettings({ idleOrbit: false });
-                }}
-                onGlbError={(msg) => {
-                  setGlbError(msg);
-                  if (isSessionUnlockedRef.current) showToast(msg);
-                }}
-                onDefaultAvatarDetected={setDefaultModelFilename}
-                onAvatarMorphInfo={setAvatarMorphInfo}
-                onSpawnRipple={handleSpawnRipple}
-                onLocalCursorMove={handleLocalCursorMove}
-                onIntroProgress={handleIntroProgress}
-                onIntroGreetingCue={handleIntroGreetingCue}
-                onIntroComplete={handleIntroComplete}
-              />
-            </div>
-
-            {/* Subtle Architectural Grid & Chromatic Atmosphere */}
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-0 z-[1] uai-grid-overlay"
-            />
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-0 z-[1] uai-ambient-aura"
-            />
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-0 z-[1] uai-landing-aurora"
-            />
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-0 z-[1] uai-landing-aurora-secondary"
-            />
-
-            {/* 7-Second Live Three.js EON Awakening Intro Overlay */}
-            {isSessionUnlocked && (
-              <AwakeningOverlay
-                visible={introActive}
-                progress={introProgress}
-                phaseLabel={introPhaseLabel}
-                autoplayBlocked={musicAutoplayBlocked}
-                skipOnLaunch={settings.skipIntroOnLaunch}
-                onSkip={handleSkipIntro}
-                onUnlockAudio={() => void handleUnlockAudio()}
-                onToggleSkipOnLaunch={(skip) => updateSettings({ skipIntroOnLaunch: skip })}
-              />
-            )}
-
-            {/* Contextual 3D Orb Feature Guide */}
-            {isSessionUnlocked && selectedNode && activeTopNav === 'assistant' && (
-              <div className="pointer-events-none absolute top-[74px] right-3 left-3 sm:left-auto sm:top-[76px] sm:right-6 z-20 flex justify-end">
-                <NodeInspectorHud
-                  node={selectedNode}
-                  onFocusCloser={(nodeId) => cameraActionRef.current?.focusNode(nodeId)}
-                  onSelectConnected={(nextNode) => {
-                    setSelectedNode(nextNode);
-                    cameraActionRef.current?.focusNode(nextNode.id);
-                  }}
-                  onOpenFeature={handleOpenOrbFeature}
-                  onReturnOverview={() => {
-                    setSelectedNode(null);
-                    cameraActionRef.current?.resetCamera();
-                  }}
-                  onClose={() => setSelectedNode(null)}
+            {/* Awakening Intro Overlay */}
+            {isSessionUnlocked && introActive && (
+              <div className="pointer-events-auto">
+                <AwakeningOverlay
+                  visible={introActive}
+                  progress={introProgress}
+                  phaseLabel={introPhaseLabel}
+                  autoplayBlocked={musicAutoplayBlocked}
+                  skipOnLaunch={settings.skipIntroOnLaunch}
+                  onSkip={handleSkipIntro}
+                  onUnlockAudio={() => void handleUnlockAudio()}
+                  onToggleSkipOnLaunch={(skip) => updateSettings({ skipIntroOnLaunch: skip })}
                 />
               </div>
             )}
 
-            {/* Floating VisionOS Bottom Voice Micro-Dock */}
-            {isSessionUnlocked && !introActive && (
+            {/* Contextual 3D Orb Feature Guide */}
+            {isSessionUnlocked && selectedNode && activeAeonTab === 'voice' && (
+              <div className="pointer-events-none absolute top-4 right-3 left-3 sm:left-auto sm:top-5 sm:right-6 z-20 flex justify-end">
+                <div className="pointer-events-auto">
+                  <NodeInspectorHud
+                    node={selectedNode}
+                    onFocusCloser={(nodeId) => cameraActionRef.current?.focusNode(nodeId)}
+                    onSelectConnected={(nextNode) => {
+                      setSelectedNode(nextNode);
+                      cameraActionRef.current?.focusNode(nextNode.id);
+                    }}
+                    onOpenFeature={handleOpenOrbFeature}
+                    onReturnOverview={() => {
+                      setSelectedNode(null);
+                      cameraActionRef.current?.resetCamera();
+                    }}
+                    onClose={() => setSelectedNode(null)}
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* AEON Welcome State & Seamless Active Listening Bottom Control Pill */}
+            {isSessionUnlocked && !introActive && activeAeonTab === 'voice' && (
               <BottomControlDock
                 stageChromeDimmed={stageChromeDimmed}
                 onChromeHoverStart={handleStageChromeHoverStart}
@@ -4086,19 +4295,15 @@ export default function App() {
                 onWakeChrome={wakeStageChrome}
                 voiceStatus={voiceStatus}
                 voiceMuted={voiceMuted}
-                isEonSpeaking={isEonSpeaking}
-                liveTranscriptEnabled={liveTranscriptEnabled}
-                alwaysOnHearing={settings.alwaysOnHearing}
-                wakeWordStatus={wakeWordStatus}
-                chatOpen={chatOpen}
-                avatarScreenPosRef={avatarScreenPosRef}
-                onMicDroppedOnAvatar={handleMicDroppedOnAvatar}
+                voicePaused={voicePaused}
+                chatOpen={chatOverlayOpen}
                 voiceDialogueSlot={
-                  !radarOpen && (isVoiceLive || voiceStatus === 'error') ? (
+                  isVoiceLive || voiceStatus === 'error' ? (
                     <LiveSentenceCaptionCard
                       voiceStatus={voiceStatus}
                       voiceStatusText={voiceStatusText}
                       voiceMuted={voiceMuted}
+                      voicePaused={voicePaused}
                       liveTranscriptEnabled={liveTranscriptEnabled}
                       userSentence={liveUserLine}
                       userSentenceKey={liveUserSentenceKey}
@@ -4113,152 +4318,184 @@ export default function App() {
                     />
                   ) : null
                 }
-                onToggleChat={() => handleSelectTopNav('chat')}
-                onToggleVoice={() => void handleToggleVoice()}
+                onStartTalking={(whisper) => void handleStartTalking(whisper)}
+                onEndVoice={handleEndVoice}
                 onToggleVoiceMute={handleToggleMute}
-                onToggleLiveTranscript={handleToggleLiveTranscript}
-                onToggleAlwaysOnHearing={handleToggleAlwaysOnHearing}
+                onToggleVoicePause={handleToggleVoicePause}
+                onKeyboardHandoff={handleKeyboardHandoff}
               />
             )}
           </div>
 
-          {/* Slides 1–7: Independently Scrollable Luxury Studio Panels (Unlocked Only) */}
+          {/* Slide 1: Connectors (Accounts, Workspace Channels & Hardware Bridges) */}
           {isSessionUnlocked && (
-            <>
-              {/* Slide 1: AI Chat & Pulse Format Studio */}
-              <div role="tabpanel" aria-label="Chat Studio" className="eon-studio-slide">
-                <ChatDrawer
-                  open
-                  messages={messages}
-                  threads={chatThreads}
-                  activeThreadId={activeChatThreadId}
-                  threadsLoading={chatThreadsLoading}
-                  messagesLoading={chatMessagesLoading}
-                  syncState={
-                    firebaseUser
-                      ? firebaseUser.emailVerified
-                        ? 'synced'
-                        : 'unverified'
-                      : 'guest'
-                  }
-                  mode={chatMode}
-                  busy={chatBusy}
-                  speakingMessageId={speakingMessageId}
-                  onModeChange={setChatMode}
-                  onSendMessage={(txt) => sendChatRequest(txt)}
-                  onSpeakMessage={(id, txt) => void synthesizeAndPlaySpeech(txt, undefined, id)}
-                  onNewThread={handleNewChatThread}
-                  onSelectThread={handleSelectChatThread}
-                  onRenameThread={handleRenameChatThread}
-                  onDeleteThread={handleDeleteChatThread}
-                  onRequestSignIn={() => handleNavigateToAuth('login', 'chat')}
-                  onRequestVerifyRefresh={() => void handleRefreshVerification()}
-                  onOpenGmail={() => handleSelectTopNav('gmail')}
-                  onOpenSheets={() => handleSelectTopNav('sheets')}
-                  onClose={() => handleSelectTopNav('assistant')}
-                />
-              </div>
+            <div role="tabpanel" aria-label="Connectors" className="eon-studio-slide pointer-events-auto">
+              <ConnectorsHub
+                activeView={connectorSubView}
+                onSelectView={setConnectorSubView}
+                googleConnected={googleConnected}
+                googleEmail={googleUser?.email ?? accountUser?.email}
+                authLoading={authLoading}
+                syncingWorkspace={workspaceSyncing || gmailSyncing}
+                unreadMailCount={gmailMessages.filter((m) => m.isUnread).length}
+                upcomingEventCount={events.length}
+                openTaskCount={tasks.filter((t) => !t.completed).length}
+                smartRoom={smartRoom}
+                bridgeEnabled={Boolean(bridgeConfig.webhookUrl.trim())}
+                accountUser={accountUser}
+                cloudSyncActive={cloudSyncActive}
+                incognitoMode={incognitoMode}
+                historyCount={loginHistory.length + locationHistory.length}
+                onConnectGoogle={() => {
+                  void handleGoogleSignIn().catch(() => {});
+                }}
+                onSyncWorkspace={() => {
+                  void syncGoogleWorkspaceData();
+                  void refreshGmailMessages();
+                }}
+                onToggleIncognito={handleToggleIncognito}
+                onOpenDataHistory={() => setDataHistoryOpen(true)}
+                onOpenPreferences={() => setSettingsOpen(true)}
+                gmailSlot={
+                  <GmailPage
+                    user={googleUser}
+                    googleConnected={googleConnected}
+                    authLoading={authLoading}
+                    syncing={gmailSyncing}
+                    error={workspaceError}
+                    messages={gmailMessages}
+                    onSignIn={async () => {
+                      try {
+                        await handleGoogleSignIn();
+                      } catch {
+                        // surfaced via workspaceError
+                      }
+                    }}
+                    onSignOut={handleGoogleSignOut}
+                    onRefresh={refreshGmailMessages}
+                    onStageMutation={handleStageMutation}
+                    onAskEonAboutEmail={(prompt) => {
+                      setActiveAeonTab('services');
+                      setServiceSubView('chat');
+                      setChatMode('companion');
+                      void sendChatRequest(prompt, 'companion');
+                    }}
+                    onBackToStage={() => setConnectorSubView('overview')}
+                  />
+                }
+                plannerSlot={
+                  <PlannerPanel
+                    user={googleUser}
+                    googleConnected={googleConnected}
+                    authLoading={authLoading}
+                    syncing={workspaceSyncing}
+                    error={workspaceError}
+                    initialTab={plannerTab}
+                    spreadsheetId={spreadsheetId}
+                    spreadsheetUrl={spreadsheetUrl}
+                    spreadsheetTitle={spreadsheetTitle}
+                    sheetRows={sheetRows}
+                    events={events}
+                    tasks={tasks}
+                    onSignIn={async () => {
+                      try {
+                        await handleGoogleSignIn();
+                      } catch {
+                        // surfaced via workspaceError
+                      }
+                    }}
+                    onSignOut={handleGoogleSignOut}
+                    onRefresh={() => syncGoogleWorkspaceData()}
+                    onConnectExistingSheet={handleConnectExistingSheet}
+                    onStageMutation={handleStageMutation}
+                    onClose={() => setConnectorSubView('overview')}
+                  />
+                }
+                smartRoomSlot={
+                  <SmartRoomSidebar
+                    smartRoom={smartRoom}
+                    routines={routines}
+                    bridgeConfig={bridgeConfig}
+                    onUpdateBridgeConfig={setBridgeConfig}
+                    onUpdateSmartRoom={handleUpdateSmartRoom}
+                    onRunRoutine={handleRunRoutine}
+                    onOpenSkills={() => setSkillsOpen(true)}
+                    onBackToStage={() => setConnectorSubView('overview')}
+                    onNotify={showToast}
+                  />
+                }
+              />
+            </div>
+          )}
 
-              {/* Slide 2: Gmail Command Center */}
-              <div role="tabpanel" aria-label="Gmail Studio" className="eon-studio-slide">
-                <GmailPage
-                  user={googleUser}
-                  googleConnected={googleConnected}
-                  authLoading={authLoading}
-                  syncing={gmailSyncing}
-                  error={workspaceError}
-                  messages={gmailMessages}
-                  onSignIn={async () => {
-                    try {
-                      await handleGoogleSignIn();
-                    } catch {
-                      // surfaced via workspaceError
+          {/* Slide 2: Services (Quick AI Tools: AI Chat & Pulse Format, Web Search, Living Memory) */}
+          {isSessionUnlocked && (
+            <div role="tabpanel" aria-label="Services" className="eon-studio-slide pointer-events-auto">
+              <ServicesHub
+                activeView={serviceSubView}
+                onSelectView={setServiceSubView}
+                messageCount={messages.filter((m) => m.id !== 'welcome-1').length}
+                memoryCount={preferences.length + routines.length}
+                incognitoMode={incognitoMode}
+                chatSlot={
+                  <ChatDrawer
+                    open
+                    messages={messages}
+                    threads={chatThreads}
+                    activeThreadId={activeChatThreadId}
+                    threadsLoading={chatThreadsLoading}
+                    messagesLoading={chatMessagesLoading}
+                    syncState={
+                      incognitoMode
+                        ? 'guest'
+                        : firebaseUser
+                          ? firebaseUser.emailVerified
+                            ? 'synced'
+                            : 'unverified'
+                          : 'guest'
                     }
-                  }}
-                  onSignOut={handleGoogleSignOut}
-                  onRefresh={refreshGmailMessages}
-                  onStageMutation={handleStageMutation}
-                  onAskEonAboutEmail={(prompt) => {
-                    handleSelectTopNav('chat');
-                    setChatMode('companion');
-                    void sendChatRequest(prompt, 'companion');
-                  }}
-                  onBackToStage={() => handleSelectTopNav('assistant')}
-                />
-              </div>
-
-              {/* Slide 3: Planner — Google Sheets, Daily Tasks & Calendar */}
-              <div role="tabpanel" aria-label="Planner Studio" className="eon-studio-slide">
-                <PlannerPanel
-                  user={googleUser}
-                  googleConnected={googleConnected}
-                  authLoading={authLoading}
-                  syncing={workspaceSyncing}
-                  error={workspaceError}
-                  initialTab={plannerTab}
-                  spreadsheetId={spreadsheetId}
-                  spreadsheetUrl={spreadsheetUrl}
-                  spreadsheetTitle={spreadsheetTitle}
-                  sheetRows={sheetRows}
-                  events={events}
-                  tasks={tasks}
-                  onSignIn={async () => {
-                    try {
-                      await handleGoogleSignIn();
-                    } catch {
-                      // surfaced via workspaceError
-                    }
-                  }}
-                  onSignOut={handleGoogleSignOut}
-                  onRefresh={() => syncGoogleWorkspaceData()}
-                  onConnectExistingSheet={handleConnectExistingSheet}
-                  onStageMutation={handleStageMutation}
-                  onClose={() => handleSelectTopNav('assistant')}
-                />
-              </div>
-
-              {/* Slide 4: Smart Room & Device Bridge */}
-              <div role="tabpanel" aria-label="Smart Room Studio" className="eon-studio-slide">
-                <SmartRoomSidebar
-                  smartRoom={smartRoom}
-                  routines={routines}
-                  bridgeConfig={bridgeConfig}
-                  onUpdateBridgeConfig={setBridgeConfig}
-                  onUpdateSmartRoom={handleUpdateSmartRoom}
-                  onRunRoutine={handleRunRoutine}
-                  onOpenSkills={() => setSkillsOpen(true)}
-                  onBackToStage={() => handleSelectTopNav('assistant')}
-                  onNotify={showToast}
-                />
-              </div>
-
-              {/* Slide 5: Live Explore */}
-              <div role="tabpanel" aria-label="Explore Studio" className="eon-studio-slide">
-                <ExplorePanel
-                  googleConnected={googleConnected}
-                  onStageMutation={handleStageMutation}
-                  onClose={() => handleSelectTopNav('assistant')}
-                />
-              </div>
-
-              {/* Slide 6: My Memory */}
-              <div role="tabpanel" aria-label="My Memory" className="eon-studio-slide">
-                <AdaptiveBrainPanel
-                  preferences={preferences}
-                  habits={habits}
-                  routines={routines}
-                  smartRoom={smartRoom}
-                  events={events}
-                  tasks={tasks}
-                  onAddPreference={handleAddPreference}
-                  onDeletePreference={handleDeletePreference}
-                  onSaveSuggestedRoutine={handleSaveSuggestedRoutine}
-                  onRunRoutine={handleRunRoutine}
-                  onDeleteRoutine={handleDeleteRoutine}
-                  onClose={() => handleSelectTopNav('assistant')}
-                />
-              </div>
-            </>
+                    mode={chatMode}
+                    busy={chatBusy}
+                    speakingMessageId={speakingMessageId}
+                    onModeChange={setChatMode}
+                    onSendMessage={(txt) => sendChatRequest(txt)}
+                    onSpeakMessage={(id, txt) => void synthesizeAndPlaySpeech(txt, undefined, id)}
+                    onNewThread={handleNewChatThread}
+                    onSelectThread={handleSelectChatThread}
+                    onRenameThread={handleRenameChatThread}
+                    onDeleteThread={handleDeleteChatThread}
+                    onRequestSignIn={() => handleNavigateToAuth('login', 'chat')}
+                    onRequestVerifyRefresh={() => void handleRefreshVerification()}
+                    onOpenGmail={() => handleSelectTopNav('gmail')}
+                    onOpenSheets={() => handleSelectTopNav('sheets')}
+                    onClose={() => setServiceSubView('overview')}
+                  />
+                }
+                searchSlot={
+                  <ExplorePanel
+                    googleConnected={googleConnected}
+                    onStageMutation={handleStageMutation}
+                    onClose={() => setServiceSubView('overview')}
+                  />
+                }
+                memorySlot={
+                  <AdaptiveBrainPanel
+                    preferences={preferences}
+                    habits={habits}
+                    routines={routines}
+                    smartRoom={smartRoom}
+                    events={events}
+                    tasks={tasks}
+                    onAddPreference={handleAddPreference}
+                    onDeletePreference={handleDeletePreference}
+                    onSaveSuggestedRoutine={handleSaveSuggestedRoutine}
+                    onRunRoutine={handleRunRoutine}
+                    onDeleteRoutine={handleDeleteRoutine}
+                    onClose={() => setServiceSubView('overview')}
+                  />
+                }
+              />
+            </div>
           )}
         </div>
       </main>
@@ -4294,12 +4531,17 @@ export default function App() {
       />
       )}
 
-      {/* Core EON Preferences Modal */}
+      {/* Core AEON Preferences Modal */}
       {isSessionUnlocked && (
       <SettingsModal
         open={settingsOpen}
         settings={settings}
         isTestingVoice={testingVoice}
+        customGlbName={customAvatarAsset?.name ?? null}
+        customGlbUrl={customAvatarAsset?.source === 'url' ? customAvatarAsset.url : null}
+        defaultModelFilename={defaultModelFilename}
+        glbError={glbError}
+        avatarMorphInfo={avatarMorphInfo}
         onClose={() => setSettingsOpen(false)}
         onUpdateSettings={updateSettings}
         onTestVoice={(voiceName, greetingStyle) =>
@@ -4311,6 +4553,9 @@ export default function App() {
             voiceName
           )
         }
+        onUploadGlb={handleUploadGlb}
+        onLoadGlbUrl={handleLoadGlbUrl}
+        onResetGlb={handleResetGlb}
         onOpenDataHistory={() => setDataHistoryOpen(true)}
       />
       )}
@@ -4323,6 +4568,7 @@ export default function App() {
         activePreset={activePreset}
         activeVisualMode={visualMode}
         customGlbName={customAvatarAsset?.name ?? null}
+        customGlbUrl={customAvatarAsset?.source === 'url' ? customAvatarAsset.url : null}
         defaultModelFilename={defaultModelFilename}
         glbError={glbError}
         avatarMorphInfo={avatarMorphInfo}
@@ -4335,6 +4581,7 @@ export default function App() {
         onResetCamera={() => cameraActionRef.current?.resetCamera()}
         onReplayIntro={handleReplayIntro}
         onUploadGlb={handleUploadGlb}
+        onLoadGlbUrl={handleLoadGlbUrl}
         onResetGlb={handleResetGlb}
         onSelectAmbientTrack={(trackId) => {
           updateSettings({ ambientTrack: trackId, musicEnabled: true, musicMuted: false });

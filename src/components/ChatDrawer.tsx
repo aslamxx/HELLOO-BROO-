@@ -425,7 +425,7 @@ export const ChatDrawer: React.FC<ChatDrawerProps> = ({
                 ? 'Transcribing...'
                 : isPulseMode
                   ? 'Paste text to polish...'
-                  : 'Ask EON anything...'
+                  : 'Ask AEON anything...'
             }
             className="flex-1 min-w-0 h-10 px-3 bg-transparent text-sm text-[#F4F4F6] placeholder-[#71717A] focus:outline-none"
           />

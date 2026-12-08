@@ -203,7 +203,7 @@ export class CosmicEventDirector {
   private isSoftwareGl: boolean;
   private lastEventLabel = '';
 
-  constructor(isSoftwareGl: boolean) {
+  constructor(isSoftwareGl: boolean, includeOrbitalTraffic = false) {
     this.isSoftwareGl = isSoftwareGl;
 
     // 1. Pooled Meteors (pool size 6 for single meteors + showers)
@@ -250,167 +250,162 @@ export class CosmicEventDirector {
       });
     }
 
-    // 2. LAYER 3 — ORBITAL LAYER: 3 Distinct Multi-Part Procedural Satellites across 3 Depth Planes
-    //    + Deep-Background ISS & Cargo Module Silhouettes with Faint Motion-Trail Arcs
-    const solarTex = createSolarArrayTexture();
-    const kaptonTex = createKaptonFoilTexture();
+    // 2. Optional Layer-3 orbital craft (disabled by default to keep the AEON stage free of cylindrical debris)
+    if (includeOrbitalTraffic) {
+      const solarTex = createSolarArrayTexture();
+      const kaptonTex = createKaptonFoilTexture();
 
-    const satMats: SatelliteMaterials = {
-      kaptonGold: new THREE.MeshStandardMaterial({
-        map: kaptonTex,
-        color: new THREE.Color(0xf0b849),
-        metalness: 0.92,
-        roughness: 0.26,
-        emissive: new THREE.Color(0x4a2e05),
-        emissiveIntensity: 0.24,
-      }),
-      silverTruss: new THREE.MeshStandardMaterial({
-        color: new THREE.Color(0xcbd5e1),
-        metalness: 0.92,
-        roughness: 0.28,
-        emissive: new THREE.Color(0x1e293b),
-        emissiveIntensity: 0.18,
-      }),
-      solarBlue: new THREE.MeshPhysicalMaterial({
-        map: solarTex,
-        color: new THREE.Color(0x1d4ed8),
-        metalness: 0.58,
-        roughness: 0.2,
-        clearcoat: 0.85,
-        clearcoatRoughness: 0.16,
-        emissive: new THREE.Color(0x0c2859),
-        emissiveIntensity: 0.42,
-      }),
-      thermalWhite: new THREE.MeshStandardMaterial({
-        color: new THREE.Color(0xdbe4f0),
-        metalness: 0.22,
-        roughness: 0.54,
-        emissive: new THREE.Color(0x1e293b),
-        emissiveIntensity: 0.18,
-      }),
-      darkOptic: new THREE.MeshStandardMaterial({
-        color: new THREE.Color(0x0f172a),
-        metalness: 0.85,
-        roughness: 0.12,
-        emissive: new THREE.Color(0x0e3a5c),
-        emissiveIntensity: 0.35,
-      }),
-    };
-    this.disposables.push(
-      solarTex,
-      kaptonTex,
-      satMats.kaptonGold,
-      satMats.silverTruss,
-      satMats.solarBlue,
-      satMats.thermalWhite,
-      satMats.darkOptic
-    );
+      const satMats: SatelliteMaterials = {
+        kaptonGold: new THREE.MeshStandardMaterial({
+          map: kaptonTex,
+          color: new THREE.Color(0xf0b849),
+          metalness: 0.92,
+          roughness: 0.26,
+          emissive: new THREE.Color(0x4a2e05),
+          emissiveIntensity: 0.24,
+        }),
+        silverTruss: new THREE.MeshStandardMaterial({
+          color: new THREE.Color(0xcbd5e1),
+          metalness: 0.92,
+          roughness: 0.28,
+          emissive: new THREE.Color(0x1e293b),
+          emissiveIntensity: 0.18,
+        }),
+        solarBlue: new THREE.MeshPhysicalMaterial({
+          map: solarTex,
+          color: new THREE.Color(0x1d4ed8),
+          metalness: 0.58,
+          roughness: 0.2,
+          clearcoat: 0.85,
+          clearcoatRoughness: 0.16,
+          emissive: new THREE.Color(0x0c2859),
+          emissiveIntensity: 0.42,
+        }),
+        thermalWhite: new THREE.MeshStandardMaterial({
+          color: new THREE.Color(0xdbe4f0),
+          metalness: 0.22,
+          roughness: 0.54,
+          emissive: new THREE.Color(0x1e293b),
+          emissiveIntensity: 0.18,
+        }),
+        darkOptic: new THREE.MeshStandardMaterial({
+          color: new THREE.Color(0x0f172a),
+          metalness: 0.85,
+          roughness: 0.12,
+          emissive: new THREE.Color(0x0e3a5c),
+          emissiveIntensity: 0.35,
+        }),
+      };
+      this.disposables.push(
+        solarTex,
+        kaptonTex,
+        satMats.kaptonGold,
+        satMats.silverTruss,
+        satMats.solarBlue,
+        satMats.thermalWhite,
+        satMats.darkOptic
+      );
 
-    // Depth Plane 1 (Foreground Close-Sight): Type A Reconnaissance & Optical Relay Satellite
-    // Orbits gracefully around outer perimeter (never clips EON)
-    const satForeground = this.buildReconSatellite(satMats, 0x22d3ee);
-    this.registerOrbitalCraft({
-      group: satForeground.group,
-      beaconMat: satForeground.beaconMat,
-      beaconFreq: 3.4,
-      angle: 0.42,
-      speed: 0.088,
-      radiusX: 6.2,
-      radiusZ: 4.5,
-      centerX: 0,
-      centerY: 2.85,
-      centerZ: 0.15,
-      inclinationAmp: 1.15,
-      inclinationFreq: 1.0,
-      rollRate: 0.14,
-      trailColorHex: 0x22d3ee,
-      trailOpacity: 0.26,
-      trailArcSpan: 0.55,
-    });
+      const satForeground = this.buildReconSatellite(satMats, 0x22d3ee);
+      this.registerOrbitalCraft({
+        group: satForeground.group,
+        beaconMat: satForeground.beaconMat,
+        beaconFreq: 3.4,
+        angle: 0.42,
+        speed: 0.088,
+        radiusX: 6.2,
+        radiusZ: 4.5,
+        centerX: 0,
+        centerY: 2.85,
+        centerZ: 0.15,
+        inclinationAmp: 1.15,
+        inclinationFreq: 1.0,
+        rollRate: 0.14,
+        trailColorHex: 0x22d3ee,
+        trailOpacity: 0.26,
+        trailArcSpan: 0.55,
+      });
 
-    // Depth Plane 2 (Mid-Ground Medium-Sight): Type B Dual-Dish Deep-Space Comms Satellite
-    const satMidground = this.buildCommsRelaySatellite(satMats, 0xe040a0);
-    this.registerOrbitalCraft({
-      group: satMidground.group,
-      beaconMat: satMidground.beaconMat,
-      beaconFreq: 2.6,
-      angle: 2.55,
-      speed: -0.062,
-      radiusX: 10.6,
-      radiusZ: 6.4,
-      centerX: 0.3,
-      centerY: 4.95,
-      centerZ: -5.4,
-      inclinationAmp: 1.45,
-      inclinationFreq: 1.0,
-      rollRate: -0.1,
-      trailColorHex: 0xa855f7,
-      trailOpacity: 0.24,
-      trailArcSpan: 0.65,
-    });
+      const satMidground = this.buildCommsRelaySatellite(satMats, 0xe040a0);
+      this.registerOrbitalCraft({
+        group: satMidground.group,
+        beaconMat: satMidground.beaconMat,
+        beaconFreq: 2.6,
+        angle: 2.55,
+        speed: -0.062,
+        radiusX: 10.6,
+        radiusZ: 6.4,
+        centerX: 0.3,
+        centerY: 4.95,
+        centerZ: -5.4,
+        inclinationAmp: 1.45,
+        inclinationFreq: 1.0,
+        rollRate: -0.1,
+        trailColorHex: 0xa855f7,
+        trailOpacity: 0.24,
+        trailArcSpan: 0.65,
+      });
 
-    // Depth Plane 3 (Deep Background Long-Sight): Type C Hexagonal SAR Earth-Observation Probe
-    const satDeep = this.buildSarObservationProbe(satMats, 0x38bdf8);
-    this.registerOrbitalCraft({
-      group: satDeep.group,
-      beaconMat: satDeep.beaconMat,
-      beaconFreq: 4.1,
-      angle: 4.35,
-      speed: 0.048,
-      radiusX: 15.8,
-      radiusZ: 7.8,
-      centerX: -0.4,
-      centerY: 6.8,
-      centerZ: -11.6,
-      inclinationAmp: 1.75,
-      inclinationFreq: 1.0,
-      rollRate: 0.08,
-      trailColorHex: 0x38bdf8,
-      trailOpacity: 0.22,
-      trailArcSpan: 0.72,
-    });
+      const satDeep = this.buildSarObservationProbe(satMats, 0x38bdf8);
+      this.registerOrbitalCraft({
+        group: satDeep.group,
+        beaconMat: satDeep.beaconMat,
+        beaconFreq: 4.1,
+        angle: 4.35,
+        speed: 0.048,
+        radiusX: 15.8,
+        radiusZ: 7.8,
+        centerX: -0.4,
+        centerY: 6.8,
+        centerZ: -11.6,
+        inclinationAmp: 1.75,
+        inclinationFreq: 1.0,
+        rollRate: 0.08,
+        trailColorHex: 0x38bdf8,
+        trailOpacity: 0.22,
+        trailArcSpan: 0.72,
+      });
 
-    // Deep Background Orbit: ISS Silhouette cruising smoothly with faint motion-trail arc
-    const iss = this.buildIssSilhouette(satMats);
-    this.registerOrbitalCraft({
-      group: iss.group,
-      beaconMat: iss.beaconMat,
-      beaconFreq: 1.9,
-      angle: 3.72,
-      speed: 0.036,
-      radiusX: 19.2,
-      radiusZ: 6.8,
-      centerX: 0,
-      centerY: 6.95,
-      centerZ: -16.8,
-      inclinationAmp: 2.1,
-      inclinationFreq: 1.0,
-      rollRate: 0.04,
-      trailColorHex: 0x67e8f9,
-      trailOpacity: 0.28,
-      trailArcSpan: 0.92,
-    });
+      const iss = this.buildIssSilhouette(satMats);
+      this.registerOrbitalCraft({
+        group: iss.group,
+        beaconMat: iss.beaconMat,
+        beaconFreq: 1.9,
+        angle: 3.72,
+        speed: 0.036,
+        radiusX: 19.2,
+        radiusZ: 6.8,
+        centerX: 0,
+        centerY: 6.95,
+        centerZ: -16.8,
+        inclinationAmp: 2.1,
+        inclinationFreq: 1.0,
+        rollRate: 0.04,
+        trailColorHex: 0x67e8f9,
+        trailOpacity: 0.28,
+        trailArcSpan: 0.92,
+      });
 
-    // Deep Background Orbit: Orbital Cargo Transfer Module Silhouette with faint motion-trail arc
-    const cargo = this.buildCargoModuleSilhouette(satMats);
-    this.registerOrbitalCraft({
-      group: cargo.group,
-      beaconMat: cargo.beaconMat,
-      beaconFreq: 3.0,
-      angle: 5.55,
-      speed: -0.044,
-      radiusX: 17.4,
-      radiusZ: 5.9,
-      centerX: 0.8,
-      centerY: 3.65,
-      centerZ: -15.2,
-      inclinationAmp: 1.55,
-      inclinationFreq: 1.0,
-      rollRate: 0.12,
-      trailColorHex: 0xe879f9,
-      trailOpacity: 0.24,
-      trailArcSpan: 0.82,
-    });
+      const cargo = this.buildCargoModuleSilhouette(satMats);
+      this.registerOrbitalCraft({
+        group: cargo.group,
+        beaconMat: cargo.beaconMat,
+        beaconFreq: 3.0,
+        angle: 5.55,
+        speed: -0.044,
+        radiusX: 17.4,
+        radiusZ: 5.9,
+        centerX: 0.8,
+        centerY: 3.65,
+        centerZ: -15.2,
+        inclinationAmp: 1.55,
+        inclinationFreq: 1.0,
+        rollRate: 0.12,
+        trailColorHex: 0xe879f9,
+        trailOpacity: 0.24,
+        trailArcSpan: 0.82,
+      });
+    }
 
     // 3. Pooled Volumetric Energy Wave
     const waveGeo = new THREE.RingGeometry(0.92, 1.0, 64);
@@ -428,7 +423,44 @@ export class CosmicEventDirector {
     this.waveMesh.visible = false;
     this.group.add(this.waveMesh);
 
-    // 4. Pooled Localized Particle Bursts (2 reusable burst clouds)
+    // 4. Pooled Localized Particle Bursts (2 reusable burst clouds with zero-border soft radial sprites)
+    const burstSpriteCanvas = document.createElement('canvas');
+    burstSpriteCanvas.width = 64;
+    burstSpriteCanvas.height = 64;
+    const burstCtx = burstSpriteCanvas.getContext('2d');
+    if (burstCtx) {
+      const img = burstCtx.createImageData(64, 64);
+      const half = 32;
+      const cutoff = 0.86;
+      for (let y = 0; y < 64; y++) {
+        const dy = (y + 0.5 - half) / half;
+        for (let x = 0; x < 64; x++) {
+          const dx = (x + 0.5 - half) / half;
+          const r = Math.hypot(dx, dy);
+          const idx = (y * 64 + x) * 4;
+          img.data[idx] = 255;
+          img.data[idx + 1] = 255;
+          img.data[idx + 2] = 255;
+          if (r >= cutoff) {
+            img.data[idx + 3] = 0;
+          } else {
+            const u = r / cutoff;
+            const a = Math.exp(-u * u * 4.5) * (1 - u * u) * (1 - u * u);
+            img.data[idx + 3] = Math.round(Math.max(0, Math.min(1, a)) * 255);
+          }
+        }
+      }
+      burstCtx.putImageData(img, 0, 0);
+    }
+    const burstSpriteTex = new THREE.CanvasTexture(burstSpriteCanvas);
+    burstSpriteTex.colorSpace = THREE.SRGBColorSpace;
+    burstSpriteTex.wrapS = THREE.ClampToEdgeWrapping;
+    burstSpriteTex.wrapT = THREE.ClampToEdgeWrapping;
+    burstSpriteTex.minFilter = THREE.LinearMipmapLinearFilter;
+    burstSpriteTex.magFilter = THREE.LinearFilter;
+    burstSpriteTex.needsUpdate = true;
+    this.disposables.push(burstSpriteTex);
+
     const burstPointsCount = isSoftwareGl ? 36 : 72;
     for (let b = 0; b < 2; b++) {
       const positions = new Float32Array(burstPointsCount * 3);
@@ -447,12 +479,18 @@ export class CosmicEventDirector {
       const geo = new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
       const mat = new THREE.PointsMaterial({
-        size: 0.085,
+        size: 0.16,
+        map: burstSpriteTex,
         color: new THREE.Color(b === 0 ? 0x67e8f9 : 0xe040a0),
         transparent: true,
         opacity: 0,
+        alphaTest: 0,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
+        depthTest: true,
+        sizeAttenuation: true,
+        toneMapped: false,
+        fog: false,
       });
       this.disposables.push(geo, mat);
       const pts = new THREE.Points(geo, mat);
