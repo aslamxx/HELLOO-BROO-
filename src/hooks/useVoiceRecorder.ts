@@ -1,5 +1,4 @@
 import { useCallback, useRef, useState } from 'react';
-import { buildPrivacyRequestHeaders, loadPrivacySettings } from '../services/privateVault';
 
 interface UseVoiceRecorderOptions {
   onTranscript: (transcript: string) => void;
@@ -14,11 +13,6 @@ export function useVoiceRecorder({ onTranscript }: UseVoiceRecorderOptions) {
 
   const toggleRecording = useCallback(async () => {
     setError(null);
-    const privacy = loadPrivacySettings();
-    if (privacy.posture === 'airgapped_local') {
-      setError('Cloud voice note transcription is blocked in Air-Gapped Local Mode. Use typing or Always-On local wake word.');
-      return;
-    }
     if (recording) {
       recorderRef.current?.stop();
       setRecording(false);
@@ -53,15 +47,10 @@ export function useVoiceRecorder({ onTranscript }: UseVoiceRecorderOptions) {
             reader.readAsDataURL(blob);
           });
 
-          const latestPrivacy = loadPrivacySettings();
-          if (latestPrivacy.posture === 'airgapped_local') {
-            throw new Error('Blocked: Air-Gapped Local Mode does not upload audio clips.');
-          }
           const resp = await fetch('/api/transcribe', {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
-              ...buildPrivacyRequestHeaders(latestPrivacy),
             },
             body: JSON.stringify({ audioBase64: base64, mimeType }),
           });

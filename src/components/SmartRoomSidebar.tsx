@@ -12,14 +12,13 @@ import {
   Plug,
   Power,
   Send,
-  ShieldCheck,
   Snowflake,
   Sparkles,
   Tv,
   Webhook,
   Zap,
 } from 'lucide-react';
-import type { LearnedRoutine, PrivacySettings, SmartRoomState } from '../types/eon';
+import type { LearnedRoutine, SmartRoomState } from '../types/eon';
 import {
   getNotificationPermission,
   isWebBluetoothSupported,
@@ -30,15 +29,12 @@ import {
   type BluetoothPeripheralInfo,
   type SmartBridgeConfig,
 } from '../services/deviceBridge';
-import { buildPrivacyRequestHeaders } from '../services/privateVault';
 import { RoomMatrixEmblem, SkillsPortalEmblem } from './StudioEmblems';
 
 interface SmartRoomSidebarProps {
   smartRoom: SmartRoomState;
   routines: LearnedRoutine[];
   bridgeConfig: SmartBridgeConfig;
-  privacySettings?: PrivacySettings;
-  onOpenPrivacyShield?: () => void;
   onUpdateBridgeConfig: (next: SmartBridgeConfig) => void;
   onUpdateSmartRoom: (next: SmartRoomState, logAction?: string, logDetail?: string) => void;
   onRunRoutine: (routine: LearnedRoutine) => void;
@@ -60,8 +56,6 @@ export const SmartRoomSidebar: React.FC<SmartRoomSidebarProps> = ({
   smartRoom,
   routines,
   bridgeConfig,
-  privacySettings,
-  onOpenPrivacyShield,
   onUpdateBridgeConfig,
   onUpdateSmartRoom,
   onRunRoutine,
@@ -69,9 +63,6 @@ export const SmartRoomSidebar: React.FC<SmartRoomSidebarProps> = ({
   onBackToStage,
   onNotify,
 }) => {
-  const webhooksBlocked =
-    privacySettings !== undefined &&
-    (!privacySettings.allowSmartBridgeWebhooks || privacySettings.posture === 'airgapped_local');
   const [bleScanning, setBleScanning] = useState(false);
   const [bleDevices, setBleDevices] = useState<BluetoothPeripheralInfo[]>([]);
   const [bleError, setBleError] = useState<string | null>(null);
@@ -110,13 +101,6 @@ export const SmartRoomSidebar: React.FC<SmartRoomSidebarProps> = ({
   };
 
   const handleTestBridge = async () => {
-    if (webhooksBlocked) {
-      setBridgeStatus({
-        ok: false,
-        text: 'Outbound webhooks are blocked by Privacy Shield. Enable them in Privacy Shield to test.',
-      });
-      return;
-    }
     const check = validateSafeHttpsUrl(bridgeConfig.webhookUrl);
     if (!check.valid) {
       setBridgeStatus({ ok: false, text: check.error || 'Enter a valid HTTPS webhook URL.' });
@@ -125,14 +109,10 @@ export const SmartRoomSidebar: React.FC<SmartRoomSidebarProps> = ({
     setBridgeTesting(true);
     setBridgeStatus(null);
     try {
-      const res = await triggerSmartBridgeWebhook(
-        bridgeConfig,
-        {
-          event: 'room_bridge_ping',
-          smartRoom,
-        },
-        privacySettings ? buildPrivacyRequestHeaders(privacySettings) : undefined
-      );
+      const res = await triggerSmartBridgeWebhook(bridgeConfig, {
+        event: 'room_bridge_ping',
+        smartRoom,
+      });
       setBridgeStatus({ ok: res.ok, text: res.message });
       onNotify?.(res.message);
     } catch (err) {
@@ -166,7 +146,7 @@ export const SmartRoomSidebar: React.FC<SmartRoomSidebarProps> = ({
   return (
     <section
       aria-label="Smart Room Studio"
-      className="absolute inset-0 z-30 obsidian-studio flex flex-col overflow-hidden"
+      className="relative w-full h-full obsidian-studio flex flex-col overflow-hidden"
     >
       {/* Top Studio Header */}
       <div className="shrink-0 px-4 sm:px-6 lg:px-8 py-4 border-b border-[rgba(217,70,239,0.2)] bg-[rgba(12,10,20,0.88)]">
@@ -224,7 +204,7 @@ export const SmartRoomSidebar: React.FC<SmartRoomSidebarProps> = ({
       </div>
 
       {/* Main Scrollable Studio Body */}
-      <div className="flex-1 min-h-0 overflow-y-auto custom-scroll px-4 sm:px-6 lg:px-8 py-6 pb-24 md:pb-8">
+      <div className="flex-1 min-h-0 eon-tab-panel-scroll px-4 sm:px-6 lg:px-8 pt-6 pb-12">
         <div className="max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-5">
           {/* Left Column: Climate, Lighting, Projector, Power */}
           <div className="lg:col-span-7 space-y-5">
@@ -692,24 +672,6 @@ export const SmartRoomSidebar: React.FC<SmartRoomSidebarProps> = ({
                   </p>
                 </div>
               </div>
-
-              {webhooksBlocked && (
-                <div className="rounded-xl bg-[#22D3EE]/8 border border-[#22D3EE]/25 px-3 py-2 flex items-center justify-between gap-2 text-[11px] text-[#CFFAFE]">
-                  <span className="flex items-center gap-1.5 min-w-0">
-                    <ShieldCheck className="w-3.5 h-3.5 text-[#22D3EE] shrink-0" />
-                    <span className="truncate">Outbound webhooks paused by Privacy Shield</span>
-                  </span>
-                  {onOpenPrivacyShield && (
-                    <button
-                      type="button"
-                      onClick={onOpenPrivacyShield}
-                      className="text-[11px] font-semibold text-[#67E8F9] hover:text-white underline shrink-0"
-                    >
-                      Configure
-                    </button>
-                  )}
-                </div>
-              )}
 
               <div className="space-y-2.5">
                 <input

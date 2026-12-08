@@ -71,35 +71,111 @@
   -webkit-mask-image: radial-gradient(ellipse 72% 72% at 50% 50%, rgba(0, 0, 0, 0.1) 0%, rgba(0, 0, 0, 0.85) 100%);
 }
 
-/* Seamless Watercolor-Wash Header Surface — melts smoothly into the obsidian cosmos with zero dividing lines */
-.uai-header-surface {
+/* Luxury Smoked-Glass Sticky Header with 1px translucent hairline */
+.eon-smoked-header {
   background:
-    radial-gradient(48% 180% at 50% -15%, rgba(236, 72, 153, 0.22) 0%, rgba(168, 85, 247, 0.11) 44%, rgba(6, 6, 9, 0) 80%),
-    radial-gradient(34% 170% at 10% 10%, rgba(168, 85, 247, 0.2) 0%, rgba(76, 29, 149, 0.06) 52%, rgba(6, 6, 9, 0) 82%),
-    radial-gradient(32% 170% at 90% 10%, rgba(217, 70, 239, 0.18) 0%, rgba(56, 189, 248, 0.06) 54%, rgba(6, 6, 9, 0) 82%),
-    linear-gradient(
-      180deg,
-      rgba(8, 6, 15, 0.84) 0%,
-      rgba(12, 8, 22, 0.56) 58%,
-      rgba(8, 6, 14, 0.18) 88%,
-      rgba(6, 6, 9, 0) 100%
-    );
+    radial-gradient(52% 180% at 50% -25%, rgba(236, 72, 153, 0.14) 0%, rgba(168, 85, 247, 0.06) 48%, rgba(6, 6, 9, 0) 82%),
+    radial-gradient(36% 160% at 8% 0%, rgba(168, 85, 247, 0.12) 0%, rgba(6, 6, 9, 0) 78%),
+    radial-gradient(36% 160% at 92% 0%, rgba(217, 70, 239, 0.1) 0%, rgba(6, 6, 9, 0) 78%),
+    rgba(8, 7, 14, 0.72);
+  -webkit-backdrop-filter: blur(24px) saturate(145%);
+  backdrop-filter: blur(24px) saturate(145%);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  box-shadow: 0 10px 34px rgba(3, 2, 8, 0.42);
 }
 
-.uai-header-surface::after {
-  content: "";
-  pointer-events: none;
+/* Horizontal tab bar strip with hidden scrollbars & smooth touch momentum */
+.eon-tab-strip {
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.eon-tab-strip::-webkit-scrollbar {
+  display: none;
+}
+
+/* GPU-composited sliding active tab indicator (cubic-bezier(0.16, 1, 0.3, 1)) */
+.eon-tab-indicator {
   position: absolute;
   left: 0;
-  right: 0;
-  top: 100%;
-  height: 30px;
-  background:
-    radial-gradient(60% 100% at 50% 0%, rgba(168, 85, 247, 0.09) 0%, rgba(6, 6, 9, 0) 78%),
-    linear-gradient(180deg, rgba(8, 6, 14, 0.16) 0%, rgba(6, 6, 9, 0) 100%);
+  bottom: 0;
+  width: 1px;
+  height: 2px;
+  border-radius: 9999px;
+  transform-origin: left center;
+  background: linear-gradient(90deg, #a855f7 0%, #f472b6 52%, #e879f9 100%);
+  box-shadow:
+    0 0 12px rgba(244, 114, 182, 0.72),
+    0 -2px 14px rgba(168, 85, 247, 0.42);
+  transition:
+    transform 380ms cubic-bezier(0.16, 1, 0.3, 1),
+    opacity 220ms ease;
+  will-change: transform, opacity;
+  pointer-events: none;
 }
 
-/* Crisp layered text shadows for high legibility over translucent watercolor overlays */
+/* Locked below-header viewport with horizontal scroll-snap track */
+.eon-studio-track {
+  height: calc(100dvh - var(--eon-header-height, 50px));
+  display: flex;
+  width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scroll-snap-type: x mandatory;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.eon-studio-track::-webkit-scrollbar {
+  display: none;
+}
+
+.eon-studio-slide {
+  flex: 0 0 100%;
+  width: 100%;
+  height: 100%;
+  min-width: 100%;
+  scroll-snap-align: start;
+  scroll-snap-stop: always;
+  position: relative;
+  overflow: hidden;
+}
+
+/* Independent vertical tab panel scrolling with 5% top / 7% bottom dissolve fade & hidden scrollbars */
+.eon-tab-panel-scroll {
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior-y: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0%,
+    #000 5%,
+    #000 93%,
+    transparent 100%
+  );
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0%,
+    #000 5%,
+    #000 93%,
+    transparent 100%
+  );
+}
+
+.eon-tab-panel-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+/* Crisp layered text shadows for high legibility over smoked-glass surfaces */
 .uai-text-shadow {
   text-shadow:
     0 1px 3px rgba(4, 3, 10, 0.94),
@@ -125,12 +201,12 @@
     0 0 14px rgba(103, 232, 249, 0.45);
 }
 
-/* Soft watercolor pill-free active tab mist & subtle button washes */
+/* Soft watercolor active tab mist & subtle button washes */
 .uai-watercolor-tab-active {
   background: radial-gradient(
     75% 110% at 50% 55%,
-    rgba(236, 72, 153, 0.28) 0%,
-    rgba(168, 85, 247, 0.15) 52%,
+    rgba(236, 72, 153, 0.24) 0%,
+    rgba(168, 85, 247, 0.12) 52%,
     rgba(6, 6, 9, 0) 100%
   );
 }

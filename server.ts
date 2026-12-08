@@ -43,31 +43,9 @@ async function startServer() {
   const app = express();
   app.use(express.json({ limit: '15mb' }));
 
-  const isPrivateModeRequest = (req: express.Request): boolean =>
-    req.header('x-aeon-private-mode') === '1';
-
-  const isAirGappedRequest = (req: express.Request): boolean =>
-    req.header('x-aeon-posture') === 'airgapped_local';
-
-  const isSearchAllowedForRequest = (req: express.Request): boolean => {
-    if (isAirGappedRequest(req)) return false;
-    if (isPrivateModeRequest(req)) {
-      return req.header('x-aeon-allow-search') === '1';
-    }
-    return true;
-  };
-
-  const isWebhookAllowedForRequest = (req: express.Request): boolean => {
-    if (isAirGappedRequest(req)) return false;
-    if (isPrivateModeRequest(req)) {
-      return req.header('x-aeon-allow-webhooks') === '1';
-    }
-    return true;
-  };
-
   // --- Health ---
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, service: 'AEON', privateModeSupported: true });
+    res.json({ ok: true, service: 'AEON' });
   });
 
   // --- Zero-404 Default 3D Avatar Model Discovery (granado_espada_meriel_3d_model_extract) ---
@@ -286,13 +264,6 @@ async function startServer() {
 
   app.post('/api/smart-bridge/trigger', async (req, res) => {
     try {
-      if (!isWebhookAllowedForRequest(req)) {
-        res.status(403).json({
-          error:
-            'Blocked by AEON Privacy Shield: Outbound smart-home webhooks are disabled in Private Mode. Enable Smart-Home Webhooks in Privacy Shield to allow dispatch.',
-        });
-        return;
-      }
       const { webhookUrl, authHeaderName, authToken, payload } = (req.body || {}) as {
         webhookUrl?: string;
         authHeaderName?: string;
@@ -434,30 +405,18 @@ async function startServer() {
   app.post('/api/chat', async (req, res) => {
     const startedAt = Date.now();
     try {
-      if (isAirGappedRequest(req)) {
-        res.status(403).json({
-          error: 'Blocked by AEON Air-Gap Mode: Cloud chat requests are disabled.',
-        });
-        return;
-      }
-
-      const privateMode = isPrivateModeRequest(req);
       const {
         messages,
         mode = 'companion',
         tone = 'adaptive',
         smartRoom,
         activePreset,
-        preferences: clientPreferences,
-        routines: clientRoutines,
       } = req.body as {
         messages: Array<{ role: 'user' | 'assistant'; text: string }>;
         mode?: 'companion' | 'fast' | 'think';
         tone?: ConversationToneMode;
         smartRoom: SmartRoomState;
         activePreset: HologramPreset;
-        preferences?: AdaptivePreference[];
-        routines?: LearnedRoutine[];
       };
 
       if (!Array.isArray(messages) || messages.length === 0) {
@@ -466,12 +425,7 @@ async function startServer() {
       }
 
       const ai = createGeminiClient();
-      const memory = privateMode
-        ? {
-            preferences: Array.isArray(clientPreferences) ? clientPreferences.slice(0, 32) : [],
-            routines: Array.isArray(clientRoutines) ? clientRoutines.slice(0, 24) : [],
-          }
-        : store.getMemory();
+      const memory = store.getMemory();
       const allowedTones = new Set<ConversationToneMode>(['adaptive', 'funny', 'genz', 'serious']);
       const safeTone: ConversationToneMode = allowedTones.has(tone) ? tone : 'adaptive';
       const systemInstruction = buildHelloEonSystemInstruction({
@@ -481,7 +435,6 @@ async function startServer() {
         routines: memory.routines,
         mode: mode === 'fast' ? 'fast' : 'chat',
         tone: safeTone,
-        privateMode,
       });
 
       const model = mode === 'fast' ? 'gemini-3.1-flash-lite' : 'gemini-4-hydrogen';
@@ -523,9 +476,7 @@ async function startServer() {
             if (call.name === 'pulse_format_text' && typeof args.text === 'string' && args.text.trim()) {
               const formatted = await runPulseFormat(args.text);
               pulseFormatResult = formatted;
-              if (!privateMode) {
-                store.logHabit('Used Pulse Format via EON Chat', 'voice', `${formatted.stats.totalFixes} fixes`);
-              }
+              store.logHabit('Used Pulse Format via EON Chat', 'voice', `${formatted.stats.totalFixes} fixes`);
               toolResults.push({
                 id: call.id,
                 name: call.name,
@@ -554,7 +505,7 @@ async function startServer() {
               args,
             });
 
-            if (!privateMode && call.name === 'learn_preference' && args.key && args.value) {
+            if (call.name === 'learn_preference' && args.key && args.value) {
               store.upsertPreference(
                 String(args.key),
                 String(args.value),
@@ -626,26 +577,17 @@ async function startServer() {
   app.post('/api/pulse-format', async (req, res) => {
     const startedAt = Date.now();
     try {
-      if (isAirGappedRequest(req)) {
-        res.status(403).json({
-          error: 'Blocked by AEON Air-Gap Mode: Cloud Pulse Format is disabled.',
-        });
-        return;
-      }
-      const privateMode = isPrivateModeRequest(req);
       const { text } = req.body as { text?: string };
       if (!text || !text.trim()) {
         res.status(400).json({ error: 'Please provide text to polish with Pulse Format.' });
         return;
       }
       const result = await runPulseFormat(text);
-      if (!privateMode) {
-        store.logHabit(
-          'Polished text with Pulse Format',
-          'voice',
-          `${result.stats.totalFixes} fixes across ${result.stats.wordCount} words`
-        );
-      }
+      store.logHabit(
+        'Polished text with Pulse Format',
+        'voice',
+        `${result.stats.totalFixes} fixes across ${result.stats.wordCount} words`
+      );
       res.json({
         result,
         model: 'gemini-4-hydrogen',
@@ -665,37 +607,13 @@ async function startServer() {
   // --- High Thinking Adaptive Brain Endpoint ---
   app.post('/api/think', async (req, res) => {
     try {
-      if (isAirGappedRequest(req)) {
-        res.status(403).json({
-          error: 'Blocked by AEON Air-Gap Mode: Cloud Deep Thinking is disabled.',
-        });
-        return;
-      }
-      const privateMode = isPrivateModeRequest(req);
-      const {
-        prompt,
-        goal,
-        tasks = [],
-        events = [],
-        preferences: clientPreferences,
-        habits: clientHabits,
-        routines: clientRoutines,
-      } = req.body as {
+      const { prompt, goal, tasks = [], events = [] } = req.body as {
         prompt?: string;
         goal?: string;
         tasks?: TaskItem[];
         events?: CalendarEventItem[];
-        preferences?: AdaptivePreference[];
-        habits?: ReturnType<typeof store.getMemory>['habits'];
-        routines?: LearnedRoutine[];
       };
-      const memory = privateMode
-        ? {
-            habits: Array.isArray(clientHabits) ? clientHabits.slice(0, 40) : [],
-            preferences: Array.isArray(clientPreferences) ? clientPreferences.slice(0, 32) : [],
-            routines: Array.isArray(clientRoutines) ? clientRoutines.slice(0, 24) : [],
-          }
-        : store.getMemory();
+      const memory = store.getMemory();
       const analysis = await runAdaptiveHighThinking({
         prompt: prompt || goal,
         habits: memory.habits,
@@ -717,13 +635,6 @@ async function startServer() {
   // --- Google Search Grounding Endpoint ---
   app.post('/api/search', async (req, res) => {
     try {
-      if (!isSearchAllowedForRequest(req)) {
-        res.status(403).json({
-          error:
-            'Blocked by AEON Privacy Shield: Web Search grounding is turned off in Private Mode. Enable Web Search & Maps in the Privacy Shield drawer to allow lookups.',
-        });
-        return;
-      }
       const { query } = req.body as { query?: string };
       if (!query?.trim()) {
         res.status(400).json({ error: 'Search query is required.' });
@@ -742,13 +653,6 @@ async function startServer() {
   // --- Google Maps Grounding Endpoint ---
   app.post('/api/maps', async (req, res) => {
     try {
-      if (!isSearchAllowedForRequest(req)) {
-        res.status(403).json({
-          error:
-            'Blocked by AEON Privacy Shield: Places & Maps grounding is turned off in Private Mode. Enable Web Search & Maps in the Privacy Shield drawer to allow lookups.',
-        });
-        return;
-      }
       const { query, latitude, longitude } = req.body as {
         query?: string;
         latitude?: number;
@@ -775,13 +679,6 @@ async function startServer() {
   // --- Audio Transcription Endpoint (gemini-3.5-transcribe) ---
   app.post('/api/transcribe', async (req, res) => {
     try {
-      if (isAirGappedRequest(req)) {
-        res.status(403).json({
-          error: 'Blocked by AEON Air-Gap Mode: Cloud audio transcription is disabled.',
-        });
-        return;
-      }
-      const privateMode = isPrivateModeRequest(req);
       const { audioBase64, mimeType } = req.body as {
         audioBase64?: string;
         mimeType?: string;
@@ -791,9 +688,7 @@ async function startServer() {
         return;
       }
       const transcript = await transcribeAudioClip(audioBase64, mimeType || 'audio/webm');
-      if (!privateMode) {
-        store.logHabit('Recorded voice note', 'voice', transcript.slice(0, 80));
-      }
+      store.logHabit('Recorded voice note', 'voice', transcript.slice(0, 80));
       res.json({ transcript });
     } catch (err) {
       console.error('Transcription error:', err);
@@ -1084,7 +979,6 @@ export class ErrorOverlay extends HTMLElement {
     const rawTone = (reqUrl.searchParams.get('tone') || 'adaptive') as ConversationToneMode;
     const allowedTones = new Set<ConversationToneMode>(['adaptive', 'funny', 'genz', 'serious']);
     const safeTone: ConversationToneMode = allowedTones.has(rawTone) ? rawTone : 'adaptive';
-    const isPrivateLive = reqUrl.searchParams.get('private') !== '0';
 
     let session: Awaited<ReturnType<ReturnType<typeof createGeminiClient>['live']['connect']>> | null = null;
     let isClosing = false;
@@ -1112,9 +1006,7 @@ export class ErrorOverlay extends HTMLElement {
     try {
       const ai = createGeminiClient();
       const room = store.getOrCreateRoom(roomId);
-      const memory = isPrivateLive
-        ? { preferences: [], routines: [] }
-        : store.getMemory();
+      const memory = store.getMemory();
 
       const systemInstruction = buildHelloEonSystemInstruction({
         smartRoom: room.smartRoom,
@@ -1123,7 +1015,6 @@ export class ErrorOverlay extends HTMLElement {
         routines: memory.routines,
         mode: 'voice',
         tone: safeTone,
-        privateMode: isPrivateLive,
       });
 
       const connectedSession = await ai.live.connect({
@@ -1188,7 +1079,7 @@ export class ErrorOverlay extends HTMLElement {
                 const responses = await Promise.all(
                   calls.map(async (call) => {
                     const args = (call.args || {}) as Record<string, unknown>;
-                    if (!isPrivateLive && call.name === 'learn_preference' && args.key && args.value) {
+                    if (call.name === 'learn_preference' && args.key && args.value) {
                       store.upsertPreference(
                         String(args.key),
                         String(args.value),
@@ -1346,12 +1237,6 @@ export class ErrorOverlay extends HTMLElement {
     const parsedUrl = new URL(request.url || '/', `http://${request.headers.host || 'localhost'}`);
     const pathname = parsedUrl.pathname;
     if (pathname === '/ws/room') {
-      // Multi-user room broadcasting is blocked by default in Private JARVIS Mode
-      if (parsedUrl.searchParams.get('allowRoom') !== '1') {
-        socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
-        socket.destroy();
-        return;
-      }
       roomWss.handleUpgrade(request, socket, head, (ws) => {
         roomWss.emit('connection', ws, request);
       });

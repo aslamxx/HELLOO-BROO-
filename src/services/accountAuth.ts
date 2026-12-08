@@ -77,7 +77,7 @@ export function parseAuthRouteFromLocation(): {
 }
 
 export function pushAuthRoute(
-  mode: 'login' | 'signup' | 'vault',
+  mode: 'login' | 'signup',
   redirectTarget: AuthRedirectTarget
 ): void {
   if (typeof window === 'undefined') return;

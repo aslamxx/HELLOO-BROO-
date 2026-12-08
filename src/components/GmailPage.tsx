@@ -243,7 +243,7 @@ export const GmailPage: React.FC<GmailPageProps> = ({
   };
 
   return (
-    <section className="absolute inset-0 z-20 bg-[#060609] overflow-hidden flex flex-col uai-page-enter">
+    <section className="relative w-full h-full bg-[#060609] overflow-hidden flex flex-col">
       {/* Animated Pink-Orchid Atmospheric Backdrop */}
       <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
         <div
@@ -264,7 +264,7 @@ export const GmailPage: React.FC<GmailPageProps> = ({
       </div>
 
       {/* Main Page Container */}
-      <div className="relative z-10 flex-1 min-h-0 flex flex-col max-w-7xl w-full mx-auto px-4 sm:px-8 py-5 gap-4">
+      <div className="relative z-10 flex-1 min-h-0 flex flex-col max-w-7xl w-full mx-auto px-3 sm:px-8 pt-4 pb-10 lg:py-5 gap-4 overflow-y-auto overscroll-y-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden lg:overflow-hidden">
         {/* Hero Page Banner with Animated Orbital Emblem */}
         <div className="rounded-2xl uai-panel-strong px-5 sm:px-7 py-4 flex flex-wrap items-center justify-between gap-4 relative overflow-hidden">
           <div
@@ -451,7 +451,7 @@ export const GmailPage: React.FC<GmailPageProps> = ({
         {/* Split-Pane Inbox + Reader / Composer */}
         <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-4">
           {/* Left Column: Message List */}
-          <div className="lg:col-span-5 rounded-2xl uai-panel-strong flex flex-col min-h-0 overflow-hidden">
+          <div className="lg:col-span-5 rounded-2xl uai-panel-strong flex flex-col min-h-[280px] max-h-[45dvh] lg:max-h-none lg:min-h-0 overflow-hidden">
             <div className="px-4 py-3 border-b border-[rgba(244,114,182,0.16)] flex items-center justify-between text-xs text-[#C7C3D8]">
               <span className="font-mono uppercase tracking-[0.14em] text-[10px] text-[#F472B6]">
                 {folder} · {filteredMessages.length} messages
@@ -459,7 +459,7 @@ export const GmailPage: React.FC<GmailPageProps> = ({
               {user?.email && <span className="truncate max-w-[200px]">{user.email}</span>}
             </div>
 
-            <div className="flex-1 overflow-y-auto custom-scroll divide-y divide-white/6">
+            <div className="flex-1 min-h-0 eon-tab-panel-scroll divide-y divide-white/6 py-3">
               {filteredMessages.length === 0 ? (
                 <div className="p-8 text-center space-y-2">
                   <Mail className="w-7 h-7 text-[#C9A4DB]/60 mx-auto" />
@@ -526,7 +526,7 @@ export const GmailPage: React.FC<GmailPageProps> = ({
           </div>
 
           {/* Right Column: Full Email Reader OR Compose Workspace */}
-          <div className="lg:col-span-7 rounded-2xl uai-panel-strong flex flex-col min-h-0 overflow-hidden">
+          <div className="lg:col-span-7 rounded-2xl uai-panel-strong flex flex-col min-h-[380px] lg:min-h-0 overflow-hidden">
             {composeOpen ? (
               <form onSubmit={handleStageSend} className="flex-1 flex flex-col min-h-0">
                 <div className="px-5 py-3.5 border-b border-[rgba(244,114,182,0.18)] flex items-center justify-between">
@@ -548,7 +548,7 @@ export const GmailPage: React.FC<GmailPageProps> = ({
                   </button>
                 </div>
 
-                <div className="p-5 flex-1 flex flex-col gap-3 overflow-y-auto custom-scroll">
+                <div className="px-5 pt-5 pb-10 flex-1 min-h-0 flex flex-col gap-3 eon-tab-panel-scroll">
                   <label className="space-y-1 text-xs">
                     <span className="text-[#C7C3D8]">To</span>
                     <input
@@ -699,7 +699,7 @@ export const GmailPage: React.FC<GmailPageProps> = ({
                   </div>
                 </div>
 
-                <div className="flex-1 overflow-y-auto custom-scroll p-6">
+                <div className="flex-1 min-h-0 eon-tab-panel-scroll px-5 sm:px-6 pt-6 pb-12">
                   <div className="max-w-2xl text-[14.5px] text-[#EDE7FA] leading-[1.75] whitespace-pre-wrap break-words">
                     {selectedMessage.bodyText || selectedMessage.snippet}
                   </div>

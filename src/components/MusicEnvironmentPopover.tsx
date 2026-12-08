@@ -55,7 +55,7 @@ export const MusicEnvironmentPopover: React.FC<MusicEnvironmentPopoverProps> = (
   const isActivelyPlaying = musicEnabled && !musicMuted;
 
   return (
-    <section className="absolute inset-0 z-20 bg-[#060609] overflow-hidden flex flex-col">
+    <section className="relative w-full h-full bg-[#060609] overflow-hidden flex flex-col">
       {/* Animated Pink-Orchid Atmospheric Backdrop */}
       <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
         <div
@@ -76,8 +76,8 @@ export const MusicEnvironmentPopover: React.FC<MusicEnvironmentPopoverProps> = (
       </div>
 
       {/* Main Scrollable Full-Page Soundscapes Studio */}
-      <div className="relative z-10 flex-1 overflow-y-auto custom-scroll">
-        <div className="max-w-6xl mx-auto px-4 sm:px-8 py-6 space-y-6">
+      <div className="relative z-10 flex-1 min-h-0 eon-tab-panel-scroll">
+        <div className="max-w-6xl mx-auto px-4 sm:px-8 pt-6 pb-12 space-y-6">
           {/* Header Banner */}
           <div className="rounded-2xl uai-panel-strong px-5 sm:px-7 py-5 flex flex-wrap items-center justify-between gap-4">
             <div className="flex items-center gap-3.5">

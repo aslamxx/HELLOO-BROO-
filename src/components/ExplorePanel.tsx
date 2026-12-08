@@ -12,15 +12,11 @@ import type {
   GroundingMapPlace,
   GroundingWebSource,
   PendingWorkspaceMutation,
-  PrivacySettings,
 } from '../types/eon';
-import { buildPrivacyRequestHeaders } from '../services/privateVault';
 import { ExploreCompassEmblem } from './StudioEmblems';
 
 interface ExplorePanelProps {
   googleConnected: boolean;
-  privacySettings?: PrivacySettings;
-  onOpenPrivacyShield?: () => void;
   onStageMutation: (mutation: Omit<PendingWorkspaceMutation, 'id'>) => void;
   onClose: () => void;
 }
@@ -48,8 +44,6 @@ function isSafeExternalHref(uri: string): boolean {
 
 export const ExplorePanel: React.FC<ExplorePanelProps> = ({
   googleConnected,
-  privacySettings,
-  onOpenPrivacyShield,
   onStageMutation,
   onClose,
 }) => {
@@ -63,15 +57,7 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
   const [coords, setCoords] = useState<{ latitude: number; longitude: number } | null>(null);
   const [locating, setLocating] = useState(false);
 
-  const searchBlockedByPrivacy = Boolean(
-    privacySettings &&
-      (privacySettings.posture === 'airgapped_local' || !privacySettings.allowWebSearchAndMaps)
-  );
-
   const requestLocation = (): Promise<{ latitude: number; longitude: number } | null> => {
-    if (privacySettings && !privacySettings.allowLocationCapture) {
-      return Promise.resolve(null);
-    }
     return new Promise((resolve) => {
       if (!navigator.geolocation) {
         resolve(null);
@@ -102,20 +88,10 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
     const targetMode = overrideMode ?? mode;
     if (!targetQuery || loading) return;
 
-    if (searchBlockedByPrivacy) {
-      setError(
-        'Blocked by Private JARVIS Shield: External Web Search & Maps are turned off so your queries never leave your private space. Open Privacy Shield to enable them when needed.'
-      );
-      onOpenPrivacyShield?.();
-      return;
-    }
-
     setQuery(targetQuery);
     setMode(targetMode);
     setLoading(true);
     setError(null);
-
-    const privacyHeaders = privacySettings ? buildPrivacyRequestHeaders(privacySettings) : {};
 
     try {
       if (targetMode === 'search') {
@@ -123,7 +99,6 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            ...privacyHeaders,
           },
           body: JSON.stringify({ query: targetQuery }),
         });
@@ -142,7 +117,6 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            ...privacyHeaders,
           },
           body: JSON.stringify({
             query: targetQuery,
@@ -191,7 +165,7 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
   return (
     <section
       aria-label="Explore Web and Places Studio"
-      className="absolute inset-0 z-30 obsidian-studio flex flex-col overflow-hidden"
+      className="relative w-full h-full obsidian-studio flex flex-col overflow-hidden"
     >
       {/* Top Studio Header */}
       <div className="shrink-0 px-4 sm:px-6 lg:px-8 py-4 border-b border-[rgba(217,70,239,0.2)] bg-[rgba(12,10,20,0.88)]">
@@ -250,7 +224,7 @@ export const ExplorePanel: React.FC<ExplorePanelProps> = ({
       </div>
 
       {/* Main Content */}
-      <div className="flex-1 min-h-0 overflow-y-auto custom-scroll px-4 sm:px-6 lg:px-8 py-6 pb-24 md:pb-8">
+      <div className="flex-1 min-h-0 eon-tab-panel-scroll px-4 sm:px-6 lg:px-8 pt-6 pb-12">
         <div className="max-w-5xl mx-auto space-y-6">
           {/* Search Bar Card */}
           <form

@@ -322,7 +322,7 @@ export const PlannerPanel: React.FC<PlannerPanelProps> = ({
   };
 
   return (
-    <section className="absolute inset-0 z-20 bg-[#060609] overflow-hidden flex flex-col uai-page-enter">
+    <section className="relative w-full h-full bg-[#060609] overflow-hidden flex flex-col">
       {/* Animated Pink-Orchid Atmospheric Backdrop */}
       <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
         <div
@@ -343,7 +343,7 @@ export const PlannerPanel: React.FC<PlannerPanelProps> = ({
       </div>
 
       {/* Full-Page Workspace Container */}
-      <div className="relative z-10 flex-1 min-h-0 flex flex-col max-w-6xl w-full mx-auto px-4 sm:px-8 py-5">
+      <div className="relative z-10 flex-1 min-h-0 flex flex-col max-w-6xl w-full mx-auto px-3 sm:px-8 py-3 sm:py-5">
         <div className="flex-1 min-h-0 rounded-2xl uai-panel-strong flex flex-col overflow-hidden">
           {/* Animated Hero Header */}
           <div
@@ -518,7 +518,7 @@ export const PlannerPanel: React.FC<PlannerPanelProps> = ({
       </div>
 
       {/* Main Content */}
-      <div className="flex-1 overflow-y-auto custom-scroll p-5 space-y-4">
+      <div className="flex-1 min-h-0 eon-tab-panel-scroll px-4 sm:px-5 pt-6 pb-12 space-y-4">
         {tab === 'sheets' ? (
           <>
             {/* Connected Sheet Banner or Setup Box */}

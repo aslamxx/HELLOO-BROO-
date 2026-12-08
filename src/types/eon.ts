@@ -103,7 +103,7 @@ export type ConversationToneMode = 'adaptive' | 'funny' | 'genz' | 'serious';
 export type WelcomeGreetingStyle =
   | 'classic'
   | 'personal'
-  | 'jarvis'
+  | 'executive'
   | 'genz'
   | 'funny'
   | 'minimal';
@@ -392,38 +392,7 @@ export interface AdaptiveAnalysisResult {
   }>;
 }
 
-export type AccountAuthProvider = 'google' | 'email' | 'local_vault';
-
-export type PrivacyPosture = 'strict_private' | 'airgapped_local' | 'connected_private';
-
-export interface PrivacySettings {
-  posture: PrivacyPosture;
-  ownerLockEmail: string;
-  allowCloudSync: boolean;
-  allowWebSearchAndMaps: boolean;
-  allowSmartBridgeWebhooks: boolean;
-  allowGoogleWorkspace: boolean;
-  allowLocationCapture: boolean;
-  allowMultiUserRoom: boolean;
-  autoLockMinutes: number;
-  localLlmEndpoint: string;
-  localLlmModel: string;
-}
-
-export interface LocalVaultPayload {
-  version: 1;
-  updatedAt: string;
-  threads: ChatThread[];
-  messagesByThread: Record<string, ChatMessage[]>;
-  preferences: AdaptivePreference[];
-  habits: HabitEvent[];
-  routines: LearnedRoutine[];
-  presets: HologramPreset[];
-  tasks: TaskItem[];
-  events: CalendarEventItem[];
-  sheetRows: SheetTaskRow[];
-  smartRoom: SmartRoomState;
-}
+export type AccountAuthProvider = 'google' | 'email';
 
 export type AuthRedirectTarget =
   | 'assistant'

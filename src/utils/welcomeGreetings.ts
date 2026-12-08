@@ -21,9 +21,9 @@ export const WELCOME_GREETING_PRESETS: readonly WelcomeGreetingPreset[] = [
     previewLine: 'Welcome back, {name}. Everything is tuned and ready whenever you are.',
   },
   {
-    id: 'jarvis',
+    id: 'executive',
     label: 'Executive Command',
-    description: 'Crisp JARVIS-inspired briefing',
+    description: 'Crisp executive status briefing',
     previewLine: 'Welcome back, {name}. All systems are online and standing by for your command.',
   },
   {
@@ -71,7 +71,7 @@ export function resolveWelcomeGreetingMessage(
       return spokenName
         ? `Welcome back, ${spokenName}. Everything is tuned and ready whenever you are.`
         : 'Welcome back. Everything is tuned and ready whenever you are.';
-    case 'jarvis':
+    case 'executive':
       return spokenName
         ? `Welcome back, ${spokenName}. All systems are online and standing by for your command.`
         : 'Welcome back. All systems are online and standing by for your command.';

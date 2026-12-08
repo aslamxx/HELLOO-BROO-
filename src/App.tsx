@@ -1,16 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { AnimatePresence, MotionConfig, motion } from 'motion/react';
+import { MotionConfig } from 'motion/react';
 import {
   ChevronDown,
   Database,
-  Lock,
   LogIn,
-  MoreHorizontal,
+  LogOut,
   Settings,
-  ShieldCheck,
   Sparkles,
-  WifiOff,
-  X,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import {
@@ -38,7 +34,6 @@ import { NodeInspectorHud } from './components/NodeInspectorHud';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PlannerPanel, type PlannerTabId } from './components/PlannerPanel';
 import { PWAInstallButton } from './components/PWAInstallButton';
-import { PrivacyShieldDrawer } from './components/PrivacyShieldDrawer';
 import { SettingsModal } from './components/SettingsModal';
 import { SkillsPortalModal } from './components/SkillsPortalModal';
 import { DataHistoryModal } from './components/DataHistoryModal';
@@ -134,23 +129,6 @@ import {
   updateGoogleCalendarEvent,
   updateSheetTaskStatus,
 } from './services/googleWorkspace';
-import {
-  applyPosturePreset,
-  buildPrivacyRequestHeaders,
-  createEncryptedLocalVault,
-  exportEncryptedVaultRaw,
-  hasEncryptedLocalVault,
-  importEncryptedVaultBackup,
-  isAuthorizedOwnerEmail,
-  isLocalVaultUnlocked,
-  loadPrivacySettings,
-  lockLocalVault,
-  panicWipeAllLocalVaultData,
-  savePrivacySettings,
-  saveToEncryptedLocalVault,
-  unlockEncryptedLocalVault,
-} from './services/privateVault';
-import { runAirGappedLocalChat } from './services/localJarvisEngine';
 import type {
   AdaptiveAnalysisResult,
   AdaptivePreference,
@@ -173,7 +151,6 @@ import type {
   HologramFormation,
   HologramPreset,
   LearnedRoutine,
-  LocalVaultPayload,
   LocationHistoryEntry,
   LoginHistoryEntry,
   LoginHistoryEventType,
@@ -181,8 +158,6 @@ import type {
   Participant,
   ParticleRipple,
   PendingWorkspaceMutation,
-  PrivacyPosture,
-  PrivacySettings,
   PulseFormatResult,
   SheetTaskRow,
   SmartRoomState,
@@ -200,12 +175,10 @@ const LOCATION_CAPTURED_SESSION_PREFIX = 'hello_eon_loc_captured_v1_';
 
 function loadInitialLocationAutoCapture(): boolean {
   try {
-    const privacy = loadPrivacySettings();
-    if (!privacy.allowLocationCapture) return false;
     const raw = window.localStorage.getItem(LOCATION_AUTOCAPTURE_STORAGE_KEY);
-    return raw === 'true';
+    return raw === null ? true : raw === 'true';
   } catch {
-    return false;
+    return true;
   }
 }
 
@@ -213,7 +186,7 @@ function createWelcomeMessage(): ChatMessage {
   return {
     id: 'welcome-1',
     role: 'assistant',
-    text: 'Hello, I am AEON — your private personal assistant. Strict Private Mode is active by default so your data stays on this device. Ask me anything, organize tasks, or tune your Smart Room.',
+    text: 'Hello, I am EON — your AI assistant. Ask me anything, organize your day, control your Smart Room, or format your writing with Pulse Format.',
     mode: 'companion',
     timestamp: new Date().toISOString(),
   };
@@ -380,24 +353,11 @@ export default function App() {
   const [dockCollapsed, setDockCollapsed] = useState(true);
   const [authHydrated, setAuthHydrated] = useState(false);
   const [authRouteMode, setAuthRouteMode] = useState<AuthPageMode | null>(
-    initialAuthRoute.authMode ?? 'vault'
+    initialAuthRoute.authMode ?? 'login'
   );
   const [authRedirectTarget, setAuthRedirectTarget] = useState<AuthRedirectTarget>(
     initialAuthRoute.redirectTarget
   );
-  const [privacySettings, setPrivacySettings] = useState<PrivacySettings>(loadPrivacySettings);
-  const privacySettingsRef = useRef<PrivacySettings>(privacySettings);
-  const [privacyDrawerOpen, setPrivacyDrawerOpen] = useState(false);
-  const [localVaultUnlocked, setLocalVaultUnlocked] = useState<boolean>(() =>
-    isLocalVaultUnlocked()
-  );
-  const [localVaultHasPassphrase, setLocalVaultHasPassphrase] = useState<boolean>(() =>
-    hasEncryptedLocalVault()
-  );
-  const [localMessagesByThread, setLocalMessagesByThread] = useState<
-    Record<string, ChatMessage[]>
-  >({});
-  const localMessagesByThreadRef = useRef<Record<string, ChatMessage[]>>({});
   const [accountUser, setAccountUser] = useState<EonAccountUser | null>(null);
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [cloudSyncActive, setCloudSyncActive] = useState(false);
@@ -434,22 +394,11 @@ export default function App() {
     provider: LoginHistoryProvider;
     eventType: LoginHistoryEventType;
   } | null>(null);
-  const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settings, setSettings] = useState<EonSettings>(loadInitialSettings);
   const [avatarMorphInfo, setAvatarMorphInfo] = useState<AvatarMorphSyncInfo | null>(null);
   const [bridgeConfig, setBridgeConfig] = useState<SmartBridgeConfig>(loadSmartBridgeConfig);
 
-  // Private JARVIS Gate: unlocks via on-device AES-256-GCM Local Vault OR single authorized verified owner
-  const isAuthorizedFirebaseOwner = Boolean(
-    firebaseUser && isAuthorizedOwnerEmail(firebaseUser.email)
-  );
-  const cloudSyncEligible = Boolean(
-    privacySettings.allowCloudSync &&
-      privacySettings.posture !== 'airgapped_local' &&
-      isAuthorizedFirebaseOwner &&
-      firebaseUser?.emailVerified
-  );
   const firestoreSessionReady =
     sessionInitProgress.profileReady &&
     sessionInitProgress.loginRecorded &&
@@ -457,26 +406,18 @@ export default function App() {
     !sessionInitProgress.error;
 
   const isSessionUnlocked = Boolean(
-    localVaultUnlocked ||
-      (authHydrated &&
-        isAuthorizedFirebaseOwner &&
-        firebaseUser?.emailVerified &&
-        (!cloudSyncEligible || firestoreSessionReady))
+    authHydrated && firebaseUser && firebaseUser.emailVerified && firestoreSessionReady
   );
 
-  const authGateStage: AuthGateStage | null = localVaultUnlocked
-    ? null
-    : !authHydrated
-      ? 'hydrating'
-      : !firebaseUser
-        ? 'unauthenticated'
-        : !isAuthorizedFirebaseOwner
-          ? 'unauthorized_owner'
-          : !firebaseUser.emailVerified
-            ? 'unverified'
-            : cloudSyncEligible && !firestoreSessionReady
-              ? 'initializing'
-              : null;
+  const authGateStage: AuthGateStage | null = !authHydrated
+    ? 'hydrating'
+    : !firebaseUser
+      ? 'unauthenticated'
+      : !firebaseUser.emailVerified
+        ? 'unverified'
+        : !firestoreSessionReady
+          ? 'initializing'
+          : null;
 
   // Awakening Intro starts paused until the verified user unlocks the session
   const [introActive, setIntroActive] = useState<boolean>(false);
@@ -528,13 +469,22 @@ export default function App() {
   const [liveUserFullPreview, setLiveUserFullPreview] = useState('');
   const [liveAgentFullPreview, setLiveAgentFullPreview] = useState('');
   const [chatOverlayOpen, setChatOverlayOpen] = useState(false);
-  const [studioDirection, setStudioDirection] = useState<number>(1);
   const lastVoiceTurnSpeakerRef = useRef<'user' | 'agent' | null>(null);
   const liveUserFullTurnRef = useRef('');
   const liveAgentFullTurnRef = useRef('');
   const liveUserLastSegIdxRef = useRef(0);
   const liveAgentLastSegIdxRef = useRef(0);
   const activeStudioIndexRef = useRef(0);
+  const headerRef = useRef<HTMLElement | null>(null);
+  const [headerHeight, setHeaderHeight] = useState<number>(50);
+  const tabNavRef = useRef<HTMLElement | null>(null);
+  const tabButtonRefs = useRef<Partial<Record<TopNavKey, HTMLButtonElement | null>>>({});
+  const tabIndicatorRef = useRef<HTMLSpanElement | null>(null);
+  const studioTrackRef = useRef<HTMLDivElement | null>(null);
+  const programmaticTrackScrollRef = useRef(false);
+  const programmaticScrollTimerRef = useRef<number | null>(null);
+  const swipeSettleTimerRef = useRef<number | null>(null);
+  const lastSwipeCommittedIndexRef = useRef<number | null>(null);
   const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(null);
   const [testingVoice, setTestingVoice] = useState(false);
 
@@ -648,46 +598,10 @@ export default function App() {
   const messagesRef = useRef<ChatMessage[]>(messages);
 
   const preferencesRef = useRef<AdaptivePreference[]>(preferences);
-  const habitsRef = useRef<HabitEvent[]>(habits);
-  const tasksRef = useRef<TaskItem[]>(tasks);
-  const eventsRef = useRef<CalendarEventItem[]>(events);
-  const sheetRowsRef = useRef<SheetTaskRow[]>(sheetRows);
-  const chatThreadsRef = useRef<ChatThread[]>(chatThreads);
-  const localVaultUnlockedRef = useRef<boolean>(localVaultUnlocked);
 
-  useEffect(() => {
-    privacySettingsRef.current = privacySettings;
-    savePrivacySettings(privacySettings);
-    if (!privacySettings.allowLocationCapture && locationAutoCaptureRef.current) {
-      locationAutoCaptureRef.current = false;
-      setLocationAutoCapture(false);
-    }
-  }, [privacySettings]);
-
-  useEffect(() => {
-    localMessagesByThreadRef.current = localMessagesByThread;
-  }, [localMessagesByThread]);
   useEffect(() => {
     preferencesRef.current = preferences;
   }, [preferences]);
-  useEffect(() => {
-    habitsRef.current = habits;
-  }, [habits]);
-  useEffect(() => {
-    tasksRef.current = tasks;
-  }, [tasks]);
-  useEffect(() => {
-    eventsRef.current = events;
-  }, [events]);
-  useEffect(() => {
-    sheetRowsRef.current = sheetRows;
-  }, [sheetRows]);
-  useEffect(() => {
-    chatThreadsRef.current = chatThreads;
-  }, [chatThreads]);
-  useEffect(() => {
-    localVaultUnlockedRef.current = localVaultUnlocked;
-  }, [localVaultUnlocked]);
 
   useEffect(() => {
     firebaseUserRef.current = firebaseUser;
@@ -717,15 +631,11 @@ export default function App() {
     musicCtrlRef.current?.setMuted(settings.musicMuted);
     musicCtrlRef.current?.setDuckMode(settings.musicDuckMode);
 
-    // Debounced Firestore sync of assistant preferences only when Cloud Sync is explicitly enabled by the owner
+    // Debounced Firestore sync of assistant preferences for verified signed-in users
     const activeFbUser = firebaseUserRef.current;
-    const curPrivacy = privacySettingsRef.current;
     if (
-      curPrivacy.allowCloudSync &&
-      curPrivacy.posture !== 'airgapped_local' &&
       activeFbUser &&
       activeFbUser.emailVerified &&
-      isAuthorizedOwnerEmail(activeFbUser.email) &&
       isSessionUnlockedRef.current &&
       !applyingCloudPatchRef.current
     ) {
@@ -734,15 +644,7 @@ export default function App() {
       }
       prefSyncTimerRef.current = window.setTimeout(() => {
         const latestUser = firebaseUserRef.current;
-        const latestPrivacy = privacySettingsRef.current;
-        if (
-          !latestPrivacy.allowCloudSync ||
-          latestPrivacy.posture === 'airgapped_local' ||
-          !latestUser ||
-          !latestUser.emailVerified ||
-          !isAuthorizedOwnerEmail(latestUser.email) ||
-          !isSessionUnlockedRef.current
-        ) {
+        if (!latestUser || !latestUser.emailVerified || !isSessionUnlockedRef.current) {
           return;
         }
         const readyPromise = profileReadyPromiseRef.current ?? Promise.resolve();
@@ -765,83 +667,6 @@ export default function App() {
       }
     };
   }, []);
-
-  // Build snapshot of all on-device private state for AES-256-GCM Local Vault persistence
-  const buildCurrentVaultSnapshot = useCallback((): LocalVaultPayload => {
-    return {
-      version: 1,
-      updatedAt: new Date().toISOString(),
-      threads: chatThreadsRef.current,
-      messagesByThread: localMessagesByThreadRef.current,
-      preferences: preferencesRef.current,
-      habits: habitsRef.current,
-      routines: routinesRef.current,
-      presets: presetsRef.current,
-      tasks: tasksRef.current,
-      events: eventsRef.current,
-      sheetRows: sheetRowsRef.current,
-      smartRoom: smartRoomRef.current,
-    };
-  }, []);
-
-  // Hydrate React state from a decrypted AES-256-GCM Local Vault payload
-  const hydrateFromVaultPayload = useCallback((payload: LocalVaultPayload) => {
-    const restoredThreads = Array.isArray(payload.threads) ? payload.threads : [];
-    const restoredByThread = payload.messagesByThread || {};
-    setChatThreads(restoredThreads);
-    setLocalMessagesByThread(restoredByThread);
-    localMessagesByThreadRef.current = restoredByThread;
-    if (Array.isArray(payload.preferences)) setPreferences(payload.preferences);
-    if (Array.isArray(payload.habits)) setHabits(payload.habits);
-    if (Array.isArray(payload.routines)) setRoutines(payload.routines);
-    if (Array.isArray(payload.presets) && payload.presets.length > 0) setPresets(payload.presets);
-    if (Array.isArray(payload.tasks)) setTasks(payload.tasks);
-    if (Array.isArray(payload.events)) setEvents(payload.events);
-    if (Array.isArray(payload.sheetRows)) setSheetRows(payload.sheetRows);
-    if (payload.smartRoom) setSmartRoom(payload.smartRoom);
-
-    if (restoredThreads.length > 0) {
-      const firstId = restoredThreads[0].id;
-      activeChatThreadIdRef.current = firstId;
-      setActiveChatThreadId(firstId);
-      const firstMsgs = restoredByThread[firstId];
-      setMessages(firstMsgs && firstMsgs.length > 0 ? firstMsgs : [createWelcomeMessage()]);
-    } else {
-      activeChatThreadIdRef.current = null;
-      setActiveChatThreadId(null);
-      setMessages([createWelcomeMessage()]);
-    }
-  }, []);
-
-  // Debounced AES-256-GCM encrypted vault auto-save whenever vault is unlocked
-  const vaultSaveTimerRef = useRef<number | null>(null);
-  useEffect(() => {
-    if (!localVaultUnlocked || !isLocalVaultUnlocked()) return;
-    if (vaultSaveTimerRef.current) {
-      window.clearTimeout(vaultSaveTimerRef.current);
-    }
-    vaultSaveTimerRef.current = window.setTimeout(() => {
-      void saveToEncryptedLocalVault(buildCurrentVaultSnapshot());
-    }, 600);
-    return () => {
-      if (vaultSaveTimerRef.current) {
-        window.clearTimeout(vaultSaveTimerRef.current);
-      }
-    };
-  }, [
-    localVaultUnlocked,
-    chatThreads,
-    localMessagesByThread,
-    preferences,
-    habits,
-    routines,
-    presets,
-    tasks,
-    events,
-    sheetRows,
-    smartRoom,
-    buildCurrentVaultSnapshot,
-  ]);
 
   // Single shared Web Audio Ambient Music Engine lifecycle (silent while auth gate is locked)
   useEffect(() => {
@@ -871,7 +696,6 @@ export default function App() {
       setSelectedNode(null);
       setActivePopover('none');
       setAccountMenuOpen(false);
-      setMobileMoreOpen(false);
       setSettingsOpen(false);
       setSkillsOpen(false);
       setDataHistoryOpen(false);
@@ -985,13 +809,7 @@ export default function App() {
     saveSmartBridgeConfig(bridgeConfig);
   }, [bridgeConfig]);
 
-  const isPrivateLocalStorageOnly = useCallback(() => {
-    const p = privacySettingsRef.current;
-    return p.posture !== 'connected_private' || !p.allowCloudSync;
-  }, []);
-
   const refreshMemory = useCallback(async () => {
-    if (isPrivateLocalStorageOnly()) return;
     try {
       const resp = await fetch('/api/memory');
       if (!resp.ok) return;
@@ -1006,37 +824,10 @@ export default function App() {
     } catch {
       // ignore background error
     }
-  }, [isPrivateLocalStorageOnly]);
+  }, []);
 
   const handleAddPreference = useCallback(
     async (key: string, value: string, category: AdaptivePreference['category']) => {
-      if (isPrivateLocalStorageOnly()) {
-        const cleanKey = key.trim().slice(0, 60);
-        const cleanVal = value.trim().slice(0, 140);
-        if (!cleanKey || !cleanVal) return;
-        const nowIso = new Date().toISOString();
-        setPreferences((prev) => {
-          const idx = prev.findIndex((p) => p.key.toLowerCase() === cleanKey.toLowerCase());
-          if (idx >= 0) {
-            const copy = [...prev];
-            copy[idx] = { ...copy[idx], value: cleanVal, category, updatedAt: nowIso };
-            return copy;
-          }
-          return [
-            {
-              id: `local-pref-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-              key: cleanKey,
-              value: cleanVal,
-              category,
-              confidence: 0.92,
-              updatedAt: nowIso,
-            },
-            ...prev,
-          ];
-        });
-        showToast(`Saved privately on-device: ${cleanKey}`);
-        return;
-      }
       const resp = await fetch('/api/memory/preference', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1047,15 +838,11 @@ export default function App() {
         showToast(`Learned trait: ${key}`);
       }
     },
-    [isPrivateLocalStorageOnly, refreshMemory, showToast]
+    [refreshMemory, showToast]
   );
 
   const handleDeletePreference = useCallback(
     async (id: string) => {
-      if (isPrivateLocalStorageOnly()) {
-        setPreferences((prev) => prev.filter((p) => p.id !== id));
-        return;
-      }
       const resp = await fetch(`/api/memory/preference/${encodeURIComponent(id)}`, {
         method: 'DELETE',
       });
@@ -1063,7 +850,7 @@ export default function App() {
         await refreshMemory();
       }
     },
-    [isPrivateLocalStorageOnly, refreshMemory]
+    [refreshMemory]
   );
 
   const handleSaveSuggestedRoutine = useCallback(
@@ -1095,22 +882,6 @@ export default function App() {
         },
       };
 
-      if (isPrivateLocalStorageOnly()) {
-        const localRoutine: LearnedRoutine = {
-          id: `local-rtn-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          name: routine.name,
-          triggerPhrase: routine.triggerPhrase,
-          description: routine.description,
-          focusNote: routine.focusNote,
-          isAiSuggested: true,
-          devicePatch,
-          runCount: 0,
-        };
-        setRoutines((prev) => [localRoutine, ...prev]);
-        showToast(`Saved routine privately: ${routine.name}`);
-        return;
-      }
-
       const resp = await fetch('/api/routines', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1128,16 +899,11 @@ export default function App() {
         showToast(`Saved routine: ${routine.name}`);
       }
     },
-    [isPrivateLocalStorageOnly, refreshMemory, showToast]
+    [refreshMemory, showToast]
   );
 
   const handleDeleteRoutine = useCallback(
     async (id: string) => {
-      if (isPrivateLocalStorageOnly()) {
-        setRoutines((prev) => prev.filter((r) => r.id !== id));
-        showToast('Routine removed');
-        return;
-      }
       const resp = await fetch(`/api/routines/${encodeURIComponent(id)}`, {
         method: 'DELETE',
       });
@@ -1146,11 +912,10 @@ export default function App() {
         showToast('Routine removed');
       }
     },
-    [isPrivateLocalStorageOnly, refreshMemory, showToast]
+    [refreshMemory, showToast]
   );
 
   const refreshPresets = useCallback(async () => {
-    if (isPrivateLocalStorageOnly()) return;
     try {
       const resp = await fetch('/api/presets');
       if (!resp.ok) return;
@@ -1161,23 +926,10 @@ export default function App() {
     } catch {
       // ignore
     }
-  }, [isPrivateLocalStorageOnly]);
+  }, []);
 
   const logHabitEvent = useCallback(
     async (action: string, category: HabitEvent['category'], detail: string) => {
-      if (isPrivateLocalStorageOnly()) {
-        const nowDate = new Date();
-        const entry: HabitEvent = {
-          id: `local-hab-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-          timestamp: nowDate.toISOString(),
-          hourOfDay: nowDate.getHours(),
-          action: action.slice(0, 90),
-          category,
-          detail: detail.slice(0, 140),
-        };
-        setHabits((prev) => [entry, ...prev].slice(0, 80));
-        return;
-      }
       try {
         await fetch('/api/memory/habit', {
           method: 'POST',
@@ -1189,15 +941,13 @@ export default function App() {
         // ignore
       }
     },
-    [isPrivateLocalStorageOnly, refreshMemory]
+    [refreshMemory]
   );
 
   useEffect(() => {
-    if (privacySettings.posture === 'connected_private' && privacySettings.allowCloudSync) {
-      void refreshPresets();
-      void refreshMemory();
-    }
-  }, [privacySettings.posture, privacySettings.allowCloudSync, refreshPresets, refreshMemory]);
+    void refreshPresets();
+    void refreshMemory();
+  }, [refreshPresets, refreshMemory]);
 
   // Keyboard shortcut 'H' for Zen / Cinema dock collapse (disabled while auth gate is locked)
   useEffect(() => {
@@ -1312,30 +1062,20 @@ export default function App() {
         setGoogleConnected(false);
         setCloudSyncActive(false);
         setVerificationNote(null);
-        if (!localVaultUnlockedRef.current) {
-          hasUnlockedOnceRef.current = false;
-          setAccountUser(null);
-          setAuthRouteMode((prev) => prev ?? 'vault');
-        }
+        hasUnlockedOnceRef.current = false;
+        setAccountUser(null);
+        setAuthRouteMode((prev) => prev ?? 'login');
       }
     });
 
     const unsubscribeWorkspace = initGoogleAuth(
       (user) => {
-        if (!isAuthorizedOwnerEmail(user.email)) {
-          return;
-        }
         setGoogleUser(user);
         setGoogleConnected(true);
         setFirebaseUser(user);
         setAccountUser(mapFirebaseUserToAccount(user));
         setAuthHydrated(true);
-        if (
-          privacySettingsRef.current.allowGoogleWorkspace &&
-          privacySettingsRef.current.posture !== 'airgapped_local'
-        ) {
-          void syncGoogleWorkspaceData();
-        }
+        void syncGoogleWorkspaceData();
       },
       () => {
         setGoogleConnected(false);
@@ -1348,9 +1088,9 @@ export default function App() {
     };
   }, [syncGoogleWorkspaceData]);
 
-  // Opt-in Firestore cloud sync ONLY when explicitly enabled in Privacy Shield by the single verified owner
+  // Real-time Firestore cloud sync for verified signed-in EON users
   useEffect(() => {
-    if (!cloudSyncEligible || !firebaseUser) {
+    if (!firebaseUser || !firebaseUser.emailVerified) {
       setCloudSyncActive(false);
       setChatThreadsLoading(false);
       setChatMessagesLoading(false);
@@ -1596,23 +1336,12 @@ export default function App() {
       cancelled = true;
       unsubs.forEach((fn) => fn());
     };
-  }, [cloudSyncEligible, firebaseUser, verificationNonce, sessionInitNonce]);
+  }, [firebaseUser, verificationNonce, sessionInitNonce]);
 
-  // Active AI chat thread loader: uses Encrypted Local Vault in Private Mode, or Firestore when Cloud Sync is opted-in
+  // Active AI chat thread loader synced with Firestore
   useEffect(() => {
-    if (!activeChatThreadId) {
+    if (!firebaseUser || !firebaseUser.emailVerified || !activeChatThreadId) {
       setChatMessagesLoading(false);
-      return;
-    }
-
-    if (!cloudSyncEligible || !firebaseUser) {
-      setChatMessagesLoading(false);
-      const localMsgs = localMessagesByThreadRef.current[activeChatThreadId];
-      if (localMsgs && localMsgs.length > 0) {
-        setMessages(localMsgs);
-      } else if (!chatBusyRef.current) {
-        setMessages([createWelcomeMessage()]);
-      }
       return;
     }
 
@@ -1659,23 +1388,13 @@ export default function App() {
       cancelled = true;
       unsubMessages();
     };
-  }, [cloudSyncEligible, firebaseUser, activeChatThreadId]);
+  }, [firebaseUser, activeChatThreadId]);
 
   const handleGoogleSignIn = async (): Promise<EonAccountUser | null> => {
-    if (privacySettingsRef.current.posture === 'airgapped_local') {
-      const msg = 'Google Sign-In is disabled in Air-Gapped Local Mode. Switch posture in Privacy Shield first.';
-      setWorkspaceError(msg);
-      showToast(msg);
-      throw new Error(msg);
-    }
     setAuthLoading(true);
     setWorkspaceError(null);
     try {
       const res = await signInWithGoogleWorkspace();
-      if (!isAuthorizedOwnerEmail(res.user.email)) {
-        await Promise.all([signOutGoogleWorkspace(), logoutEmailAccount()]).catch(() => {});
-        throw new Error('This Private JARVIS instance is locked to its single authorized owner.');
-      }
       const mapped = mapFirebaseUserToAccount(res.user);
       pendingAuthEventRef.current = { provider: 'google', eventType: 'sign_in' };
       try {
@@ -1689,12 +1408,8 @@ export default function App() {
       setGoogleConnected(true);
       setAccountUser(mapped);
       updateSettings({ userHandle: mapped.displayName });
-      if (privacySettingsRef.current.allowGoogleWorkspace) {
-        await syncGoogleWorkspaceData();
-        showToast(`Signed in as ${mapped.displayName} · Workspace connected`);
-      } else {
-        showToast(`Owner verified: ${mapped.displayName} · Strict Private Mode active`);
-      }
+      await syncGoogleWorkspaceData();
+      showToast(`Signed in as ${mapped.displayName} · Workspace connected`);
       return mapped;
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Google sign-in failed.';
@@ -1707,11 +1422,6 @@ export default function App() {
 
   const handleToggleLocationAutoCapture = useCallback(
     (enabled: boolean) => {
-      if (enabled && privacySettingsRef.current.posture === 'airgapped_local') {
-        showToast('GPS capture is disabled in Air-Gapped Local Mode.');
-        return;
-      }
-      setPrivacySettings((prev) => ({ ...prev, allowLocationCapture: enabled }));
       setLocationAutoCapture(enabled);
       locationAutoCaptureRef.current = enabled;
       try {
@@ -1719,13 +1429,7 @@ export default function App() {
       } catch {
         // ignore storage errors
       }
-      if (
-        privacySettingsRef.current.allowCloudSync &&
-        firebaseUser &&
-        firebaseUser.emailVerified &&
-        isAuthorizedOwnerEmail(firebaseUser.email) &&
-        isSessionUnlockedRef.current
-      ) {
+      if (firebaseUser && firebaseUser.emailVerified && isSessionUnlockedRef.current) {
         void saveLocationConsentToCloud(firebaseUser, enabled).catch(() => {
           // Structured error already logged by handleFirestoreError
         });
@@ -1740,15 +1444,8 @@ export default function App() {
   );
 
   const handleCaptureLocationNow = useCallback(async () => {
-    if (
-      privacySettingsRef.current.posture === 'airgapped_local' ||
-      !privacySettingsRef.current.allowLocationCapture
-    ) {
-      setLocationError('Location capture is blocked by Privacy Shield. Enable GPS Capture in Privacy Shield first.');
-      return;
-    }
-    if (!privacySettingsRef.current.allowCloudSync || !firebaseUser || !firebaseUser.emailVerified) {
-      setLocationError('Enable Optional Cloud Sync in Privacy Shield with your verified owner account to save cloud location history.');
+    if (!firebaseUser || !firebaseUser.emailVerified) {
+      setLocationError('Sign in with a verified account to save location history.');
       return;
     }
     setCapturingLocation(true);
@@ -1819,21 +1516,18 @@ export default function App() {
   const handleGoogleSignOut = async () => {
     try {
       liveVoiceRef.current?.disconnect();
-      lockLocalVault();
       await Promise.all([signOutGoogleWorkspace(), logoutEmailAccount()]);
     } catch {
       // Proceed with local session cleanup even if sign-out network request fails
     }
     hasUnlockedOnceRef.current = false;
-    setLocalVaultUnlocked(false);
-    setPrivacyDrawerOpen(false);
     setFirebaseUser(null);
     setGoogleUser(null);
     setGoogleConnected(false);
     setCloudSyncActive(false);
     setAccountUser(null);
     setVerificationNote(null);
-    setAuthRouteMode('vault');
+    setAuthRouteMode('login');
     setSessionInitProgress({
       profileReady: false,
       loginRecorded: false,
@@ -1848,165 +1542,12 @@ export default function App() {
     setTasks(INITIAL_LOCAL_TASKS);
     setGmailMessages(INITIAL_LOCAL_GMAIL_MESSAGES);
     setChatThreads([]);
-    setLocalMessagesByThread({});
-    localMessagesByThreadRef.current = {};
     setActiveChatThreadId(null);
     activeChatThreadIdRef.current = null;
     setMessages([createWelcomeMessage()]);
     localPulseFormatsRef.current.clear();
-    showToast('AEON Vault locked and signed out');
+    showToast('Signed out of EON');
   };
-
-  // --- Private JARVIS Local Vault & Privacy Shield Handlers ---
-  const handleUnlockLocalVault = useCallback(
-    async (passphrase: string, airGapped: boolean) => {
-      if (hasEncryptedLocalVault()) {
-        const decrypted = await unlockEncryptedLocalVault(passphrase);
-        hydrateFromVaultPayload(decrypted);
-      } else {
-        await createEncryptedLocalVault(passphrase, buildCurrentVaultSnapshot());
-        setLocalVaultHasPassphrase(true);
-      }
-
-      if (airGapped) {
-        setPrivacySettings((prev) => applyPosturePreset(prev, 'airgapped_local'));
-      }
-
-      setLocalVaultUnlocked(true);
-      localVaultUnlockedRef.current = true;
-      setAccountUser((prev) =>
-        prev ?? {
-          id: 'local-vault-owner',
-          email: 'AES-256-GCM Local Vault',
-          displayName: 'Private Owner',
-          provider: 'local_vault',
-          emailVerified: true,
-          createdAt: new Date().toISOString(),
-        }
-      );
-      showToast(
-        airGapped
-          ? 'Local Vault unlocked · 100% Air-Gapped Local Mode active'
-          : 'AES-256-GCM Local Vault unlocked · Zero external sharing'
-      );
-    },
-    [buildCurrentVaultSnapshot, hydrateFromVaultPayload, showToast]
-  );
-
-  const handleSetVaultPassphrase = useCallback(
-    async (passphrase: string) => {
-      await createEncryptedLocalVault(passphrase, buildCurrentVaultSnapshot());
-      setLocalVaultHasPassphrase(true);
-      setLocalVaultUnlocked(true);
-      localVaultUnlockedRef.current = true;
-      showToast('Local Vault encrypted with AES-256-GCM');
-    },
-    [buildCurrentVaultSnapshot, showToast]
-  );
-
-  const handleLockVault = useCallback(() => {
-    void handleGoogleSignOut();
-  }, []);
-
-  const handleExportEncryptedVault = useCallback(() => {
-    const raw = exportEncryptedVaultRaw();
-    if (!raw) {
-      showToast('Set a vault passphrase first to export an encrypted .aeonvault backup.');
-      return;
-    }
-    const blob = new Blob([raw], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `aeon-private-vault-${new Date().toISOString().slice(0, 10)}.aeonvault`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
-    showToast('Exported AES-256-GCM encrypted .aeonvault backup');
-  }, [showToast]);
-
-  const handleImportEncryptedVault = useCallback(
-    async (rawJson: string, passphrase: string) => {
-      const payload = await importEncryptedVaultBackup(rawJson, passphrase);
-      hydrateFromVaultPayload(payload);
-      setLocalVaultHasPassphrase(true);
-      setLocalVaultUnlocked(true);
-      localVaultUnlockedRef.current = true;
-      showToast('Decrypted and restored .aeonvault backup locally');
-    },
-    [hydrateFromVaultPayload, showToast]
-  );
-
-  const handlePanicWipe = useCallback(async () => {
-    panicWipeAllLocalVaultData();
-    setLocalVaultHasPassphrase(false);
-    setPrivacySettings(loadPrivacySettings());
-    setPreferences([]);
-    setHabits([]);
-    setRoutines([]);
-    setPresets([INITIAL_PRESET]);
-    setActivePreset(INITIAL_PRESET);
-    setSmartRoom(INITIAL_SMART_ROOM);
-    await handleGoogleSignOut();
-    showToast('Panic Wipe complete — all local encrypted data erased');
-  }, [showToast]);
-
-  const handleSelectPrivacyPosture = useCallback(
-    (posture: PrivacyPosture) => {
-      setPrivacySettings((prev) => applyPosturePreset(prev, posture));
-      if (posture === 'airgapped_local') {
-        liveVoiceRef.current?.disconnect();
-        showToast('Air-Gapped Local Mode active — zero cloud data sent');
-      } else if (posture === 'strict_private') {
-        showToast('Strict Private Mode active — local vault only, ephemeral AI');
-      } else {
-        showToast('Private + Tools posture active — customize individual permissions below');
-      }
-    },
-    [showToast]
-  );
-
-  const handleUpdatePrivacySettings = useCallback((patch: Partial<PrivacySettings>) => {
-    setPrivacySettings((prev) => {
-      const next: PrivacySettings = {
-        ...prev,
-        ...patch,
-        allowMultiUserRoom: false,
-      };
-      if (patch.allowLocationCapture !== undefined) {
-        setLocationAutoCapture(patch.allowLocationCapture);
-        locationAutoCaptureRef.current = patch.allowLocationCapture;
-      }
-      return next;
-    });
-  }, []);
-
-  // Inactivity Auto-Lock Vault Timer
-  useEffect(() => {
-    if (!isSessionUnlocked || privacySettings.autoLockMinutes <= 0) return;
-    const timeoutMs = privacySettings.autoLockMinutes * 60_000;
-    let timer = window.setTimeout(() => {
-      handleLockVault();
-    }, timeoutMs);
-
-    const resetTimer = () => {
-      window.clearTimeout(timer);
-      timer = window.setTimeout(() => {
-        handleLockVault();
-      }, timeoutMs);
-    };
-
-    window.addEventListener('pointerdown', resetTimer, { passive: true });
-    window.addEventListener('keydown', resetTimer, { passive: true });
-    window.addEventListener('touchstart', resetTimer, { passive: true });
-    return () => {
-      window.clearTimeout(timer);
-      window.removeEventListener('pointerdown', resetTimer);
-      window.removeEventListener('keydown', resetTimer);
-      window.removeEventListener('touchstart', resetTimer);
-    };
-  }, [isSessionUnlocked, privacySettings.autoLockMinutes, handleLockVault]);
 
   const handleConnectExistingSheet = async (idOrUrl: string) => {
     const parsedId = extractSpreadsheetId(idOrUrl);
@@ -2039,7 +1580,7 @@ export default function App() {
     }
   };
 
-  // Update Smart Room + broadcast only if Room explicitly allowed + optional Smart Bridge dispatch
+  // Update Smart Room + broadcast over RoomSocket + optional Smart Bridge dispatch
   const handleUpdateSmartRoom = useCallback(
     (next: SmartRoomState, logAction?: string, logDetail?: string) => {
       setSmartRoom(next);
@@ -2048,23 +1589,13 @@ export default function App() {
         void logHabitEvent(logAction, 'room', logDetail || '');
       }
       const cfg = bridgeConfigRef.current;
-      const privacy = privacySettingsRef.current;
-      if (
-        privacy.allowSmartBridgeWebhooks &&
-        privacy.posture !== 'airgapped_local' &&
-        cfg.autoSyncToggles &&
-        cfg.webhookUrl.trim()
-      ) {
-        void triggerSmartBridgeWebhook(
-          cfg,
-          {
-            event: 'smart_room_update',
-            action: logAction || 'Room updated',
-            detail: logDetail || '',
-            smartRoom: next,
-          },
-          buildPrivacyRequestHeaders(privacy)
-        ).catch(() => {
+      if (cfg.autoSyncToggles && cfg.webhookUrl.trim()) {
+        void triggerSmartBridgeWebhook(cfg, {
+          event: 'smart_room_update',
+          action: logAction || 'Room updated',
+          detail: logDetail || '',
+          smartRoom: next,
+        }).catch(() => {
           // Non-blocking background bridge dispatch
         });
       }
@@ -2119,43 +1650,28 @@ export default function App() {
         createdAt: Date.now(),
       });
 
-      if (isPrivateLocalStorageOnly()) {
-        setRoutines((prev) =>
-          prev.map((r) => (r.id === routine.id ? { ...r, runCount: r.runCount + 1 } : r))
-        );
-      } else {
-        void fetch(`/api/routines/${encodeURIComponent(routine.id)}/run`, {
-          method: 'POST',
-        }).then(() => refreshMemory());
-      }
+      void fetch(`/api/routines/${encodeURIComponent(routine.id)}/run`, {
+        method: 'POST',
+      }).then(() => refreshMemory());
 
       const cfg = bridgeConfigRef.current;
       if (cfg.routineNotifications) {
         sendEonNotification(
-          `AEON · ${routine.name}`,
+          `EON · ${routine.name}`,
           routine.description || 'Smart Room routine activated.'
         );
       }
-      const privacy = privacySettingsRef.current;
-      if (
-        privacy.allowSmartBridgeWebhooks &&
-        privacy.posture !== 'airgapped_local' &&
-        cfg.webhookUrl.trim()
-      ) {
-        void triggerSmartBridgeWebhook(
-          cfg,
-          {
-            event: 'routine_triggered',
-            routineName: routine.name,
-            smartRoom: merged,
-          },
-          buildPrivacyRequestHeaders(privacy)
-        ).catch(() => {});
+      if (cfg.webhookUrl.trim()) {
+        void triggerSmartBridgeWebhook(cfg, {
+          event: 'routine_triggered',
+          routineName: routine.name,
+          smartRoom: merged,
+        }).catch(() => {});
       }
 
       showToast(`Routine active: ${routine.name}`);
     },
-    [isPrivateLocalStorageOnly, refreshMemory, showToast]
+    [refreshMemory, showToast]
   );
 
   // Stage explicit confirmation modal before any Workspace mutation
@@ -2692,18 +2208,7 @@ export default function App() {
         } else if (call.name === 'learn_preference') {
           const prefKey = String(args.key || '').trim();
           const prefVal = String(args.value || '').trim();
-          const prefCat = (
-            args.category === 'room' ||
-            args.category === 'schedule' ||
-            args.category === 'style'
-              ? args.category
-              : 'habit'
-          ) as AdaptivePreference['category'];
-          if (isPrivateLocalStorageOnly() && prefKey && prefVal) {
-            void handleAddPreference(prefKey, prefVal, prefCat);
-          } else {
-            void refreshMemory();
-          }
+          void refreshMemory();
           logs.push({
             type: 'memory',
             summary: `Learned: ${prefKey} = ${prefVal}`,
@@ -2828,57 +2333,16 @@ export default function App() {
             ]);
 
             const fbUser = firebaseUserRef.current;
-            const privacy = privacySettingsRef.current;
-            const shouldCloudSync = Boolean(
-              privacy.allowCloudSync &&
-                privacy.posture !== 'airgapped_local' &&
-                fbUser &&
-                fbUser.emailVerified &&
-                isAuthorizedOwnerEmail(fbUser.email)
-            );
-            let targetId = activeChatThreadIdRef.current;
-            if (!targetId) {
-              targetId = createChatThreadId();
-              skipNextThreadLoaderRef.current = true;
-              hasAutoSelectedInitialThreadRef.current = true;
-              activeChatThreadIdRef.current = targetId;
-              setActiveChatThreadId(targetId);
-            }
-            const threadIdToSave = targetId;
-            setLocalMessagesByThread((prev) => ({
-              ...prev,
-              [threadIdToSave]: [...(prev[threadIdToSave] || []), userPfMsg, assistantPfMsg],
-            }));
-            setChatThreads((prev) => {
-              const nowIso = new Date().toISOString();
-              const existing = prev.find((t) => t.id === threadIdToSave);
-              if (existing) {
-                return [
-                  {
-                    ...existing,
-                    lastMode: 'pulse_format',
-                    lastMessagePreview: pfResult.formattedText.slice(0, 110),
-                    messageCount: existing.messageCount + 2,
-                    updatedAt: nowIso,
-                  },
-                  ...prev.filter((t) => t.id !== threadIdToSave),
-                ];
+            if (fbUser && fbUser.emailVerified) {
+              let targetId = activeChatThreadIdRef.current;
+              if (!targetId) {
+                targetId = createChatThreadId();
+                skipNextThreadLoaderRef.current = true;
+                hasAutoSelectedInitialThreadRef.current = true;
+                activeChatThreadIdRef.current = targetId;
+                setActiveChatThreadId(targetId);
               }
-              return [
-                {
-                  id: threadIdToSave,
-                  ownerId: firebaseUserRef.current?.uid || 'local-vault-owner',
-                  title: pfResult.originalText.slice(0, 48) || 'Pulse Format',
-                  lastMode: 'pulse_format',
-                  lastMessagePreview: pfResult.formattedText.slice(0, 110),
-                  messageCount: 2,
-                  createdAt: nowIso,
-                  updatedAt: nowIso,
-                },
-                ...prev,
-              ];
-            });
-            if (shouldCloudSync && fbUser) {
+              const threadIdToSave = targetId;
               void (async () => {
                 try {
                   if (profileReadyPromiseRef.current) {
@@ -2911,24 +2375,18 @@ export default function App() {
       return logs;
     },
     [
-      handleAddPreference,
       handlePatchPreset,
       handleRunRoutine,
       handleSelectVisualMode,
       handleStageMutation,
       handleUpdateSmartRoom,
-      isPrivateLocalStorageOnly,
       refreshMemory,
     ]
   );
 
-  // Collaborative Room WebSocket Lifecycle (BLOCKED by default in Private JARVIS Mode)
+  // Collaborative Room WebSocket Lifecycle
   useEffect(() => {
-    if (
-      !isSessionUnlocked ||
-      !privacySettings.allowMultiUserRoom ||
-      privacySettings.posture !== 'connected_private'
-    ) {
+    if (!isSessionUnlocked) {
       setParticipants([]);
       return;
     }
@@ -2959,86 +2417,41 @@ export default function App() {
       client.disconnect();
       roomSocketRef.current = null;
     };
-  }, [
-    roomId,
-    initialPresetParam,
-    isSessionUnlocked,
-    privacySettings.allowMultiUserRoom,
-    privacySettings.posture,
-  ]);
+  }, [roomId, initialPresetParam, isSessionUnlocked]);
 
-  // Helper to record a chat message into on-device Local Vault threads
-  const recordLocalThreadMessage = useCallback(
-    (threadId: string, message: ChatMessage, titleHint?: string) => {
-      setLocalMessagesByThread((prev) => {
-        const list = prev[threadId] || [];
-        if (list.some((m) => m.id === message.id)) return prev;
-        return { ...prev, [threadId]: [...list, message] };
-      });
-      setChatThreads((prev) => {
-        const nowIso = new Date().toISOString();
-        const existing = prev.find((t) => t.id === threadId);
-        if (existing) {
-          return [
-            {
-              ...existing,
-              lastMode: message.mode,
-              lastMessagePreview: message.text.slice(0, 110),
-              messageCount: existing.messageCount + 1,
-              updatedAt: nowIso,
-            },
-            ...prev.filter((t) => t.id !== threadId),
-          ];
-        }
-        const derivedTitle = (titleHint || message.text).trim().replace(/\s+/g, ' ').slice(0, 48);
-        return [
-          {
-            id: threadId,
-            ownerId: firebaseUserRef.current?.uid || 'local-vault-owner',
-            title: derivedTitle || 'Private Conversation',
-            lastMode: message.mode,
-            lastMessagePreview: message.text.slice(0, 110),
-            messageCount: 1,
-            createdAt: nowIso,
-            updatedAt: nowIso,
-          },
-          ...prev,
-        ];
-      });
-    },
-    []
-  );
+  // Silently commit completed Live Voice turns to Firestore chat history
+  const commitVoiceTurnToHistory = useCallback((speaker: 'user' | 'agent') => {
+    const rawText =
+      speaker === 'user'
+        ? liveUserFullTurnRef.current.trim()
+        : liveAgentFullTurnRef.current.trim();
 
-  // Silently commit completed Live Voice turns to Local Vault history (& opt-in Firestore)
-  const commitVoiceTurnToHistory = useCallback(
-    (speaker: 'user' | 'agent') => {
-      const rawText =
-        speaker === 'user'
-          ? liveUserFullTurnRef.current.trim()
-          : liveAgentFullTurnRef.current.trim();
+    if (speaker === 'user') {
+      liveUserFullTurnRef.current = '';
+      liveUserLastSegIdxRef.current = 0;
+      setLiveUserFullPreview('');
+    } else {
+      liveAgentFullTurnRef.current = '';
+      liveAgentLastSegIdxRef.current = 0;
+      setLiveAgentFullPreview('');
+    }
 
-      if (speaker === 'user') {
-        liveUserFullTurnRef.current = '';
-        liveUserLastSegIdxRef.current = 0;
-        setLiveUserFullPreview('');
-      } else {
-        liveAgentFullTurnRef.current = '';
-        liveAgentLastSegIdxRef.current = 0;
-        setLiveAgentFullPreview('');
-      }
+    if (!rawText) return;
 
-      if (!rawText) return;
+    const seq = Date.now() + (speaker === 'agent' ? 1 : 0);
+    const voiceMsg: ChatMessage = {
+      id: `voice-${speaker === 'user' ? 'u' : 'a'}-${seq}-${Math.random().toString(36).slice(2, 6)}`,
+      role: speaker === 'user' ? 'user' : 'assistant',
+      text: rawText,
+      mode: 'companion',
+      timestamp: new Date(seq).toISOString(),
+      sequence: seq,
+    };
 
-      const seq = Date.now() + (speaker === 'agent' ? 1 : 0);
-      const voiceMsg: ChatMessage = {
-        id: `voice-${speaker === 'user' ? 'u' : 'a'}-${seq}-${Math.random().toString(36).slice(2, 6)}`,
-        role: speaker === 'user' ? 'user' : 'assistant',
-        text: rawText,
-        mode: 'companion',
-        timestamp: new Date(seq).toISOString(),
-        sequence: seq,
-      };
+    setMessages((prev) => [...prev.filter((m) => m.id !== 'welcome-1'), voiceMsg]);
 
+    const fbUser = firebaseUserRef.current;
+    if (fbUser && fbUser.emailVerified && isSessionUnlockedRef.current) {
       let targetThreadId = activeChatThreadIdRef.current;
       if (!targetThreadId) {
         targetThreadId = createChatThreadId();
@@ -3047,43 +2460,23 @@ export default function App() {
         activeChatThreadIdRef.current = targetThreadId;
         setActiveChatThreadId(targetThreadId);
       }
-
-      setMessages((prev) => [...prev.filter((m) => m.id !== 'welcome-1'), voiceMsg]);
-      recordLocalThreadMessage(
-        targetThreadId,
-        voiceMsg,
-        speaker === 'user' ? rawText : undefined
-      );
-
-      const fbUser = firebaseUserRef.current;
-      const privacy = privacySettingsRef.current;
-      if (
-        privacy.allowCloudSync &&
-        privacy.posture !== 'airgapped_local' &&
-        fbUser &&
-        fbUser.emailVerified &&
-        isAuthorizedOwnerEmail(fbUser.email) &&
-        isSessionUnlockedRef.current
-      ) {
-        const threadIdToSave = targetThreadId;
-        void (async () => {
-          try {
-            if (profileReadyPromiseRef.current) {
-              await profileReadyPromiseRef.current;
-            }
-            await persistChatMessageToCloud(fbUser, {
-              threadId: threadIdToSave,
-              message: voiceMsg,
-              titleHint: speaker === 'user' ? rawText : undefined,
-            });
-          } catch {
-            // Structured error already logged by handleFirestoreError
+      const threadIdToSave = targetThreadId;
+      void (async () => {
+        try {
+          if (profileReadyPromiseRef.current) {
+            await profileReadyPromiseRef.current;
           }
-        })();
-      }
-    },
-    [recordLocalThreadMessage]
-  );
+          await persistChatMessageToCloud(fbUser, {
+            threadId: threadIdToSave,
+            message: voiceMsg,
+            titleHint: speaker === 'user' ? rawText : undefined,
+          });
+        } catch {
+          // Structured error already logged by handleFirestoreError
+        }
+      })();
+    }
+  }, []);
 
   const flushAllVoiceTurnsToHistory = useCallback(() => {
     commitVoiceTurnToHistory('user');
@@ -3164,36 +2557,6 @@ export default function App() {
   const startLiveVoiceSession = useCallback(
     async (options?: { initialWakePrompt?: string; seedUserCaption?: string }) => {
       if (!isSessionUnlockedRef.current) return;
-      const privacy = privacySettingsRef.current;
-
-      // 100% Air-Gapped Local Mode: never open cloud /ws/live — handle locally on-device
-      if (privacy.posture === 'airgapped_local') {
-        if (options?.initialWakePrompt && !options.initialWakePrompt.startsWith('The user just woke you up')) {
-          const localRes = await runAirGappedLocalChat({
-            messages: [{ role: 'user', text: options.initialWakePrompt }],
-            endpoint: privacy.localLlmEndpoint,
-            model: privacy.localLlmModel,
-            tone: settingsRef.current.conversationTone || 'adaptive',
-            smartRoom: smartRoomRef.current,
-            activePreset: activePresetRef.current,
-            preferences: preferencesRef.current,
-            routines: routinesRef.current,
-            tasks: tasksRef.current,
-            events: eventsRef.current,
-            history: messagesRef.current,
-          });
-          if (localRes.toolCalls.length > 0) {
-            applyAiToolCalls(localRes.toolCalls);
-          }
-          void liveVoiceRef.current?.speakWithBrowserSpeech(localRes.text);
-          showToast(localRes.text.slice(0, 96));
-        } else {
-          const reply = 'AEON is awake in 100% Air-Gapped Local Mode. Say AEON followed by a command, or type in private chat.';
-          void liveVoiceRef.current?.speakWithBrowserSpeech(reply);
-          showToast('Air-Gapped Local Mode — cloud live voice is blocked; local voice & Ollama active');
-        }
-        return;
-      }
 
       wakeWordRef.current?.setPaused(true);
       lastVoiceTurnSpeakerRef.current = null;
@@ -3213,7 +2576,6 @@ export default function App() {
           {
             tone: settingsRef.current.conversationTone || 'adaptive',
             initialWakePrompt: options?.initialWakePrompt,
-            privateMode: privacy.posture !== 'connected_private' || !privacy.allowCloudSync,
           }
         );
       } catch (err) {
@@ -3223,7 +2585,7 @@ export default function App() {
         );
       }
     },
-    [applyAiToolCalls, roomId, showToast]
+    [roomId]
   );
 
   const handleToggleVoice = async () => {
@@ -3456,12 +2818,6 @@ export default function App() {
           return;
         }
 
-        // Air-Gapped Local Mode: zero cloud TTS calls — use local on-device browser speech synthesis
-        if (privacySettingsRef.current.posture === 'airgapped_local') {
-          await tryBrowserFallback(false);
-          return;
-        }
-
         // If free-tier daily quota was already exhausted this session, go straight to browser speech
         if (ttsQuotaFallbackRef.current) {
           await tryBrowserFallback(false);
@@ -3470,10 +2826,7 @@ export default function App() {
 
         const resp = await fetch('/api/tts', {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            ...buildPrivacyRequestHeaders(privacySettingsRef.current),
-          },
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ text, voiceName }),
         });
         const data = (await resp.json()) as {
@@ -3622,16 +2975,8 @@ export default function App() {
   const persistChatMessageIfSynced = useCallback(
     async (threadId: string | null, message: ChatMessage, titleHint?: string) => {
       if (!threadId) return;
-      recordLocalThreadMessage(threadId, message, titleHint);
       const fbUser = firebaseUserRef.current;
-      const privacy = privacySettingsRef.current;
-      if (
-        !privacy.allowCloudSync ||
-        privacy.posture === 'airgapped_local' ||
-        !fbUser ||
-        !fbUser.emailVerified ||
-        !isAuthorizedOwnerEmail(fbUser.email)
-      ) {
+      if (!fbUser || !fbUser.emailVerified) {
         return;
       }
       try {
@@ -3647,7 +2992,7 @@ export default function App() {
         // Structured error already logged by handleFirestoreError
       }
     },
-    [recordLocalThreadMessage]
+    []
   );
 
   const handleNewChatThread = useCallback(() => {
@@ -3674,10 +3019,6 @@ export default function App() {
       if (matched) {
         setChatMode(matched.lastMode);
       }
-      if (!privacySettingsRef.current.allowCloudSync || privacySettingsRef.current.posture === 'airgapped_local') {
-        const localMsgs = localMessagesByThreadRef.current[threadId];
-        setMessages(localMsgs && localMsgs.length > 0 ? localMsgs : [createWelcomeMessage()]);
-      }
     },
     [chatThreads]
   );
@@ -3692,13 +3033,7 @@ export default function App() {
         )
       );
       const fbUser = firebaseUserRef.current;
-      if (
-        privacySettingsRef.current.allowCloudSync &&
-        privacySettingsRef.current.posture !== 'airgapped_local' &&
-        fbUser &&
-        fbUser.emailVerified &&
-        isAuthorizedOwnerEmail(fbUser.email)
-      ) {
+      if (fbUser && fbUser.emailVerified) {
         try {
           await renameChatThreadInCloud(fbUser, threadId, cleaned);
         } catch {
@@ -3715,17 +3050,10 @@ export default function App() {
     async (threadId: string) => {
       const remaining = chatThreads.filter((t) => t.id !== threadId);
       setChatThreads(remaining);
-      setLocalMessagesByThread((prev) => {
-        const copy = { ...prev };
-        delete copy[threadId];
-        return copy;
-      });
       if (activeChatThreadIdRef.current === threadId) {
         if (remaining.length > 0) {
           activeChatThreadIdRef.current = remaining[0].id;
           setActiveChatThreadId(remaining[0].id);
-          const nextMsgs = localMessagesByThreadRef.current[remaining[0].id];
-          if (nextMsgs && nextMsgs.length > 0) setMessages(nextMsgs);
         } else {
           activeChatThreadIdRef.current = null;
           setActiveChatThreadId(null);
@@ -3742,13 +3070,7 @@ export default function App() {
       }
 
       const fbUser = firebaseUserRef.current;
-      if (
-        privacySettingsRef.current.allowCloudSync &&
-        privacySettingsRef.current.posture !== 'airgapped_local' &&
-        fbUser &&
-        fbUser.emailVerified &&
-        isAuthorizedOwnerEmail(fbUser.email)
-      ) {
+      if (fbUser && fbUser.emailVerified) {
         try {
           await deleteChatThreadFromCloud(fbUser, threadId);
         } catch {
@@ -3761,7 +3083,7 @@ export default function App() {
     [chatThreads, showToast]
   );
 
-  // Send message to Multi-Turn Chat, Quick Command Bar, Air-Gapped Local Engine, or Pulse Format
+  // Send message to Multi-Turn Chat, Quick Command Bar, or Pulse Format
   const sendChatRequest = async (text: string, modeOverride?: ChatMode) => {
     if (!isSessionUnlockedRef.current) return;
     const effectiveMode = modeOverride || chatMode;
@@ -3775,9 +3097,9 @@ export default function App() {
       sequence: nowMs,
     };
 
-    // Always maintain a thread ID so private Local Vault & opt-in Cloud threads work identically
+    const fbUser = firebaseUserRef.current;
     let targetThreadId = activeChatThreadIdRef.current;
-    if (!targetThreadId) {
+    if (fbUser && fbUser.emailVerified && !targetThreadId) {
       targetThreadId = createChatThreadId();
       skipNextThreadLoaderRef.current = true;
       hasAutoSelectedInitialThreadRef.current = true;
@@ -3793,53 +3115,12 @@ export default function App() {
     else setChatBusy(true);
 
     const userPersistPromise = persistChatMessageIfSynced(targetThreadId, userMsg, text);
-    const privacy = privacySettingsRef.current;
-    const privacyHeaders = buildPrivacyRequestHeaders(privacy);
 
     try {
-      // 100% Air-Gapped Local Mode: zero external/cloud network calls
-      if (privacy.posture === 'airgapped_local') {
-        const localRes = await runAirGappedLocalChat({
-          messages: nextHistory.map((m) => ({ role: m.role, text: m.text })),
-          endpoint: privacy.localLlmEndpoint,
-          model: privacy.localLlmModel,
-          tone: settingsRef.current.conversationTone || 'adaptive',
-          smartRoom: smartRoomRef.current,
-          activePreset: activePresetRef.current,
-          preferences: preferencesRef.current,
-          routines: routinesRef.current,
-          tasks: tasksRef.current,
-          events: eventsRef.current,
-          history: baseHistory,
-        });
-        const executedLogs = localRes.toolCalls.length ? applyAiToolCalls(localRes.toolCalls) : [];
-        const replySeq = Math.max(Date.now(), nowMs + 1);
-        const replyMsg: ChatMessage = {
-          id: `a-local-${replySeq}-${Math.random().toString(36).slice(2, 6)}`,
-          role: 'assistant',
-          text: localRes.text,
-          mode: effectiveMode,
-          timestamp: new Date(replySeq).toISOString(),
-          sequence: replySeq,
-          latencyMs: localRes.latencyMs,
-          actions: executedLogs,
-        };
-        setMessages((prev) => [...prev, replyMsg]);
-        await userPersistPromise;
-        void persistChatMessageIfSynced(targetThreadId, replyMsg);
-        if (modeOverride === 'fast') {
-          showToast(replyMsg.text.slice(0, 96));
-        }
-        return;
-      }
-
       if (effectiveMode === 'pulse_format') {
         const resp = await fetch('/api/pulse-format', {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            ...privacyHeaders,
-          },
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ text }),
         });
         const data = (await resp.json()) as {
@@ -3878,10 +3159,7 @@ export default function App() {
 
       const resp = await fetch('/api/chat', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...privacyHeaders,
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           messages: nextHistory.map((m) => ({ role: m.role, text: m.text })),
           mode: effectiveMode,
@@ -4067,8 +3345,6 @@ export default function App() {
   const activeStudioIndex = Math.max(0, STUDIO_ORDER.indexOf(activeTopNav));
   activeStudioIndexRef.current = activeStudioIndex;
 
-  const isStudioOverlayOpen = !authRouteMode && activeTopNav !== 'assistant';
-
   const topNavItems: Array<{ id: TopNavKey; label: string; icon: React.ReactNode }> = [
     { id: 'assistant', label: 'Stage', icon: <StageOrbEmblem className="w-3.5 h-3.5" /> },
     { id: 'chat', label: 'Chat', icon: <ChatPulseEmblem className="w-3.5 h-3.5" /> },
@@ -4080,46 +3356,10 @@ export default function App() {
     { id: 'sound', label: 'Sound', icon: <SoundWaveEmblem className="w-3.5 h-3.5" /> },
   ];
 
-  const mobilePrimaryNav: Array<{ id: TopNavKey; label: string; icon: React.ReactNode }> = [
-    { id: 'assistant', label: 'Stage', icon: <StageOrbEmblem className="w-[18px] h-[18px]" /> },
-    { id: 'chat', label: 'Chat', icon: <ChatPulseEmblem className="w-[18px] h-[18px]" /> },
-    { id: 'room', label: 'Room', icon: <RoomMatrixEmblem className="w-[18px] h-[18px]" /> },
-    { id: 'sheets', label: 'Planner', icon: <PlannerGridEmblem className="w-[18px] h-[18px]" /> },
-  ];
-
-  const mobileSecondaryNav: Array<{
-    id: TopNavKey;
-    label: string;
-    subtitle: string;
-    icon: React.ReactNode;
-  }> = [
-    { id: 'gmail', label: 'Gmail', subtitle: 'Inbox & replies', icon: <GmailEnvelopeEmblem className="w-4 h-4" /> },
-    { id: 'explore', label: 'Explore', subtitle: 'Web & places', icon: <ExploreCompassEmblem className="w-4 h-4" /> },
-    { id: 'brain', label: 'Brain', subtitle: 'Memory & plans', icon: <BrainLatticeEmblem className="w-4 h-4" /> },
-    { id: 'sound', label: 'Sound', subtitle: 'Ambient tracks', icon: <SoundWaveEmblem className="w-4 h-4" /> },
-  ];
-
-  const handleSelectTopNav = useCallback((key: TopNavKey) => {
-    if (!isSessionUnlockedRef.current) return;
-    const order: TopNavKey[] = [
-      'assistant',
-      'chat',
-      'gmail',
-      'sheets',
-      'room',
-      'explore',
-      'brain',
-      'sound',
-    ];
-    const nextIdx = Math.max(0, order.indexOf(key));
-    const prevIdx = activeStudioIndexRef.current;
-    if (nextIdx !== prevIdx) {
-      setStudioDirection(nextIdx > prevIdx ? 1 : -1);
-    }
+  const applyStudioNavState = useCallback((key: TopNavKey) => {
     setAuthRouteMode(null);
     setChatOverlayOpen(false);
     setAccountMenuOpen(false);
-    setMobileMoreOpen(false);
     setSelectedNode(null);
     setActivePopover('none');
     setGmailOpen(key === 'gmail');
@@ -4133,7 +3373,211 @@ export default function App() {
     pushAppRoute(key);
   }, []);
 
-  // Alt + Left/Right Arrow smooth studio inertia navigation across all 8 studios
+  const handleSelectTopNav = useCallback(
+    (key: TopNavKey) => {
+      if (!isSessionUnlockedRef.current) return;
+      lastSwipeCommittedIndexRef.current = null;
+      applyStudioNavState(key);
+    },
+    [applyStudioNavState]
+  );
+
+  // Measure sticky smoked-glass header height dynamically so below-header viewport is pixel-exact
+  useEffect(() => {
+    if (!isSessionUnlocked) {
+      setHeaderHeight(0);
+      return;
+    }
+    const headerEl = headerRef.current;
+    if (!headerEl) return;
+    const measure = () => {
+      const nextH = Math.round(headerEl.getBoundingClientRect().height);
+      if (nextH > 0) setHeaderHeight(nextH);
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(headerEl);
+    return () => ro.disconnect();
+  }, [isSessionUnlocked]);
+
+  // Helper to position the GPU-composited sliding tab indicator under the active tab
+  const positionTabIndicator = useCallback((key: TopNavKey, animate: boolean) => {
+    const indicator = tabIndicatorRef.current;
+    const btn = tabButtonRefs.current[key];
+    if (!indicator || !btn) return;
+    const inset = 10;
+    const width = Math.max(16, btn.offsetWidth - inset * 2);
+    const left = btn.offsetLeft + inset;
+    if (!animate) {
+      indicator.style.transition = 'none';
+    } else {
+      indicator.style.transition = '';
+    }
+    indicator.style.opacity = '1';
+    indicator.style.transform = `translate3d(${left}px, 0, 0) scaleX(${width})`;
+    if (!animate) {
+      // Force style commit so subsequent animated transitions glide smoothly
+      void indicator.offsetWidth;
+      indicator.style.transition = '';
+    }
+  }, []);
+
+  // Glide sliding indicator & auto-center active tab in horizontal strip on mobile/narrow viewports
+  useEffect(() => {
+    if (!isSessionUnlocked) return;
+    positionTabIndicator(activeTopNav, true);
+
+    const nav = tabNavRef.current;
+    const btn = tabButtonRefs.current[activeTopNav];
+    if (nav && btn && nav.scrollWidth > nav.clientWidth + 2) {
+      const targetScrollLeft = btn.offsetLeft - nav.clientWidth / 2 + btn.offsetWidth / 2;
+      nav.scrollTo({ left: Math.max(0, targetScrollLeft), behavior: 'smooth' });
+    }
+  }, [activeTopNav, isSessionUnlocked, positionTabIndicator]);
+
+  // Keep sliding indicator aligned on header/tab-bar resize
+  useEffect(() => {
+    if (!isSessionUnlocked) return;
+    const nav = tabNavRef.current;
+    if (!nav) return;
+    const ro = new ResizeObserver(() => {
+      positionTabIndicator(STUDIO_ORDER[activeStudioIndexRef.current], false);
+    });
+    ro.observe(nav);
+    return () => ro.disconnect();
+  }, [isSessionUnlocked, positionTabIndicator]);
+
+  // Programmatically scroll horizontal snap track when activeStudioIndex changes via click/keyboard/tool
+  useEffect(() => {
+    if (!isSessionUnlocked) return;
+    const track = studioTrackRef.current;
+    if (!track) return;
+
+    if (lastSwipeCommittedIndexRef.current === activeStudioIndex) {
+      lastSwipeCommittedIndexRef.current = null;
+      return;
+    }
+
+    const slideWidth = track.clientWidth;
+    if (slideWidth <= 0) return;
+    const targetLeft = activeStudioIndex * slideWidth;
+    if (Math.abs(track.scrollLeft - targetLeft) < 2) return;
+
+    programmaticTrackScrollRef.current = true;
+    if (programmaticScrollTimerRef.current) {
+      window.clearTimeout(programmaticScrollTimerRef.current);
+    }
+    track.scrollTo({ left: targetLeft, behavior: 'smooth' });
+    programmaticScrollTimerRef.current = window.setTimeout(() => {
+      programmaticTrackScrollRef.current = false;
+    }, 520);
+  }, [activeStudioIndex, isSessionUnlocked]);
+
+  // Re-align snap track cleanly on viewport resize or orientation change
+  useEffect(() => {
+    const track = studioTrackRef.current;
+    if (!track) return;
+    const realign = () => {
+      const w = track.clientWidth;
+      if (w <= 0) return;
+      programmaticTrackScrollRef.current = true;
+      track.scrollLeft = activeStudioIndexRef.current * w;
+      if (programmaticScrollTimerRef.current) {
+        window.clearTimeout(programmaticScrollTimerRef.current);
+      }
+      programmaticScrollTimerRef.current = window.setTimeout(() => {
+        programmaticTrackScrollRef.current = false;
+      }, 120);
+    };
+    const ro = new ResizeObserver(realign);
+    ro.observe(track);
+    return () => ro.disconnect();
+  }, []);
+
+  // Commit snapped studio index after touch swipe / trackpad horizontal flick settles
+  const settleStudioTrackSwipe = useCallback(() => {
+    const track = studioTrackRef.current;
+    if (!track || !isSessionUnlockedRef.current) return;
+    if (programmaticTrackScrollRef.current) {
+      programmaticTrackScrollRef.current = false;
+      return;
+    }
+    const w = track.clientWidth;
+    if (w <= 0) return;
+    const settledIdx = Math.max(
+      0,
+      Math.min(STUDIO_ORDER.length - 1, Math.round(track.scrollLeft / w))
+    );
+    const settledKey = STUDIO_ORDER[settledIdx];
+    const indicator = tabIndicatorRef.current;
+    if (indicator) {
+      indicator.style.transition = '';
+    }
+    if (settledIdx !== activeStudioIndexRef.current) {
+      lastSwipeCommittedIndexRef.current = settledIdx;
+      applyStudioNavState(settledKey);
+    } else {
+      positionTabIndicator(settledKey, true);
+    }
+  }, [applyStudioNavState, positionTabIndicator]);
+
+  // Attach native scrollend listener when supported for instant snap completion
+  useEffect(() => {
+    const track = studioTrackRef.current;
+    if (!track) return;
+    const onScrollEnd = () => {
+      if (swipeSettleTimerRef.current) {
+        window.clearTimeout(swipeSettleTimerRef.current);
+        swipeSettleTimerRef.current = null;
+      }
+      settleStudioTrackSwipe();
+    };
+    track.addEventListener('scrollend', onScrollEnd);
+    return () => {
+      track.removeEventListener('scrollend', onScrollEnd);
+      if (swipeSettleTimerRef.current) window.clearTimeout(swipeSettleTimerRef.current);
+      if (programmaticScrollTimerRef.current) window.clearTimeout(programmaticScrollTimerRef.current);
+    };
+  }, [settleStudioTrackSwipe]);
+
+  // Live 1:1 finger-tracked sliding indicator interpolation during horizontal swipes
+  const handleStudioTrackScroll = useCallback(() => {
+    const track = studioTrackRef.current;
+    if (!track || !isSessionUnlockedRef.current) return;
+    const w = track.clientWidth;
+    if (w <= 0) return;
+
+    if (!programmaticTrackScrollRef.current) {
+      const progress = Math.max(0, Math.min(STUDIO_ORDER.length - 1, track.scrollLeft / w));
+      const i0 = Math.floor(progress);
+      const i1 = Math.min(STUDIO_ORDER.length - 1, Math.ceil(progress));
+      const t = progress - i0;
+      const btn0 = tabButtonRefs.current[STUDIO_ORDER[i0]];
+      const btn1 = tabButtonRefs.current[STUDIO_ORDER[i1]];
+      const indicator = tabIndicatorRef.current;
+      if (btn0 && btn1 && indicator) {
+        const inset = 10;
+        const left0 = btn0.offsetLeft + inset;
+        const width0 = Math.max(16, btn0.offsetWidth - inset * 2);
+        const left1 = btn1.offsetLeft + inset;
+        const width1 = Math.max(16, btn1.offsetWidth - inset * 2);
+        const lerpLeft = left0 + (left1 - left0) * t;
+        const lerpWidth = width0 + (width1 - width0) * t;
+        indicator.style.transition = 'none';
+        indicator.style.opacity = '1';
+        indicator.style.transform = `translate3d(${lerpLeft}px, 0, 0) scaleX(${lerpWidth})`;
+      }
+    }
+
+    if (swipeSettleTimerRef.current) {
+      window.clearTimeout(swipeSettleTimerRef.current);
+    }
+    swipeSettleTimerRef.current = window.setTimeout(() => {
+      settleStudioTrackSwipe();
+    }, 115);
+  }, [settleStudioTrackSwipe]);
+
+  // Alt + Left/Right Arrow smooth studio navigation across all 8 studios
   useEffect(() => {
     const order: TopNavKey[] = [
       'assistant',
@@ -4168,7 +3612,6 @@ export default function App() {
     (mode: AuthPageMode, redirectOverride?: AuthRedirectTarget) => {
       const target = redirectOverride ?? activeTopNav;
       setAccountMenuOpen(false);
-      setMobileMoreOpen(false);
       setIntroActive(false);
       setAuthRedirectTarget(target);
       setAuthRouteMode(mode);
@@ -4218,96 +3661,86 @@ export default function App() {
         .join('') || 'E'
     : '';
 
-  const isMoreSectionActive =
-    !authRouteMode &&
-    (activeTopNav === 'gmail' ||
-      activeTopNav === 'explore' ||
-      activeTopNav === 'brain' ||
-      activeTopNav === 'sound');
-
   return (
     <MotionConfig reducedMotion="user">
-    <div className="relative h-[100dvh] w-full flex flex-col bg-[#060609] text-[#F5F3FF] overflow-hidden">
-      {/* Compact Floating Watercolor-Overlay Header (blends seamlessly into the 3D cosmos with zero dividing lines) */}
+    <div
+      className="relative h-[100dvh] w-full flex flex-col bg-[#060609] text-[#F5F3FF] overflow-hidden"
+      style={{ '--eon-header-height': `${headerHeight}px` } as React.CSSProperties}
+    >
+      {/* Smoked-Glass Sticky Header (backdrop-blur-xl + 1px bottom hairline rgba(255,255,255,0.06)) */}
       {isSessionUnlocked && (
-      <header className="absolute top-0 inset-x-0 h-[44px] md:h-[46px] px-3 sm:px-5 lg:px-6 pt-[env(safe-area-inset-top)] uai-header-surface flex items-center justify-between gap-2 lg:gap-4 z-40">
+      <header
+        ref={headerRef}
+        className="sticky top-0 inset-x-0 shrink-0 pt-[env(safe-area-inset-top)] eon-smoked-header backdrop-blur-xl z-40 flex flex-wrap md:flex-nowrap items-center justify-between md:h-[50px] md:px-5 lg:px-6 md:gap-4"
+      >
         {/* Zone 1: Compact Audio-Reactive EON Brand Mark */}
-        <button
-          type="button"
-          onClick={() => {
-            handleSelectTopNav('assistant');
-            cameraActionRef.current?.resetCamera();
-          }}
-          aria-label="EON — Return to 3D Stage"
-          className="relative z-10 inline-flex items-center hover:brightness-110 transition-[filter,transform] active:scale-[0.98] whitespace-nowrap shrink-0 rounded-md"
-        >
-          <HelloEonLogo
-            variant="header"
-            audioSpectrumRef={audioSpectrumRef}
-            voiceActive={isVoiceLive || isEonSpeaking}
-          />
-        </button>
-
-        {/* Zone 2: Small, Airy 8-Studio Tabs with Borderless Watercolor Mist Highlight */}
-        <nav
-          aria-label="Main studios"
-          className="relative z-10 hidden md:flex items-center gap-0.5 lg:gap-1.5 xl:gap-2.5 text-[11.5px] lg:text-[12px] font-medium overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-        >
-          {topNavItems.map((item) => {
-            const active = !authRouteMode && activeTopNav === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => handleSelectTopNav(item.id)}
-                className={`relative px-2 lg:px-2.5 py-1.5 rounded-full inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
-                  active
-                    ? 'text-[#FFF5FC] uai-text-shadow-active'
-                    : 'text-[#D6C8E6]/90 hover:text-[#FFF5FC] uai-text-shadow'
-                }`}
-              >
-                {active && (
-                  <motion.span
-                    layoutId="eon-nav-watercolor"
-                    transition={{ type: 'spring', stiffness: 440, damping: 34 }}
-                    aria-hidden="true"
-                    className="pointer-events-none absolute -inset-x-1 -inset-y-0.5 rounded-full uai-watercolor-tab-active"
-                  />
-                )}
-                <span
-                  className={`relative z-10 ${
-                    active
-                      ? 'text-[#F472B6] drop-shadow-[0_0_8px_rgba(244,114,182,0.8)]'
-                      : 'text-[#C8AEDB] transition-colors drop-shadow-[0_1px_4px_rgba(4,3,10,0.85)]'
-                  }`}
-                >
-                  {item.icon}
-                </span>
-                <span className="relative z-10 tracking-[0.015em]">{item.label}</span>
-              </button>
-            );
-          })}
-        </nav>
-
-        {/* Zone 3: Compact Borderless Watercolor Actions (Privacy Shield, Install, Account, Settings) */}
-        <div className="relative z-10 flex items-center gap-1 sm:gap-1.5 shrink-0">
+        <div className="order-1 h-[44px] md:h-full pl-3 sm:pl-4 md:pl-0 flex items-center shrink-0">
           <button
             type="button"
-            onClick={() => setPrivacyDrawerOpen(true)}
-            aria-label="Open Privacy Shield & Local Vault"
-            title="Private JARVIS Mode · Privacy Shield & Encrypted Local Vault"
-            className="h-7 sm:h-8 px-2 sm:px-2.5 rounded-lg uai-watercolor-chip text-[#CFFAFE] hover:text-white uai-text-shadow flex items-center gap-1.5 text-[11px] font-medium transition-all shrink-0 whitespace-nowrap touch-manipulation"
+            onClick={() => {
+              handleSelectTopNav('assistant');
+              cameraActionRef.current?.resetCamera();
+            }}
+            aria-label="EON — Return to 3D Stage"
+            className="relative z-10 inline-flex items-center hover:brightness-110 transition-[filter,transform] active:scale-[0.98] whitespace-nowrap shrink-0 rounded-md"
           >
-            {privacySettings.posture === 'airgapped_local' ? (
-              <WifiOff className="w-3.5 h-3.5 text-[#22D3EE] drop-shadow-[0_1px_6px_rgba(34,211,238,0.65)]" />
-            ) : (
-              <ShieldCheck className="w-3.5 h-3.5 text-[#22D3EE] drop-shadow-[0_1px_6px_rgba(34,211,238,0.65)]" />
-            )}
-            <span className="hidden sm:inline">
-              {privacySettings.posture === 'airgapped_local' ? 'Air-Gap' : 'Private'}
-            </span>
+            <HelloEonLogo
+              variant="header"
+              audioSpectrumRef={audioSpectrumRef}
+              voiceActive={isVoiceLive || isEonSpeaking}
+            />
           </button>
+        </div>
 
+        {/* Zone 2: Horizontal Scrollable Studio Tab Bar with GPU-Composited Sliding Indicator */}
+        <nav
+          ref={tabNavRef}
+          aria-label="Main studios"
+          className="order-3 md:order-2 w-full md:w-auto md:flex-1 md:min-w-0 h-[38px] md:h-full border-t border-white/[0.04] md:border-t-0 eon-tab-strip relative flex items-stretch md:justify-center"
+        >
+          <div className="relative inline-flex items-stretch gap-0.5 sm:gap-1 lg:gap-1.5 xl:gap-2 px-3 md:px-1 min-w-max h-full">
+            {topNavItems.map((item) => {
+              const active = !authRouteMode && activeTopNav === item.id;
+              return (
+                <button
+                  key={item.id}
+                  ref={(el) => {
+                    tabButtonRefs.current[item.id] = el;
+                  }}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => handleSelectTopNav(item.id)}
+                  className={`relative px-3 md:px-2.5 lg:px-3 h-full inline-flex items-center gap-1.5 text-[12px] font-medium transition-colors duration-200 whitespace-nowrap shrink-0 touch-manipulation ${
+                    active
+                      ? 'text-[#FFF5FC] uai-text-shadow-active'
+                      : 'text-[#C6BADB]/80 hover:text-[#FFF5FC] uai-text-shadow'
+                  }`}
+                >
+                  <span
+                    className={`relative z-10 transition-colors duration-200 ${
+                      active
+                        ? 'text-[#F472B6] drop-shadow-[0_0_8px_rgba(244,114,182,0.85)]'
+                        : 'text-[#A99EC0]'
+                    }`}
+                  >
+                    {item.icon}
+                  </span>
+                  <span className="relative z-10 tracking-[0.015em]">{item.label}</span>
+                </button>
+              );
+            })}
+            {/* Animated Sliding Active Tab Indicator (cubic-bezier(0.16, 1, 0.3, 1)) */}
+            <span
+              ref={tabIndicatorRef}
+              aria-hidden="true"
+              className="eon-tab-indicator opacity-0"
+            />
+          </div>
+        </nav>
+
+        {/* Zone 3: Compact Smoked-Glass Actions (Install, Account, Settings) */}
+        <div className="order-2 md:order-3 h-[44px] md:h-full pr-3 sm:pr-4 md:pr-0 relative z-10 flex items-center gap-1 sm:gap-1.5 shrink-0">
           <PWAInstallButton compact />
           {accountUser ? (
             <div className="relative">
@@ -4349,37 +3782,14 @@ export default function App() {
                         {accountUser.displayName}
                       </p>
                       <p className="text-xs text-[#C7C3D8] truncate">{accountUser.email}</p>
-                      <p className="text-[11px] text-[#67E8F9] pt-0.5">
-                        {privacySettings.posture === 'airgapped_local'
-                          ? 'Air-Gapped Local · Zero Cloud Data'
-                          : accountUser.provider === 'local_vault'
-                            ? 'AES-256-GCM Local Vault · On-Device Only'
-                            : cloudSyncActive
-                              ? 'Single Owner · Opt-In Cloud Sync Active'
-                              : 'Single Owner · Strict Private Mode'}
+                      <p className="text-[11px] text-[#F9A8D4] pt-0.5">
+                        {cloudSyncActive
+                          ? 'EON Cloud Sync Active'
+                          : 'Verified EON Account'}
                       </p>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAccountMenuOpen(false);
-                        setPrivacyDrawerOpen(true);
-                      }}
-                      className="w-full min-h-[38px] px-3 py-1.5 rounded-lg bg-[#22D3EE]/12 hover:bg-[#22D3EE]/20 border border-[#22D3EE]/35 text-xs font-medium text-[#CFFAFE] text-left flex items-center justify-between transition-colors touch-manipulation"
-                    >
-                      <span className="flex items-center gap-2">
-                        <ShieldCheck className="w-3.5 h-3.5 text-[#22D3EE]" />
-                        <span>Privacy Shield &amp; Vault</span>
-                      </span>
-                      <span className="text-[10px] font-mono text-[#67E8F9]">
-                        {privacySettings.posture === 'airgapped_local' ? 'AIR-GAP' : 'PRIVATE'}
-                      </span>
-                    </button>
-
-                    {!googleConnected &&
-                      privacySettings.posture !== 'airgapped_local' &&
-                      privacySettings.allowGoogleWorkspace && (
+                    {!googleConnected && (
                       <button
                         type="button"
                         onClick={() => {
@@ -4417,6 +3827,18 @@ export default function App() {
                       type="button"
                       onClick={() => {
                         setAccountMenuOpen(false);
+                        setSkillsOpen(true);
+                      }}
+                      className="w-full min-h-[38px] px-3 py-1.5 rounded-lg hover:bg-white/6 text-xs font-medium text-[#DECBE9] hover:text-white flex items-center gap-2 transition-colors touch-manipulation"
+                    >
+                      <SkillsPortalEmblem className="w-3.5 h-3.5 text-[#F472B6]" />
+                      <span>Web Skills Portal</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAccountMenuOpen(false);
                         setSettingsOpen(true);
                       }}
                       className="w-full min-h-[38px] px-3 py-1.5 rounded-lg hover:bg-white/6 text-xs font-medium text-[#DECBE9] hover:text-white flex items-center gap-2 transition-colors touch-manipulation"
@@ -4427,11 +3849,11 @@ export default function App() {
 
                     <button
                       type="button"
-                      onClick={handleLockVault}
+                      onClick={() => void handleGoogleSignOut()}
                       className="w-full min-h-[38px] px-3 py-1.5 rounded-lg hover:bg-[#F43F5E]/15 text-xs font-medium text-[#FDA4AF] flex items-center gap-2 transition-colors touch-manipulation"
                     >
-                      <Lock className="w-3.5 h-3.5" />
-                      <span>Lock Vault &amp; Sign Out</span>
+                      <LogOut className="w-3.5 h-3.5" />
+                      <span>Sign Out</span>
                     </button>
                   </div>
                 </>
@@ -4441,11 +3863,11 @@ export default function App() {
             <>
               <button
                 type="button"
-                onClick={() => handleNavigateToAuth('vault')}
+                onClick={() => handleNavigateToAuth('login')}
                 className="h-7 sm:h-8 px-2.5 rounded-lg uai-watercolor-chip text-[#F8E7FA] hover:text-white uai-text-shadow flex items-center gap-1.5 text-[11px] font-medium transition-all shrink-0 whitespace-nowrap touch-manipulation"
               >
                 <LogIn className="w-3.5 h-3.5 text-[#F472B6]" />
-                <span>Unlock</span>
+                <span>Sign In</span>
               </button>
             </>
           )}
@@ -4467,160 +3889,225 @@ export default function App() {
       {/* Offline Status Strip (auto-hidden when online) */}
       {isSessionUnlocked && <OfflineIndicator />}
 
-      {/* Full-Width 100% Unobstructed 3D Hologram Universe Stage (dimmed & blurred behind Auth Gate when locked) */}
-      <div className="flex-1 min-h-0 flex relative overflow-hidden bg-[#060609]">
-        <main className="flex-1 min-w-0 relative h-full">
+      {/* Locked Below-Header Viewport: calc(100dvh - headerHeight) with Horizontal Scroll-Snap Track */}
+      <main className="relative w-full flex-1 min-h-0 overflow-hidden bg-[#060609]">
+        {/* Feedback Toast — Floating cleanly just below the smoked-glass header */}
+        {isSessionUnlocked && toast && (
           <div
-            aria-hidden={!isSessionUnlocked}
-            className={`absolute inset-0 transition-[transform,opacity,filter] duration-500 ease-out will-change-transform ${
-              !isSessionUnlocked
-                ? 'scale-[1.03] blur-[14px] brightness-[0.38] saturate-[0.85] pointer-events-none select-none'
-                : isStudioOverlayOpen
-                  ? 'scale-[0.985] opacity-40 pointer-events-none'
-                  : 'scale-100 opacity-100'
-            }`}
+            role="status"
+            className="pointer-events-none absolute top-3 right-4 z-30 max-w-xs rounded-2xl uai-panel-strong px-3.5 py-2 text-xs text-[#F5F3FF] uai-text-shadow"
           >
-            <HologramCanvas
-              preset={activePreset}
-              smartRoom={smartRoom}
-              audioSpectrumRef={audioSpectrumRef}
-              avatarStateRef={avatarStateRef}
-              avatarScreenPosRef={avatarScreenPosRef}
-              activeStudioIndex={activeStudioIndex}
-              incomingRipple={incomingRipple}
-              incomingPeerBeacon={incomingPeerBeacon}
-              participants={participants}
-              visualMode={visualMode}
-              settings={settings}
-              customAvatarAsset={customAvatarAsset}
-              selectedNodeId={isSessionUnlocked ? (selectedNode?.id ?? null) : null}
-              introActive={isSessionUnlocked && introActive}
-              skipIntroNonce={skipIntroNonce}
-              replayIntroNonce={replayIntroNonce}
-              cameraActionRef={cameraActionRef}
-              onSelectNode={(node) => {
-                if (isSessionUnlockedRef.current) setSelectedNode(node);
-              }}
-              onIdleOrbitInterrupted={() => {
-                if (isSessionUnlockedRef.current) updateSettings({ idleOrbit: false });
-              }}
-              onGlbError={(msg) => {
-                setGlbError(msg);
-                if (isSessionUnlockedRef.current) showToast(msg);
-              }}
-              onDefaultAvatarDetected={setDefaultModelFilename}
-              onAvatarMorphInfo={setAvatarMorphInfo}
-              onSpawnRipple={handleSpawnRipple}
-              onLocalCursorMove={handleLocalCursorMove}
-              onIntroProgress={handleIntroProgress}
-              onIntroGreetingCue={handleIntroGreetingCue}
-              onIntroComplete={handleIntroComplete}
-            />
+            {toast}
           </div>
+        )}
 
-          {/* Subtle Architectural Grid & Animated Pinkish-Violet Chromatic Atmosphere (non-interactive, center unobstructed) */}
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-0 z-[1] uai-grid-overlay"
+        {/* EON Account Authentication Gate Modal */}
+        {authGateStage !== null && (
+          <AuthPage
+            gateStage={authGateStage}
+            mode={authRouteMode ?? 'login'}
+            redirectTarget={authRedirectTarget}
+            defaultVoice={settings.voiceName}
+            accountUser={accountUser}
+            googleBusy={authLoading}
+            verificationBusy={verificationBusy}
+            verificationNote={verificationNote}
+            initProgress={sessionInitProgress}
+            onSwitchMode={(nextMode) => {
+              setAuthRouteMode(nextMode);
+              pushAuthRoute(nextMode, authRedirectTarget);
+            }}
+            onGoogleAuthenticate={handleGoogleSignIn}
+            onEmailAuthenticated={handleEmailAuthenticated}
+            onResendVerification={handleResendVerification}
+            onRefreshVerification={handleRefreshVerification}
+            onRetrySessionInit={() => setSessionInitNonce((n) => n + 1)}
+            onSignOut={handleGoogleSignOut}
           />
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-0 z-[1] uai-ambient-aura"
-          />
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-0 z-[1] uai-landing-aurora"
-          />
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-0 z-[1] uai-landing-aurora-secondary"
-          />
+        )}
 
-          {/* 7-Second Live Three.js EON Awakening Intro Overlay (Unlocked Sessions Only) */}
-          {isSessionUnlocked && (
-            <AwakeningOverlay
-              visible={introActive}
-              progress={introProgress}
-              phaseLabel={introPhaseLabel}
-              autoplayBlocked={musicAutoplayBlocked}
-              skipOnLaunch={settings.skipIntroOnLaunch}
-              onSkip={handleSkipIntro}
-              onUnlockAudio={() => void handleUnlockAudio()}
-              onToggleSkipOnLaunch={(skip) => updateSettings({ skipIntroOnLaunch: skip })}
-            />
-          )}
-
-          {/* Contextual 3D Orb Feature Guide (top-right inside stage, clear of slim watercolor header) */}
-          {isSessionUnlocked && selectedNode && activeTopNav === 'assistant' && (
-            <div className="pointer-events-none absolute top-[52px] right-3 left-3 sm:left-auto sm:top-[56px] sm:right-6 z-20 flex justify-end">
-              <NodeInspectorHud
-                node={selectedNode}
-                onFocusCloser={(nodeId) => cameraActionRef.current?.focusNode(nodeId)}
-                onSelectConnected={(nextNode) => {
-                  setSelectedNode(nextNode);
-                  cameraActionRef.current?.focusNode(nextNode.id);
+        {/* Horizontal scroll-snap-type: x mandatory Track across all 8 Studios */}
+        <div
+          ref={studioTrackRef}
+          onScroll={handleStudioTrackScroll}
+          className={`eon-studio-track ${!isSessionUnlocked ? '!overflow-x-hidden' : ''}`}
+        >
+          {/* Slide 0: Live 3D Hologram Stage */}
+          <div
+            role="tabpanel"
+            aria-label="3D Hologram Stage"
+            className="eon-studio-slide bg-[#060609]"
+          >
+            <div
+              aria-hidden={!isSessionUnlocked}
+              className={`absolute inset-0 transition-[transform,opacity,filter] duration-500 ease-out will-change-transform ${
+                !isSessionUnlocked
+                  ? 'scale-[1.03] blur-[14px] brightness-[0.38] saturate-[0.85] pointer-events-none select-none'
+                  : 'scale-100 opacity-100'
+              }`}
+            >
+              <HologramCanvas
+                preset={activePreset}
+                smartRoom={smartRoom}
+                audioSpectrumRef={audioSpectrumRef}
+                avatarStateRef={avatarStateRef}
+                avatarScreenPosRef={avatarScreenPosRef}
+                activeStudioIndex={activeStudioIndex}
+                incomingRipple={incomingRipple}
+                incomingPeerBeacon={incomingPeerBeacon}
+                participants={participants}
+                visualMode={visualMode}
+                settings={settings}
+                customAvatarAsset={customAvatarAsset}
+                selectedNodeId={isSessionUnlocked ? (selectedNode?.id ?? null) : null}
+                introActive={isSessionUnlocked && introActive}
+                skipIntroNonce={skipIntroNonce}
+                replayIntroNonce={replayIntroNonce}
+                cameraActionRef={cameraActionRef}
+                onSelectNode={(node) => {
+                  if (isSessionUnlockedRef.current) setSelectedNode(node);
                 }}
-                onOpenFeature={handleOpenOrbFeature}
-                onReturnOverview={() => {
-                  setSelectedNode(null);
-                  cameraActionRef.current?.resetCamera();
+                onIdleOrbitInterrupted={() => {
+                  if (isSessionUnlockedRef.current) updateSettings({ idleOrbit: false });
                 }}
-                onClose={() => setSelectedNode(null)}
+                onGlbError={(msg) => {
+                  setGlbError(msg);
+                  if (isSessionUnlockedRef.current) showToast(msg);
+                }}
+                onDefaultAvatarDetected={setDefaultModelFilename}
+                onAvatarMorphInfo={setAvatarMorphInfo}
+                onSpawnRipple={handleSpawnRipple}
+                onLocalCursorMove={handleLocalCursorMove}
+                onIntroProgress={handleIntroProgress}
+                onIntroGreetingCue={handleIntroGreetingCue}
+                onIntroComplete={handleIntroComplete}
               />
             </div>
-          )}
 
-          {/* Feedback Toast — Watercolor Blended with Crisp Text Shadow */}
-          {isSessionUnlocked && toast && (
+            {/* Subtle Architectural Grid & Chromatic Atmosphere */}
             <div
-              role="status"
-              className="pointer-events-none absolute top-[54px] right-5 z-30 max-w-xs rounded-2xl uai-panel-strong px-3.5 py-2 text-xs text-[#F5F3FF] uai-text-shadow"
-            >
-              {toast}
-            </div>
-          )}
-
-          {/* Private JARVIS Local Vault & Single-Owner Gate Modal */}
-          {authGateStage !== null && (
-            <AuthPage
-              gateStage={authGateStage}
-              mode={authRouteMode ?? 'vault'}
-              redirectTarget={authRedirectTarget}
-              defaultVoice={settings.voiceName}
-              accountUser={accountUser}
-              googleBusy={authLoading}
-              verificationBusy={verificationBusy}
-              verificationNote={verificationNote}
-              initProgress={sessionInitProgress}
-              hasExistingLocalVault={localVaultHasPassphrase}
-              onSwitchMode={(nextMode) => {
-                setAuthRouteMode(nextMode);
-                pushAuthRoute(nextMode, authRedirectTarget);
-              }}
-              onUnlockLocalVault={handleUnlockLocalVault}
-              onGoogleAuthenticate={handleGoogleSignIn}
-              onEmailAuthenticated={handleEmailAuthenticated}
-              onResendVerification={handleResendVerification}
-              onRefreshVerification={handleRefreshVerification}
-              onRetrySessionInit={() => setSessionInitNonce((n) => n + 1)}
-              onSignOut={handleGoogleSignOut}
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 z-[1] uai-grid-overlay"
             />
-          )}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 z-[1] uai-ambient-aura"
+            />
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 z-[1] uai-landing-aurora"
+            />
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 z-[1] uai-landing-aurora-secondary"
+            />
 
-          {/* Unified 8-Studio Directional Spring Inertia Transitions (Strictly Unlocked Sessions Only) */}
+            {/* 7-Second Live Three.js EON Awakening Intro Overlay */}
+            {isSessionUnlocked && (
+              <AwakeningOverlay
+                visible={introActive}
+                progress={introProgress}
+                phaseLabel={introPhaseLabel}
+                autoplayBlocked={musicAutoplayBlocked}
+                skipOnLaunch={settings.skipIntroOnLaunch}
+                onSkip={handleSkipIntro}
+                onUnlockAudio={() => void handleUnlockAudio()}
+                onToggleSkipOnLaunch={(skip) => updateSettings({ skipIntroOnLaunch: skip })}
+              />
+            )}
+
+            {/* Contextual 3D Orb Feature Guide */}
+            {isSessionUnlocked && selectedNode && activeTopNav === 'assistant' && (
+              <div className="pointer-events-none absolute top-3 right-3 left-3 sm:left-auto sm:top-4 sm:right-6 z-20 flex justify-end">
+                <NodeInspectorHud
+                  node={selectedNode}
+                  onFocusCloser={(nodeId) => cameraActionRef.current?.focusNode(nodeId)}
+                  onSelectConnected={(nextNode) => {
+                    setSelectedNode(nextNode);
+                    cameraActionRef.current?.focusNode(nextNode.id);
+                  }}
+                  onOpenFeature={handleOpenOrbFeature}
+                  onReturnOverview={() => {
+                    setSelectedNode(null);
+                    cameraActionRef.current?.resetCamera();
+                  }}
+                  onClose={() => setSelectedNode(null)}
+                />
+              </div>
+            )}
+
+            {/* Streamlined 3D Stage Controls & Live Voice Dock */}
+            {isSessionUnlocked && !introActive && (
+              <BottomControlDock
+                activePreset={activePreset}
+                collapsed={dockCollapsed}
+                idleOrbit={settings.idleOrbit}
+                motionBlurEnabled={settings.motionBlurEnabled}
+                backdropScene={settings.backdropScene}
+                activePopover={activePopover}
+                activeVisualMode={visualMode}
+                lastCosmicEvent={lastCosmicEvent}
+                voiceStatus={voiceStatus}
+                voiceMuted={voiceMuted}
+                isEonSpeaking={isEonSpeaking}
+                liveTranscriptEnabled={liveTranscriptEnabled}
+                alwaysOnHearing={settings.alwaysOnHearing}
+                wakeWordStatus={wakeWordStatus}
+                chatOpen={chatOpen}
+                avatarScreenPosRef={avatarScreenPosRef}
+                onMicDroppedOnAvatar={handleMicDroppedOnAvatar}
+                voiceDialogueSlot={
+                  !radarOpen && (isVoiceLive || voiceStatus === 'error') ? (
+                    <LiveSentenceCaptionCard
+                      voiceStatus={voiceStatus}
+                      voiceStatusText={voiceStatusText}
+                      voiceMuted={voiceMuted}
+                      liveTranscriptEnabled={liveTranscriptEnabled}
+                      userSentence={liveUserLine}
+                      userSentenceKey={liveUserSentenceKey}
+                      agentSentence={liveAgentLine}
+                      agentSentenceKey={liveAgentSentenceKey}
+                      savedMessageCount={messages.filter((m) => m.id !== 'welcome-1').length}
+                      dockCollapsed={dockCollapsed}
+                      audioSpectrumRef={audioSpectrumRef}
+                      onToggleMute={handleToggleMute}
+                      onClearUserSentence={() => setLiveUserLine('')}
+                      onOpenChatOverlay={() => setChatOverlayOpen(true)}
+                    />
+                  ) : null
+                }
+                onChangePopover={setActivePopover}
+                onToggleCollapse={() => setDockCollapsed((v) => !v)}
+                onPatchPreset={handlePatchPreset}
+                onToggleChat={() => handleSelectTopNav('chat')}
+                onToggleVoice={() => void handleToggleVoice()}
+                onToggleVoiceMute={handleToggleMute}
+                onToggleLiveTranscript={handleToggleLiveTranscript}
+                onToggleAlwaysOnHearing={handleToggleAlwaysOnHearing}
+                onTriggerVoiceDemo={() =>
+                  void synthesizeAndPlaySpeech(
+                    'Hey! I am AEON, always listening when you need me. Just say AEON anytime to start talking, solve a problem, or organize your day.'
+                  )
+                }
+                onToggleMotionBlur={() =>
+                  updateSettings({ motionBlurEnabled: !settings.motionBlurEnabled })
+                }
+                onSelectBackdropScene={(scene) => updateSettings({ backdropScene: scene })}
+                onToggleIdleOrbit={() =>
+                  updateSettings({ idleOrbit: !settings.idleOrbit })
+                }
+                onResetCamera={() => cameraActionRef.current?.resetCamera()}
+                onSelectVisualMode={(mode) => handleSelectVisualMode(mode)}
+                onTriggerCosmicEvent={handleTriggerCosmicEvent}
+              />
+            )}
+          </div>
+
+          {/* Slides 1–7: Independently Scrollable Luxury Studio Panels (Unlocked Only) */}
           {isSessionUnlocked && (
-          <AnimatePresence mode="wait" custom={studioDirection}>
-            {/* Full-Page AI Chat & Pulse Format Studio */}
-            {chatOpen && !authRouteMode && (
-              <motion.div
-                key="studio-chat"
-                custom={studioDirection}
-                initial={{ opacity: 0, x: studioDirection * 36, scale: 0.985 }}
-                animate={{ opacity: 1, x: 0, scale: 1 }}
-                exit={{ opacity: 0, x: -studioDirection * 24, scale: 0.99 }}
-                transition={{ type: 'spring', stiffness: 320, damping: 32, mass: 0.88 }}
-                className="absolute inset-0 pt-[44px] md:pt-[46px] z-30"
-              >
+            <>
+              {/* Slide 1: AI Chat & Pulse Format Studio */}
+              <div role="tabpanel" aria-label="Chat Studio" className="eon-studio-slide">
                 <ChatDrawer
                   open
                   messages={messages}
@@ -4629,13 +4116,11 @@ export default function App() {
                   threadsLoading={chatThreadsLoading}
                   messagesLoading={chatMessagesLoading}
                   syncState={
-                    localVaultUnlocked || !privacySettings.allowCloudSync
-                      ? 'synced'
-                      : firebaseUser
-                        ? firebaseUser.emailVerified
-                          ? 'synced'
-                          : 'unverified'
-                        : 'guest'
+                    firebaseUser
+                      ? firebaseUser.emailVerified
+                        ? 'synced'
+                        : 'unverified'
+                      : 'guest'
                   }
                   mode={chatMode}
                   busy={chatBusy}
@@ -4653,20 +4138,10 @@ export default function App() {
                   onOpenSheets={() => handleSelectTopNav('sheets')}
                   onClose={() => handleSelectTopNav('assistant')}
                 />
-              </motion.div>
-            )}
+              </div>
 
-            {/* Full-Page Gmail Command Center */}
-            {gmailOpen && !authRouteMode && (
-              <motion.div
-                key="studio-gmail"
-                custom={studioDirection}
-                initial={{ opacity: 0, x: studioDirection * 36, scale: 0.985 }}
-                animate={{ opacity: 1, x: 0, scale: 1 }}
-                exit={{ opacity: 0, x: -studioDirection * 24, scale: 0.99 }}
-                transition={{ type: 'spring', stiffness: 320, damping: 32, mass: 0.88 }}
-                className="absolute inset-0 pt-[44px] md:pt-[46px] z-30"
-              >
+              {/* Slide 2: Gmail Command Center */}
+              <div role="tabpanel" aria-label="Gmail Studio" className="eon-studio-slide">
                 <GmailPage
                   user={googleUser}
                   googleConnected={googleConnected}
@@ -4691,20 +4166,10 @@ export default function App() {
                   }}
                   onBackToStage={() => handleSelectTopNav('assistant')}
                 />
-              </motion.div>
-            )}
+              </div>
 
-            {/* Full-Page Google Sheets, Daily Tasks & Calendar Studio */}
-            {plannerOpen && !authRouteMode && (
-              <motion.div
-                key="studio-planner"
-                custom={studioDirection}
-                initial={{ opacity: 0, x: studioDirection * 36, scale: 0.985 }}
-                animate={{ opacity: 1, x: 0, scale: 1 }}
-                exit={{ opacity: 0, x: -studioDirection * 24, scale: 0.99 }}
-                transition={{ type: 'spring', stiffness: 320, damping: 32, mass: 0.88 }}
-                className="absolute inset-0 pt-[44px] md:pt-[46px] z-30"
-              >
+              {/* Slide 3: Planner — Google Sheets, Daily Tasks & Calendar */}
+              <div role="tabpanel" aria-label="Planner Studio" className="eon-studio-slide">
                 <PlannerPanel
                   user={googleUser}
                   googleConnected={googleConnected}
@@ -4731,47 +4196,14 @@ export default function App() {
                   onStageMutation={handleStageMutation}
                   onClose={() => handleSelectTopNav('assistant')}
                 />
-              </motion.div>
-            )}
+              </div>
 
-            {/* Full-Page Live Explore Studio */}
-            {radarOpen && !authRouteMode && (
-              <motion.div
-                key="studio-explore"
-                custom={studioDirection}
-                initial={{ opacity: 0, x: studioDirection * 36, scale: 0.985 }}
-                animate={{ opacity: 1, x: 0, scale: 1 }}
-                exit={{ opacity: 0, x: -studioDirection * 24, scale: 0.99 }}
-                transition={{ type: 'spring', stiffness: 320, damping: 32, mass: 0.88 }}
-                className="absolute inset-0 pt-[44px] md:pt-[46px] z-30"
-              >
-                <ExplorePanel
-                  googleConnected={googleConnected}
-                  privacySettings={privacySettings}
-                  onOpenPrivacyShield={() => setPrivacyDrawerOpen(true)}
-                  onStageMutation={handleStageMutation}
-                  onClose={() => handleSelectTopNav('assistant')}
-                />
-              </motion.div>
-            )}
-
-            {/* Full-Page Smart Room & Device Bridge Studio */}
-            {roomOpen && !authRouteMode && (
-              <motion.div
-                key="studio-room"
-                custom={studioDirection}
-                initial={{ opacity: 0, x: studioDirection * 36, scale: 0.985 }}
-                animate={{ opacity: 1, x: 0, scale: 1 }}
-                exit={{ opacity: 0, x: -studioDirection * 24, scale: 0.99 }}
-                transition={{ type: 'spring', stiffness: 320, damping: 32, mass: 0.88 }}
-                className="absolute inset-0 pt-[44px] md:pt-[46px] z-30"
-              >
+              {/* Slide 4: Smart Room & Device Bridge */}
+              <div role="tabpanel" aria-label="Smart Room Studio" className="eon-studio-slide">
                 <SmartRoomSidebar
                   smartRoom={smartRoom}
                   routines={routines}
                   bridgeConfig={bridgeConfig}
-                  privacySettings={privacySettings}
-                  onOpenPrivacyShield={() => setPrivacyDrawerOpen(true)}
                   onUpdateBridgeConfig={setBridgeConfig}
                   onUpdateSmartRoom={handleUpdateSmartRoom}
                   onRunRoutine={handleRunRoutine}
@@ -4779,20 +4211,19 @@ export default function App() {
                   onBackToStage={() => handleSelectTopNav('assistant')}
                   onNotify={showToast}
                 />
-              </motion.div>
-            )}
+              </div>
 
-            {/* Full-Page Adaptive Brain Studio */}
-            {brainOpen && !authRouteMode && (
-              <motion.div
-                key="studio-brain"
-                custom={studioDirection}
-                initial={{ opacity: 0, x: studioDirection * 36, scale: 0.985 }}
-                animate={{ opacity: 1, x: 0, scale: 1 }}
-                exit={{ opacity: 0, x: -studioDirection * 24, scale: 0.99 }}
-                transition={{ type: 'spring', stiffness: 320, damping: 32, mass: 0.88 }}
-                className="absolute inset-0 pt-[44px] md:pt-[46px] z-30"
-              >
+              {/* Slide 5: Live Explore */}
+              <div role="tabpanel" aria-label="Explore Studio" className="eon-studio-slide">
+                <ExplorePanel
+                  googleConnected={googleConnected}
+                  onStageMutation={handleStageMutation}
+                  onClose={() => handleSelectTopNav('assistant')}
+                />
+              </div>
+
+              {/* Slide 6: Adaptive Brain */}
+              <div role="tabpanel" aria-label="Adaptive Brain Studio" className="eon-studio-slide">
                 <AdaptiveBrainPanel
                   preferences={preferences}
                   habits={habits}
@@ -4800,7 +4231,6 @@ export default function App() {
                   smartRoom={smartRoom}
                   events={events}
                   tasks={tasks}
-                  privacySettings={privacySettings}
                   onAddPreference={handleAddPreference}
                   onDeletePreference={handleDeletePreference}
                   onSaveSuggestedRoutine={handleSaveSuggestedRoutine}
@@ -4808,20 +4238,10 @@ export default function App() {
                   onDeleteRoutine={handleDeleteRoutine}
                   onClose={() => handleSelectTopNav('assistant')}
                 />
-              </motion.div>
-            )}
+              </div>
 
-            {/* Full-Page Neural Soundscapes Studio */}
-            {soundOpen && !authRouteMode && (
-              <motion.div
-                key="studio-sound"
-                custom={studioDirection}
-                initial={{ opacity: 0, x: studioDirection * 36, scale: 0.985 }}
-                animate={{ opacity: 1, x: 0, scale: 1 }}
-                exit={{ opacity: 0, x: -studioDirection * 24, scale: 0.99 }}
-                transition={{ type: 'spring', stiffness: 320, damping: 32, mass: 0.88 }}
-                className="absolute inset-0 pt-[44px] md:pt-[46px] z-30"
-              >
+              {/* Slide 7: Neural Soundscapes */}
+              <div role="tabpanel" aria-label="Soundscapes Studio" className="eon-studio-slide">
                 <MusicEnvironmentPopover
                   open
                   activeTrack={settings.ambientTrack}
@@ -4847,78 +4267,11 @@ export default function App() {
                   onUnlockAudio={() => void handleUnlockAudio()}
                   onClose={() => handleSelectTopNav('assistant')}
                 />
-              </motion.div>
-            )}
-          </AnimatePresence>
+              </div>
+            </>
           )}
-
-          {/* Clear Labeled Action Buttons + Streamlined Scene Bar (3D Assistant Stage Only, Unlocked) */}
-          {isSessionUnlocked && !introActive && activeTopNav === 'assistant' && (
-            <BottomControlDock
-              activePreset={activePreset}
-              collapsed={dockCollapsed}
-              idleOrbit={settings.idleOrbit}
-              motionBlurEnabled={settings.motionBlurEnabled}
-              backdropScene={settings.backdropScene}
-              activePopover={activePopover}
-              activeVisualMode={visualMode}
-              lastCosmicEvent={lastCosmicEvent}
-              voiceStatus={voiceStatus}
-              voiceMuted={voiceMuted}
-              isEonSpeaking={isEonSpeaking}
-              liveTranscriptEnabled={liveTranscriptEnabled}
-              alwaysOnHearing={settings.alwaysOnHearing}
-              wakeWordStatus={wakeWordStatus}
-              chatOpen={chatOpen}
-              avatarScreenPosRef={avatarScreenPosRef}
-              onMicDroppedOnAvatar={handleMicDroppedOnAvatar}
-              voiceDialogueSlot={
-                !radarOpen && (isVoiceLive || voiceStatus === 'error') ? (
-                  <LiveSentenceCaptionCard
-                    voiceStatus={voiceStatus}
-                    voiceStatusText={voiceStatusText}
-                    voiceMuted={voiceMuted}
-                    liveTranscriptEnabled={liveTranscriptEnabled}
-                    userSentence={liveUserLine}
-                    userSentenceKey={liveUserSentenceKey}
-                    agentSentence={liveAgentLine}
-                    agentSentenceKey={liveAgentSentenceKey}
-                    savedMessageCount={messages.filter((m) => m.id !== 'welcome-1').length}
-                    dockCollapsed={dockCollapsed}
-                    audioSpectrumRef={audioSpectrumRef}
-                    onToggleMute={handleToggleMute}
-                    onClearUserSentence={() => setLiveUserLine('')}
-                    onOpenChatOverlay={() => setChatOverlayOpen(true)}
-                  />
-                ) : null
-              }
-              onChangePopover={setActivePopover}
-              onToggleCollapse={() => setDockCollapsed((v) => !v)}
-              onPatchPreset={handlePatchPreset}
-              onToggleChat={() => handleSelectTopNav('chat')}
-              onToggleVoice={() => void handleToggleVoice()}
-              onToggleVoiceMute={handleToggleMute}
-              onToggleLiveTranscript={handleToggleLiveTranscript}
-              onToggleAlwaysOnHearing={handleToggleAlwaysOnHearing}
-              onTriggerVoiceDemo={() =>
-                void synthesizeAndPlaySpeech(
-                  'Hey! I am AEON, always listening when you need me. Just say AEON anytime to start talking, solve a problem, or organize your day.'
-                )
-              }
-              onToggleMotionBlur={() =>
-                updateSettings({ motionBlurEnabled: !settings.motionBlurEnabled })
-              }
-              onSelectBackdropScene={(scene) => updateSettings({ backdropScene: scene })}
-              onToggleIdleOrbit={() =>
-                updateSettings({ idleOrbit: !settings.idleOrbit })
-              }
-              onResetCamera={() => cameraActionRef.current?.resetCamera()}
-              onSelectVisualMode={(mode) => handleSelectVisualMode(mode)}
-              onTriggerCosmicEvent={handleTriggerCosmicEvent}
-            />
-          )}
-        </main>
-      </div>
+        </div>
+      </main>
 
       {/* Dedicated Chat-Only Overlay Window (Opened via Draggable Mic Magnetic Snap on Avatar or Live Caption History) */}
       {isSessionUnlocked && (
@@ -4984,33 +4337,6 @@ export default function App() {
         <SkillsPortalModal open={skillsOpen} onClose={() => setSkillsOpen(false)} />
       )}
 
-      {/* Private JARVIS Privacy Shield & AES-256-GCM Local Vault Drawer */}
-      {isSessionUnlocked && (
-        <PrivacyShieldDrawer
-          open={privacyDrawerOpen}
-          privacy={privacySettings}
-          vaultHasPassphrase={localVaultHasPassphrase}
-          vaultUnlocked={localVaultUnlocked}
-          vaultStats={{
-            threads: chatThreads.length,
-            messages: Object.values(localMessagesByThread).reduce(
-              (sum, list) => sum + list.length,
-              0
-            ),
-            tasks: tasks.length + sheetRows.length,
-            traits: preferences.length,
-          }}
-          onClose={() => setPrivacyDrawerOpen(false)}
-          onSelectPosture={handleSelectPrivacyPosture}
-          onUpdatePrivacy={handleUpdatePrivacySettings}
-          onSetVaultPassphrase={handleSetVaultPassphrase}
-          onLockVault={handleLockVault}
-          onExportEncryptedVault={handleExportEncryptedVault}
-          onImportEncryptedVault={handleImportEncryptedVault}
-          onPanicWipe={handlePanicWipe}
-        />
-      )}
-
       {/* User Login & Precise Location Data Collection History Modal */}
       {isSessionUnlocked && (
       <DataHistoryModal
@@ -5033,180 +4359,6 @@ export default function App() {
       />
       )}
 
-      {/* Mobile Fixed Thumb-Zone Bottom Tab Dock with Shared-Element layoutId Highlight */}
-      {isSessionUnlocked && (
-        <nav
-          aria-label="Mobile navigation"
-          className="md:hidden fixed bottom-0 inset-x-0 z-40 obsidian-mobile-dock"
-        >
-          <div className="grid grid-cols-5 h-[56px] px-1">
-            {mobilePrimaryNav.map((item) => {
-              const active = activeTopNav === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => handleSelectTopNav(item.id)}
-                  className={`relative min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors touch-manipulation whitespace-nowrap ${
-                    active
-                      ? 'text-[#FFF5FC] uai-text-shadow-active'
-                      : 'text-[#B5A9CC] uai-text-shadow'
-                  }`}
-                >
-                  {active && (
-                    <motion.span
-                      layoutId="eon-mobile-nav-indicator"
-                      transition={{ type: 'spring', stiffness: 460, damping: 36 }}
-                      aria-hidden="true"
-                      className="pointer-events-none absolute inset-x-1 inset-y-1.5 rounded-full uai-watercolor-tab-active"
-                    />
-                  )}
-                  <span className={`relative z-10 ${active ? 'text-[#F472B6]' : 'text-[#A99EC0]'}`}>
-                    {item.icon}
-                  </span>
-                  <span className="relative z-10">{item.label}</span>
-                </button>
-              );
-            })}
-
-            <button
-              type="button"
-              onClick={() => setMobileMoreOpen((v) => !v)}
-              aria-expanded={mobileMoreOpen}
-              className={`relative min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors touch-manipulation whitespace-nowrap ${
-                mobileMoreOpen || isMoreSectionActive
-                  ? 'text-[#FFF5FC] uai-text-shadow-active'
-                  : 'text-[#B5A9CC] uai-text-shadow'
-              }`}
-            >
-              {(mobileMoreOpen || isMoreSectionActive) && (
-                <motion.span
-                  layoutId="eon-mobile-nav-indicator"
-                  transition={{ type: 'spring', stiffness: 460, damping: 36 }}
-                  aria-hidden="true"
-                  className="pointer-events-none absolute inset-x-1 inset-y-1.5 rounded-full uai-watercolor-tab-active"
-                />
-              )}
-              <MoreHorizontal className="relative z-10 w-[18px] h-[18px]" />
-              <span className="relative z-10">More</span>
-            </button>
-          </div>
-        </nav>
-      )}
-
-      {/* Mobile "More" Bottom Sheet (Gmail, Explore, Brain, Sound, Web Skills) */}
-      <AnimatePresence>
-        {isSessionUnlocked && mobileMoreOpen && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.16 }}
-            className="md:hidden fixed inset-0 z-50 bg-black/72 flex items-end"
-            onClick={() => setMobileMoreOpen(false)}
-          >
-            <motion.div
-              initial={{ y: '100%' }}
-              animate={{ y: 0 }}
-              exit={{ y: '100%' }}
-              transition={{ type: 'spring', stiffness: 420, damping: 38 }}
-              className="w-full rounded-t-3xl obsidian-card p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] space-y-4"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="flex items-center justify-between">
-                <h2 className="font-display text-sm font-semibold text-[#FFF5FC]">
-                  More Studios
-                </h2>
-                <button
-                  type="button"
-                  onClick={() => setMobileMoreOpen(false)}
-                  aria-label="Close studios menu"
-                  className="w-9 h-9 rounded-xl bg-white/5 text-[#C7C3D8] flex items-center justify-center"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2.5">
-                {mobileSecondaryNav.map((item) => {
-                  const active = activeTopNav === item.id;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => handleSelectTopNav(item.id)}
-                      className={`min-h-[60px] p-3 rounded-2xl border text-left flex items-center gap-3 transition-colors touch-manipulation ${
-                        active
-                          ? 'bg-[#D946EF]/18 border-[#F472B6]/55 text-[#FFF5FC]'
-                          : 'bg-white/4 border-white/10 text-[#E5E0F5]'
-                      }`}
-                    >
-                      <span className="w-9 h-9 rounded-xl bg-[#D946EF]/15 border border-[#F472B6]/35 text-[#F472B6] flex items-center justify-center shrink-0">
-                        {item.icon}
-                      </span>
-                      <div className="min-w-0">
-                        <p className="text-xs font-semibold truncate">{item.label}</p>
-                        <p className="text-[11px] text-[#9B95B3] truncate">{item.subtitle}</p>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileMoreOpen(false);
-                  setPrivacyDrawerOpen(true);
-                }}
-                className="w-full min-h-[48px] px-4 rounded-2xl bg-[#22D3EE]/12 border border-[#22D3EE]/35 text-xs font-semibold text-[#CFFAFE] flex items-center justify-between touch-manipulation"
-              >
-                <span className="flex items-center gap-2.5">
-                  <ShieldCheck className="w-4 h-4 text-[#22D3EE]" />
-                  <span>Privacy Shield &amp; Local Vault</span>
-                </span>
-                <span className="text-[11px] font-mono text-[#67E8F9]">
-                  {privacySettings.posture === 'airgapped_local' ? 'Air-Gap' : 'Private'}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileMoreOpen(false);
-                  setSkillsOpen(true);
-                }}
-                className="w-full min-h-[48px] px-4 rounded-2xl bg-[rgba(54,18,64,0.68)] border border-[rgba(244,114,182,0.4)] text-xs font-semibold text-[#FFF5FC] flex items-center justify-between touch-manipulation"
-              >
-                <span className="flex items-center gap-2.5">
-                  <SkillsPortalEmblem className="w-4 h-4 text-[#F472B6]" />
-                  <span>Web Skills Portal</span>
-                </span>
-                <span className="text-[11px] text-[#F9A8D4]">Launch</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileMoreOpen(false);
-                  setDataHistoryOpen(true);
-                }}
-                className="w-full min-h-[48px] px-4 rounded-2xl bg-white/5 border border-white/12 text-xs font-semibold text-[#FFF5FC] flex items-center justify-between touch-manipulation"
-              >
-                <span className="flex items-center gap-2.5">
-                  <Database className="w-4 h-4 text-[#F472B6]" />
-                  <span>Data &amp; Location History</span>
-                </span>
-                <span className="text-[11px] text-[#F9A8D4]">
-                  {loginHistory.length + locationHistory.length > 0
-                    ? `${loginHistory.length + locationHistory.length} saved`
-                    : 'View'}
-                </span>
-              </button>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
     </div>
     </MotionConfig>
   );

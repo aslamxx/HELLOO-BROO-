@@ -81,7 +81,7 @@
         "welcomeGreetingStyle": {
           "type": "string",
           "description": "Optional preset style for the spoken Welcome Back greeting message.",
-          "enum": ["classic", "personal", "jarvis", "genz", "funny", "minimal"],
+          "enum": ["classic", "personal", "executive", "genz", "funny", "minimal"],
           "maxLength": 24
         },
         "lastLoginAt": {

@@ -138,7 +138,7 @@ service cloud.firestore {
         data.welcomeGreetingStyle is string &&
         data.welcomeGreetingStyle.size() >= 1 &&
         data.welcomeGreetingStyle.size() <= 24 &&
-        data.welcomeGreetingStyle in ['classic', 'personal', 'jarvis', 'genz', 'funny', 'minimal']
+        data.welcomeGreetingStyle in ['classic', 'personal', 'executive', 'genz', 'funny', 'minimal']
       )) &&
       (!('lastLoginAt' in data) || data.lastLoginAt is timestamp) &&
       (!('lastLoginProvider' in data) || (

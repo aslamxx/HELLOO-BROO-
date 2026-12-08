@@ -269,14 +269,8 @@ export function saveSmartBridgeConfig(config: SmartBridgeConfig): void {
 
 export async function triggerSmartBridgeWebhook(
   config: SmartBridgeConfig,
-  payload: Record<string, unknown>,
-  extraHeaders?: Record<string, string>
+  payload: Record<string, unknown>
 ): Promise<{ ok: boolean; statusCode: number; message: string }> {
-  if (extraHeaders?.['X-AEON-Allow-Webhooks'] === '0') {
-    throw new Error(
-      'Blocked by AEON Privacy Shield: Enable Smart-Home Webhooks in Privacy Shield to dispatch outbound triggers.'
-    );
-  }
   const check = validateSafeHttpsUrl(config.webhookUrl);
   if (!check.valid || !check.normalized) {
     throw new Error(check.error || 'Enter a valid HTTPS webhook URL.');
@@ -286,7 +280,6 @@ export async function triggerSmartBridgeWebhook(
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      ...(extraHeaders || {}),
     },
     body: JSON.stringify({
       webhookUrl: check.normalized,

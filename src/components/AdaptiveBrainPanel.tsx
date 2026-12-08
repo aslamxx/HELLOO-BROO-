@@ -14,11 +14,9 @@ import type {
   CalendarEventItem,
   HabitEvent,
   LearnedRoutine,
-  PrivacySettings,
   SmartRoomState,
   TaskItem,
 } from '../types/eon';
-import { buildPrivacyRequestHeaders } from '../services/privateVault';
 import { BrainLatticeEmblem } from './StudioEmblems';
 
 interface AdaptiveBrainPanelProps {
@@ -28,7 +26,6 @@ interface AdaptiveBrainPanelProps {
   smartRoom: SmartRoomState;
   events: CalendarEventItem[];
   tasks: TaskItem[];
-  privacySettings?: PrivacySettings;
   onAddPreference: (key: string, value: string, category: AdaptivePreference['category']) => Promise<void>;
   onDeletePreference: (id: string) => Promise<void>;
   onSaveSuggestedRoutine: (
@@ -46,7 +43,6 @@ export const AdaptiveBrainPanel: React.FC<AdaptiveBrainPanelProps> = ({
   smartRoom,
   events,
   tasks,
-  privacySettings,
   onAddPreference,
   onDeletePreference,
   onSaveSuggestedRoutine,
@@ -70,52 +66,10 @@ export const AdaptiveBrainPanel: React.FC<AdaptiveBrainPanelProps> = ({
     setAnalyzing(true);
     setError(null);
     try {
-      if (privacySettings?.posture === 'airgapped_local') {
-        const openTasks = tasks.filter((t) => !t.completed);
-        setAnalysis({
-          summary: `Local Air-Gapped Plan: ${openTasks.length} open task${openTasks.length === 1 ? '' : 's'} and ${events.length} calendar item${events.length === 1 ? '' : 's'} organized strictly on-device with zero cloud calls.`,
-          dayPlan: [
-            {
-              timeWindow: 'Next Focus Block',
-              focus: openTasks[0]?.title || goal.trim() || 'Deep uninterrupted work',
-              roomSuggestion: `AC ${smartRoom.ac.tempC}°C · Orchid Focus lights at ${smartRoom.bulbs.brightness}%`,
-            },
-            {
-              timeWindow: 'Follow-Up Block',
-              focus: openTasks[1]?.title || events[0]?.summary || 'Review encrypted vault notes & wrap up',
-              roomSuggestion: 'Warm Amber dim lighting for calm review',
-            },
-          ],
-          suggestedRoutines: [
-            {
-              name: 'Private Vault Focus',
-              triggerPhrase: 'private focus mode',
-              description: 'Local quiet room setup with crisp ambient lighting and zero distractions.',
-              formation: 'torus',
-              bulbColorHex: '#22D3EE',
-              acTempC: 22,
-              acOn: true,
-              projectorOn: false,
-              focusNote: 'Generated locally inside your encrypted browser vault.',
-            },
-          ],
-          learnedInsights: [
-            {
-              key: 'privacy_posture',
-              value: 'Air-Gapped Local Vault active (zero external sharing)',
-              category: 'vibe',
-            },
-          ],
-        });
-        return;
-      }
-
-      const privacyHeaders = privacySettings ? buildPrivacyRequestHeaders(privacySettings) : {};
       const resp = await fetch('/api/think', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          ...privacyHeaders,
         },
         body: JSON.stringify({
           prompt: goal.trim(),
@@ -123,9 +77,6 @@ export const AdaptiveBrainPanel: React.FC<AdaptiveBrainPanelProps> = ({
           events: events.slice(0, 10),
           tasks: tasks.slice(0, 12),
           smartRoom,
-          preferences: preferences.slice(0, 32),
-          habits: habits.slice(0, 40),
-          routines: routines.slice(0, 24),
         }),
       });
       const data = (await resp.json()) as {
@@ -159,7 +110,7 @@ export const AdaptiveBrainPanel: React.FC<AdaptiveBrainPanelProps> = ({
   return (
     <section
       aria-label="Adaptive Brain Studio"
-      className="absolute inset-0 z-30 obsidian-studio flex flex-col overflow-hidden"
+      className="relative w-full h-full obsidian-studio flex flex-col overflow-hidden"
     >
       {/* Top Studio Header */}
       <div className="shrink-0 px-4 sm:px-6 lg:px-8 py-4 border-b border-[rgba(217,70,239,0.2)] bg-[rgba(12,10,20,0.88)]">
@@ -191,7 +142,7 @@ export const AdaptiveBrainPanel: React.FC<AdaptiveBrainPanelProps> = ({
       </div>
 
       {/* Scrollable Body */}
-      <div className="flex-1 min-h-0 overflow-y-auto custom-scroll px-4 sm:px-6 lg:px-8 py-6 pb-24 md:pb-8">
+      <div className="flex-1 min-h-0 eon-tab-panel-scroll px-4 sm:px-6 lg:px-8 pt-6 pb-12">
         <div className="max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-5">
           {/* Left 7 Cols: Deep Day Optimizer & Active Routines */}
           <div className="lg:col-span-7 space-y-5">

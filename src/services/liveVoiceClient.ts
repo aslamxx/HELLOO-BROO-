@@ -322,7 +322,6 @@ export class LiveVoiceClient {
     options?: {
       tone?: ConversationToneMode;
       initialWakePrompt?: string;
-      privateMode?: boolean;
     }
   ): Promise<void> {
     this.disconnect();
@@ -382,12 +381,9 @@ export class LiveVoiceClient {
 
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const toneParam = options?.tone || 'adaptive';
-    const privateParam = options?.privateMode === false ? '0' : '1';
     const wsUrl = `${protocol}//${window.location.host}/ws/live?room=${encodeURIComponent(
       roomId
-    )}&voice=${encodeURIComponent(voiceName)}&tone=${encodeURIComponent(
-      toneParam
-    )}&private=${privateParam}`;
+    )}&voice=${encodeURIComponent(voiceName)}&tone=${encodeURIComponent(toneParam)}`;
 
     try {
       this.inputCtx = createSafeAudioContext(16000);

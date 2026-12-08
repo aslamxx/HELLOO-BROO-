@@ -95,7 +95,6 @@ export class RoomSocketClient {
     const params = new URLSearchParams({
       room: this.roomId,
       handle: this.handle,
-      allowRoom: '1',
     });
     if (this.presetId) {
       params.set('preset', this.presetId);

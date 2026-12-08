@@ -180,7 +180,7 @@ export const ChatDrawer: React.FC<ChatDrawerProps> = ({
   };
 
   return (
-    <section className="absolute inset-0 z-20 bg-[#060609] overflow-hidden flex flex-col">
+    <section className="relative w-full h-full bg-[#060609] overflow-hidden flex flex-col">
       {/* Animated Pink-Orchid Atmospheric Backdrop */}
       <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
         <div
@@ -201,7 +201,7 @@ export const ChatDrawer: React.FC<ChatDrawerProps> = ({
       </div>
 
       {/* Full-Viewport Two-Column Editorial Studio */}
-      <div className="relative z-10 flex-1 min-h-0 max-w-7xl w-full mx-auto px-4 sm:px-8 py-5 flex flex-col gap-4">
+      <div className="relative z-10 flex-1 min-h-0 max-w-7xl w-full mx-auto px-3 sm:px-8 pt-4 pb-10 lg:py-5 flex flex-col gap-4 overflow-y-auto overscroll-y-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden lg:overflow-hidden">
         {/* Top Page Banner */}
         <div className="rounded-2xl uai-panel-strong px-5 sm:px-7 py-4 flex flex-wrap items-center justify-between gap-4 relative overflow-hidden">
           <div
@@ -281,7 +281,7 @@ export const ChatDrawer: React.FC<ChatDrawerProps> = ({
         {/* Main Workspace Split */}
         <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-4">
           {/* Left Rail: Cloud Thread History, Mode Controls, Pulse Format & Prompts */}
-          <aside className="lg:col-span-4 rounded-2xl uai-panel-strong p-4 sm:p-5 flex flex-col gap-4 overflow-y-auto custom-scroll">
+          <aside className="lg:col-span-4 rounded-2xl uai-panel-strong px-4 sm:px-5 pt-5 pb-8 flex flex-col gap-4 lg:min-h-0 eon-tab-panel-scroll order-2 lg:order-1">
             {/* Cloud-Synced Conversation History */}
             <div className="space-y-2.5 pb-4 border-b border-white/10">
               <div className="flex items-center justify-between gap-2">
@@ -586,8 +586,8 @@ export const ChatDrawer: React.FC<ChatDrawerProps> = ({
           </aside>
 
           {/* Right Stage: Full Editorial Conversation Thread + Composer */}
-          <div className="lg:col-span-8 rounded-2xl uai-panel-strong flex flex-col min-h-0 overflow-hidden">
-            <div ref={scrollRef} className="flex-1 overflow-y-auto custom-scroll px-5 sm:px-7 py-5 space-y-5">
+          <div className="lg:col-span-8 rounded-2xl uai-panel-strong flex flex-col min-h-[66dvh] lg:min-h-0 overflow-hidden order-1 lg:order-2">
+            <div ref={scrollRef} className="flex-1 min-h-0 eon-tab-panel-scroll px-4 sm:px-7 pt-6 pb-10 space-y-5">
               {messagesLoading ? (
                 <div className="space-y-4 py-2" aria-label="Loading conversation messages">
                   {[0, 1, 2].map((idx) => (
