@@ -1,8 +1,11 @@
 import { initializeApp, getApps, type FirebaseApp } from 'firebase/app';
 import {
   browserLocalPersistence,
+  browserPopupRedirectResolver,
+  browserSessionPersistence,
   getAuth,
-  setPersistence,
+  indexedDBLocalPersistence,
+  initializeAuth,
   type Auth,
 } from 'firebase/auth';
 import {
@@ -17,14 +20,33 @@ export const app: FirebaseApp = getApps().length
   ? getApps()[0]
   : initializeApp(firebaseConfig);
 
-export const auth: Auth = getAuth(app);
+function createPersistentAuth(firebaseApp: FirebaseApp): Auth {
+  if (typeof window === 'undefined') {
+    return getAuth(firebaseApp);
+  }
+  try {
+    return initializeAuth(firebaseApp, {
+      persistence: [
+        browserLocalPersistence,
+        indexedDBLocalPersistence,
+        browserSessionPersistence,
+      ],
+      popupRedirectResolver: browserPopupRedirectResolver,
+    });
+  } catch {
+    // Auth was already initialized on this app instance (e.g. hot reload)
+    return getAuth(firebaseApp);
+  }
+}
+
+export const auth: Auth = createPersistentAuth(app);
 
 export const db: Firestore = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 
 export const authPersistenceReady: Promise<void> =
-  typeof window !== 'undefined'
-    ? setPersistence(auth, browserLocalPersistence).catch(() => {
-        // Fallback to default persistence in restricted storage environments
+  typeof window !== 'undefined' && typeof auth.authStateReady === 'function'
+    ? auth.authStateReady().catch(() => {
+        // Fallback silently if storage hydration fails in a restricted frame
       })
     : Promise.resolve();
 

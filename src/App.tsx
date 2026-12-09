@@ -6,6 +6,7 @@ import {
   EyeOff,
   LogIn,
   LogOut,
+  PictureInPicture2,
   Settings,
   Sparkles,
 } from 'lucide-react';
@@ -16,13 +17,19 @@ import {
   type HologramCameraActions,
 } from './components/HologramCanvas';
 import type { CustomAvatarAsset } from './engine/avatar/avatarTypes';
+import { detectAvatarSentiment } from './engine/avatar/avatarVoiceDriver';
 import { AdaptiveBrainPanel } from './components/AdaptiveBrainPanel';
 import { BottomControlDock } from './components/BottomControlDock';
 import { ChatDrawer } from './components/ChatDrawer';
 import { ChatOnlyOverlayWindow } from './components/ChatOnlyOverlayWindow';
 import { ConfirmMutationModal } from './components/ConfirmMutationModal';
 import { ConnectorsHub, type ConnectorSubView } from './components/ConnectorsHub';
+import { ContextEnginePanel } from './components/ContextEnginePanel';
 import { ExplorePanel } from './components/ExplorePanel';
+import {
+  FloatingContextWidget,
+  type IncomingSharedContext,
+} from './components/FloatingContextWidget';
 import { GmailPage } from './components/GmailPage';
 import {
   extractActiveSentence,
@@ -56,7 +63,14 @@ import {
   type SmartBridgeConfig,
 } from './services/deviceBridge';
 import {
+  loadContextWebhookConfig,
+  loadSavedContextCaptures,
+  saveContextCaptures,
+  saveContextWebhookConfig,
+} from './services/contextEngine';
+import {
   getCurrentFirebaseUser,
+  loadCachedAccountSnapshot,
   logoutEmailAccount,
   mapFirebaseUserToAccount,
   parseAuthRouteFromLocation,
@@ -64,6 +78,7 @@ import {
   pushAuthRoute,
   refreshAuthVerificationStatus,
   resendVerificationEmail,
+  saveCachedAccountSnapshot,
   subscribeToAuthSession,
 } from './services/accountAuth';
 import {
@@ -109,7 +124,9 @@ import {
   fetchGoogleTasks,
   fetchSheetTasks,
   initGoogleAuth,
+  loadWorkspaceSnapshotCache,
   modifyGmailMessageLabels,
+  saveWorkspaceSnapshotCache,
   sendGmailMessage,
   signInWithGoogleWorkspace,
   signOutGoogleWorkspace,
@@ -126,10 +143,12 @@ import type {
   AuthRedirectTarget,
   AvatarBehaviorState,
   AvatarMorphSyncInfo,
+  AvatarSentiment,
   CalendarEventItem,
   ChatMessage,
   ChatMode,
   ChatThread,
+  ContextWebhookConfig,
   EonAccountUser,
   EonSettings,
   EonVisualMode,
@@ -148,6 +167,7 @@ import type {
   ParticleRipple,
   PendingWorkspaceMutation,
   PulseFormatResult,
+  SavedContextCapture,
   SheetTaskRow,
   SmartRoomState,
   SpatialNode,
@@ -327,6 +347,7 @@ function loadInitialSettings(): EonSettings {
   const fallback: EonSettings = {
     voiceName: 'Kore',
     voiceVolume: 0.92,
+    voicePlaybackSpeed: 1.0,
     micDeviceId: '',
     alwaysOnHearing: true,
     conversationTone: 'adaptive',
@@ -370,12 +391,14 @@ export default function App() {
   const titleClickTimestampsRef = useRef<number[]>([]);
   const [authHydrated, setAuthHydrated] = useState(false);
   const [authRouteMode, setAuthRouteMode] = useState<AuthPageMode | null>(
-    initialAuthRoute.authMode ?? 'login'
+    initialAuthRoute.authMode
   );
   const [authRedirectTarget, setAuthRedirectTarget] = useState<AuthRedirectTarget>(
     initialAuthRoute.redirectTarget
   );
-  const [accountUser, setAccountUser] = useState<EonAccountUser | null>(null);
+  const [accountUser, setAccountUser] = useState<EonAccountUser | null>(() =>
+    loadCachedAccountSnapshot()
+  );
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [cloudSyncActive, setCloudSyncActive] = useState(false);
   const [verificationBusy, setVerificationBusy] = useState(false);
@@ -421,19 +444,20 @@ export default function App() {
     sessionInitProgress.locationInitialized &&
     !sessionInitProgress.error;
 
-  const isSessionUnlocked = Boolean(
-    authHydrated && firebaseUser && firebaseUser.emailVerified && firestoreSessionReady
-  );
+  // Keep AEON stage immediately accessible without forcing a login wall on every visit/reload.
+  // Once signed in, Firebase persists the session and automatically syncs & stores data in Firestore.
+  const isSessionUnlocked = true;
 
-  const authGateStage: AuthGateStage | null = !authHydrated
-    ? 'hydrating'
-    : !firebaseUser
-      ? 'unauthenticated'
-      : !firebaseUser.emailVerified
-        ? 'unverified'
-        : !firestoreSessionReady
-          ? 'initializing'
-          : null;
+  const authGateStage: AuthGateStage | null =
+    authRouteMode === null
+      ? null
+      : !authHydrated
+        ? 'hydrating'
+        : !firebaseUser
+          ? 'unauthenticated'
+          : !firebaseUser.emailVerified
+            ? 'unverified'
+            : null;
 
   // Awakening Intro starts paused until the verified user unlocks the session
   const [introActive, setIntroActive] = useState<boolean>(false);
@@ -497,6 +521,15 @@ export default function App() {
   const [activeAeonTab, setActiveAeonTab] = useState<'voice' | 'connectors' | 'services'>('voice');
   const [connectorSubView, setConnectorSubView] = useState<ConnectorSubView>('overview');
   const [serviceSubView, setServiceSubView] = useState<ServiceSubView>('overview');
+  const [floatingContextOpen, setFloatingContextOpen] = useState(false);
+  const [contextWebhookConfig, setContextWebhookConfig] = useState<ContextWebhookConfig>(() =>
+    loadContextWebhookConfig()
+  );
+  const [savedContextCaptures, setSavedContextCaptures] = useState<SavedContextCapture[]>(() =>
+    loadSavedContextCaptures()
+  );
+  const [incomingSharedContext, setIncomingSharedContext] =
+    useState<IncomingSharedContext | null>(null);
   const [voicePaused, setVoicePaused] = useState(false);
   const [incognitoMode, setIncognitoMode] = useState(false);
   const incognitoModeRef = useRef(false);
@@ -564,6 +597,7 @@ export default function App() {
     bins: new Array<number>(16).fill(0),
   });
   const avatarStateRef = useRef<AvatarBehaviorState>('idle');
+  const avatarSentimentRef = useRef<AvatarSentiment>('neutral');
   const avatarScreenPosRef = useRef<AvatarScreenAnchor>({ x: 0, y: 0, visible: false });
   const cameraActionRef = useRef<HologramCameraActions | null>(null);
 
@@ -650,6 +684,7 @@ export default function App() {
       // ignore storage quota errors
     }
     liveVoiceRef.current?.setVolume(settings.voiceVolume);
+    liveVoiceRef.current?.setPlaybackSpeed(settings.voicePlaybackSpeed ?? 1.0);
     musicCtrlRef.current?.setVolume(settings.musicVolume);
     musicCtrlRef.current?.setMuted(settings.musicMuted);
     musicCtrlRef.current?.setDuckMode(settings.musicDuckMode);
@@ -773,7 +808,7 @@ export default function App() {
     }
   }, [settings.ambientTrack, settings.musicEnabled, isSessionUnlocked]);
 
-  // Keep avatar behavior state & voice-aware music auto-ducking synced
+  // Keep avatar behavior state, sentiment expressions & voice-aware music auto-ducking synced
   useEffect(() => {
     const isSpeaking =
       voiceStatus === 'speaking' || speakingMessageId !== null || testingVoice;
@@ -791,6 +826,12 @@ export default function App() {
       avatarStateRef.current = 'idle';
       musicCtrlRef.current?.setVoiceDuckState('normal');
     }
+
+    const latestAssistantMsg = [...messagesRef.current]
+      .reverse()
+      .find((m) => m.role === 'assistant');
+    const sentimentSource = liveAgentFullTurnRef.current || latestAssistantMsg?.text || '';
+    avatarSentimentRef.current = detectAvatarSentiment(sentimentSource, avatarStateRef.current);
   }, [voiceStatus, speakingMessageId, testingVoice, chatBusy, fastBusy, activePreset.turbulence]);
 
   // Cleanup custom GLB/GLTF blob URLs (and companion .bin/texture URLs) on unmount or swap
@@ -833,6 +874,60 @@ export default function App() {
     bridgeConfigRef.current = bridgeConfig;
     saveSmartBridgeConfig(bridgeConfig);
   }, [bridgeConfig]);
+
+  useEffect(() => {
+    saveContextWebhookConfig(contextWebhookConfig);
+  }, [contextWebhookConfig]);
+
+  useEffect(() => {
+    saveContextCaptures(savedContextCaptures);
+  }, [savedContextCaptures]);
+
+  // Global Alt+Space shortcut (browser + native Electron/Tauri bridge) & Android PWA Share Target
+  useEffect(() => {
+    const onGlobalKey = (e: KeyboardEvent) => {
+      if (e.altKey && e.code === 'Space') {
+        e.preventDefault();
+        setFloatingContextOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onGlobalKey);
+    const unsubDesktopShortcut = window.aeonDesktop?.onGlobalShortcut?.(() => {
+      setFloatingContextOpen((prev) => !prev);
+    });
+
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const shareTitle = params.get('share_title')?.trim() || '';
+      const shareText = params.get('share_text')?.trim() || '';
+      const shareUrl = params.get('share_url')?.trim() || '';
+      if (params.get('context_share') === '1' || shareTitle || shareText || shareUrl) {
+        setIncomingSharedContext({
+          title: shareTitle || undefined,
+          text: shareText || undefined,
+          url: shareUrl || undefined,
+        });
+        setFloatingContextOpen(true);
+        params.delete('context_share');
+        params.delete('share_title');
+        params.delete('share_text');
+        params.delete('share_url');
+        const cleaned = params.toString();
+        window.history.replaceState(
+          null,
+          '',
+          `${window.location.pathname}${cleaned ? `?${cleaned}` : ''}${window.location.hash}`
+        );
+      }
+    } catch {
+      // ignore URL parsing issues
+    }
+
+    return () => {
+      window.removeEventListener('keydown', onGlobalKey);
+      unsubDesktopShortcut?.();
+    };
+  }, []);
 
   const refreshMemory = useCallback(async () => {
     try {
@@ -1024,14 +1119,23 @@ export default function App() {
         setGmailMessages(mailItems);
       }
 
+      let resolvedSheetRows: SheetTaskRow[] = [];
+      let resolvedSheetId: string | null = targetSheetId ?? null;
+      let resolvedSheetTitle: string | null = null;
+      let resolvedSheetUrl: string | null = null;
+
       if (targetSheetId) {
         try {
           const sheetData = await fetchSheetTasks(targetSheetId);
+          resolvedSheetTitle = sheetData.spreadsheetTitle;
+          resolvedSheetUrl = sheetData.spreadsheetUrl;
+          resolvedSheetRows = sheetData.rows;
           setSpreadsheetTitle(sheetData.spreadsheetTitle);
           setSpreadsheetUrl(sheetData.spreadsheetUrl);
           setSheetRows(sheetData.rows);
         } catch {
           // Saved sheet ID may have been deleted or belong to a different Google account
+          resolvedSheetId = null;
           setSpreadsheetId(null);
           setSpreadsheetTitle(null);
           setSpreadsheetUrl(null);
@@ -1044,6 +1148,21 @@ export default function App() {
         }
       } else {
         setSheetRows([]);
+      }
+
+      const activeUid = firebaseUserRef.current?.uid;
+      if (activeUid) {
+        saveWorkspaceSnapshotCache(activeUid, {
+          events: calEvents,
+          tasks: taskData.tasks,
+          taskListId: taskData.listId,
+          gmailMessages: mailItems ?? [],
+          sheetRows: resolvedSheetRows,
+          spreadsheetId: resolvedSheetId,
+          spreadsheetUrl: resolvedSheetUrl,
+          spreadsheetTitle: resolvedSheetTitle,
+          syncedAt: new Date().toISOString(),
+        });
       }
     } catch (err) {
       setWorkspaceError(
@@ -1069,32 +1188,57 @@ export default function App() {
 
   // Persist and restore Firebase Authentication sessions (Email/Password + Google) across reloads
   useEffect(() => {
+    const hydrateStoredWorkspaceForUid = (uid: string) => {
+      const cached = loadWorkspaceSnapshotCache(uid);
+      if (!cached) return;
+      if (cached.events.length > 0) setEvents(cached.events);
+      if (cached.tasks.length > 0) setTasks(cached.tasks);
+      if (cached.taskListId) setTaskListId(cached.taskListId);
+      if (cached.gmailMessages.length > 0) setGmailMessages(cached.gmailMessages);
+      if (cached.sheetRows.length > 0) setSheetRows(cached.sheetRows);
+      if (cached.spreadsheetId) setSpreadsheetId(cached.spreadsheetId);
+      if (cached.spreadsheetUrl) setSpreadsheetUrl(cached.spreadsheetUrl);
+      if (cached.spreadsheetTitle) setSpreadsheetTitle(cached.spreadsheetTitle);
+    };
+
     const unsubscribeSession = subscribeToAuthSession((fbUser, mapped) => {
       setFirebaseUser(fbUser);
       setAuthHydrated(true);
       if (fbUser) {
         setAccountUser(mapped);
+        if (mapped) {
+          saveCachedAccountSnapshot(mapped);
+        }
         if (mapped?.provider === 'google') {
           setGoogleUser(fbUser);
+        }
+        hydrateStoredWorkspaceForUid(fbUser.uid);
+        if (fbUser.emailVerified) {
+          setAuthRouteMode(null);
+          pushAppRoute('assistant');
         }
       } else {
         setGoogleUser(null);
         setGoogleConnected(false);
         setCloudSyncActive(false);
         setVerificationNote(null);
-        hasUnlockedOnceRef.current = false;
         setAccountUser(null);
-        setAuthRouteMode((prev) => prev ?? 'login');
       }
     });
 
     const unsubscribeWorkspace = initGoogleAuth(
       (user) => {
+        const mapped = mapFirebaseUserToAccount(user);
         setGoogleUser(user);
         setGoogleConnected(true);
         setFirebaseUser(user);
-        setAccountUser(mapFirebaseUserToAccount(user));
+        setAccountUser(mapped);
+        saveCachedAccountSnapshot(mapped);
         setAuthHydrated(true);
+        if (user.emailVerified) {
+          setAuthRouteMode(null);
+          pushAppRoute('assistant');
+        }
         void syncGoogleWorkspaceData();
       },
       () => {
@@ -1547,7 +1691,7 @@ export default function App() {
     setCloudSyncActive(false);
     setAccountUser(null);
     setVerificationNote(null);
-    setAuthRouteMode('login');
+    setAuthRouteMode(null);
     setSessionInitProgress({
       profileReady: false,
       loginRecorded: false,
@@ -1701,6 +1845,97 @@ export default function App() {
       id: `mut-${Date.now().toString(36)}`,
     });
   }, []);
+
+  const handleContextCaptureSaved = useCallback((capture: SavedContextCapture) => {
+    setSavedContextCaptures((prev) => [capture, ...prev].slice(0, 30));
+  }, []);
+
+  const handleContextCaptureUpdated = useCallback(
+    (id: string, patch: Partial<SavedContextCapture>) => {
+      setSavedContextCaptures((prev) =>
+        prev.map((item) => (item.id === id ? { ...item, ...patch } : item))
+      );
+    },
+    []
+  );
+
+  const handleContextCaptureDeleted = useCallback((id: string) => {
+    setSavedContextCaptures((prev) => prev.filter((item) => item.id !== id));
+  }, []);
+
+  const handleSaveContextToSheets = useCallback(
+    (capture: SavedContextCapture) => {
+      const { extracted } = capture;
+      const taskLabel = extracted.organization
+        ? `${extracted.title} — ${extracted.organization}`
+        : extracted.title;
+      const noteParts = [
+        extracted.summary,
+        extracted.url ? `Link: ${extracted.url}` : '',
+        extracted.reminderLabel ? `Reminder: ${extracted.reminderLabel}` : '',
+        extracted.keyDetails.length ? extracted.keyDetails.join(' · ') : '',
+      ].filter(Boolean);
+
+      handleStageMutation({
+        type: 'log_sheet_task',
+        title: `Save "${extracted.title}" to Google Sheets`,
+        description: googleConnected
+          ? 'Append this extracted screen capture as a new row in your AEON Google Sheet.'
+          : 'Save this extracted screen capture to your local task sheet (connect Google to sync).',
+        targetName: googleConnected ? 'Google Sheets' : 'Local Task Sheet',
+        requiresGoogleAuth: googleConnected,
+        payload: {
+          task: taskLabel,
+          category: extracted.suggestedSheetCategory || 'Work',
+          priority: extracted.suggestedPriority || 'Medium',
+          notes: noteParts.join(' | ').slice(0, 500),
+          alsoAddGoogleTask: true,
+        },
+      });
+    },
+    [googleConnected, handleStageMutation]
+  );
+
+  const handleCreateContextCalendarReminder = useCallback(
+    (capture: SavedContextCapture) => {
+      const { extracted } = capture;
+      const startDate =
+        extracted.reminderIso && !Number.isNaN(Date.parse(extracted.reminderIso))
+          ? new Date(extracted.reminderIso)
+          : new Date(Date.now() + 24 * 60 * 60 * 1000);
+      if (!extracted.reminderIso) {
+        startDate.setHours(9, 0, 0, 0);
+      }
+      const endDate = new Date(startDate.getTime() + 30 * 60 * 1000);
+      const summary = extracted.organization
+        ? `Reminder: ${extracted.title} (${extracted.organization})`
+        : `Reminder: ${extracted.title}`;
+      const description = [
+        extracted.summary,
+        extracted.url ? `URL: ${extracted.url}` : '',
+        extracted.keyDetails.length ? `Details:\n- ${extracted.keyDetails.join('\n- ')}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n\n');
+
+      handleStageMutation({
+        type: 'create_event',
+        title: `Schedule "${summary}"`,
+        description: googleConnected
+          ? `Create a Google Calendar reminder for ${startDate.toLocaleString()}.`
+          : `Add a local calendar reminder for ${startDate.toLocaleString()}.`,
+        targetName: googleConnected ? 'Google Calendar' : 'Local Calendar',
+        requiresGoogleAuth: googleConnected,
+        payload: {
+          summary,
+          startIso: startDate.toISOString(),
+          endIso: endDate.toISOString(),
+          description,
+        },
+      });
+    },
+    [googleConnected, handleStageMutation]
+  );
 
   const executeConfirmedMutation = async () => {
     if (!pendingMutation) return;
@@ -2547,6 +2782,10 @@ export default function App() {
         }
         lastVoiceTurnSpeakerRef.current = 'agent';
         liveAgentFullTurnRef.current = `${liveAgentFullTurnRef.current}${text}`;
+        avatarSentimentRef.current = detectAvatarSentiment(
+          liveAgentFullTurnRef.current,
+          'speaking'
+        );
         setLiveAgentFullPreview(liveAgentFullTurnRef.current);
 
         const { sentence, sentenceIndex } = extractActiveSentence(liveAgentFullTurnRef.current);
@@ -2571,6 +2810,7 @@ export default function App() {
       },
     });
     voice.setVolume(settingsRef.current.voiceVolume);
+    voice.setPlaybackSpeed(settingsRef.current.voicePlaybackSpeed ?? 1.0);
     liveVoiceRef.current = voice;
 
     return () => {
@@ -2879,6 +3119,7 @@ export default function App() {
       options?: { silentError?: boolean }
     ) => {
       if (!isSessionUnlockedRef.current) return;
+      avatarSentimentRef.current = detectAvatarSentiment(text, 'speaking');
       const voiceName = voiceOverride || settingsRef.current.voiceName;
       const cacheKey = `${voiceName}::${text.trim().toLowerCase()}`;
 
@@ -3569,6 +3810,7 @@ export default function App() {
     !skillsOpen &&
     !dataHistoryOpen &&
     !chatOverlayOpen &&
+    !floatingContextOpen &&
     !selectedNode;
 
   const scheduleStageIdleDim = useCallback(
@@ -3968,6 +4210,22 @@ export default function App() {
 
         {/* Zone 3 (Far-Right): Subtle Incognito Toggle Icon + Quiet Account Access */}
         <div className="flex items-center justify-end gap-1.5 sm:gap-2 min-w-0">
+          {isSessionUnlocked && (
+            <button
+              type="button"
+              onClick={() => setFloatingContextOpen((v) => !v)}
+              title="Always-on-Top Floating Context Engine (Alt+Space)"
+              aria-label="Open Floating Context Engine"
+              className={`h-8 px-2 sm:px-2.5 rounded-full border text-[11px] font-medium inline-flex items-center gap-1.5 transition-colors shrink-0 touch-manipulation ${
+                floatingContextOpen
+                  ? 'bg-[#A855F7]/24 border-[#A855F7]/50 text-[#F4F4F6]'
+                  : 'bg-white/[0.03] hover:bg-white/[0.08] border-white/[0.08] text-[#D4D4D8]'
+              }`}
+            >
+              <PictureInPicture2 className="w-3.5 h-3.5 text-[#A855F7]" />
+              <span className="hidden md:inline">Context</span>
+            </button>
+          )}
           <PWAInstallButton compact />
 
           {accountUser ? (
@@ -4144,6 +4402,7 @@ export default function App() {
             smartRoom={smartRoom}
             audioSpectrumRef={audioSpectrumRef}
             avatarStateRef={avatarStateRef}
+            avatarSentimentRef={avatarSentimentRef}
             avatarScreenPosRef={avatarScreenPosRef}
             activeStudioIndex={activeStudioIndex}
             incomingRipple={incomingRipple}
@@ -4232,6 +4491,10 @@ export default function App() {
               onRefreshVerification={handleRefreshVerification}
               onRetrySessionInit={() => setSessionInitNonce((n) => n + 1)}
               onSignOut={handleGoogleSignOut}
+              onClose={() => {
+                setAuthRouteMode(null);
+                pushAppRoute('assistant');
+              }}
             />
           </div>
         )}
@@ -4436,7 +4699,22 @@ export default function App() {
                 onSelectView={setServiceSubView}
                 messageCount={messages.filter((m) => m.id !== 'welcome-1').length}
                 memoryCount={preferences.length + routines.length}
+                captureCount={savedContextCaptures.length}
                 incognitoMode={incognitoMode}
+                onLaunchFloatingContext={() => setFloatingContextOpen(true)}
+                contextSlot={
+                  <ContextEnginePanel
+                    webhookConfig={contextWebhookConfig}
+                    captures={savedContextCaptures}
+                    onUpdateWebhookConfig={setContextWebhookConfig}
+                    onUpdateCapture={handleContextCaptureUpdated}
+                    onDeleteCapture={handleContextCaptureDeleted}
+                    onSaveToSheets={handleSaveContextToSheets}
+                    onCreateCalendarReminder={handleCreateContextCalendarReminder}
+                    onLaunchFloatingWidget={() => setFloatingContextOpen(true)}
+                    onNotify={showToast}
+                  />
+                }
                 chatSlot={
                   <ChatDrawer
                     open
@@ -4622,6 +4900,26 @@ export default function App() {
         onNotify={showToast}
         onClose={() => setDataHistoryOpen(false)}
       />
+      )}
+
+      {/* Always-on-Top Floating Context Engine (Alt+Space · Document PiP · Vision Capture · n8n/Make/WhatsApp) */}
+      {isSessionUnlocked && (
+        <FloatingContextWidget
+          open={floatingContextOpen}
+          webhookConfig={contextWebhookConfig}
+          incomingShare={incomingSharedContext}
+          onClearIncomingShare={() => setIncomingSharedContext(null)}
+          onCaptureSaved={handleContextCaptureSaved}
+          onUpdateCapture={handleContextCaptureUpdated}
+          onSaveToSheets={handleSaveContextToSheets}
+          onCreateCalendarReminder={handleCreateContextCalendarReminder}
+          onOpenSettingsPanel={() => {
+            applyAeonTab('services');
+            setServiceSubView('context');
+          }}
+          onNotify={showToast}
+          onClose={() => setFloatingContextOpen(false)}
+        />
       )}
 
     </div>

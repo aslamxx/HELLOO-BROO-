@@ -1,0 +1,12 @@
+{
+  "name": "aeon-desktop-electron",
+  "version": "1.0.0",
+  "description": "AEON Always-on-Top Floating Context Engine for Windows and macOS",
+  "main": "main.cjs",
+  "scripts": {
+    "start": "electron ."
+  },
+  "devDependencies": {
+    "electron": "^35.0.0"
+  }
+}

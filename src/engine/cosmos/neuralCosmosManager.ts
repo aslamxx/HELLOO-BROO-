@@ -264,8 +264,10 @@ const MILKY_WAY_FRAGMENT_SHADER = /* glsl */ `
     float spikes = (spikeH + spikeV) * smoothstep(0.86, 1.45, vStarSize) * 0.24;
 
     float intensity = (core + halo + spikes) * edgeWindow * vTwinkle;
+    float alpha = clamp(intensity * uOpacity, 0.0, 1.0);
+    if (alpha < 0.004) discard;
     vec3 col = vColor * (0.95 + core * 0.72);
-    gl_FragColor = vec4(col, clamp(intensity * uOpacity, 0.0, 1.0));
+    gl_FragColor = vec4(col, alpha);
   }
 `;
 
@@ -302,6 +304,7 @@ const COSMIC_CLOUD_FRAGMENT_SHADER = /* glsl */ `
 
   uniform sampler2D uMap;
   uniform float uOpacity;
+  uniform float uAlphaTest;
 
   varying vec3 vColor;
   varying float vAlpha;
@@ -309,17 +312,17 @@ const COSMIC_CLOUD_FRAGMENT_SHADER = /* glsl */ `
   void main() {
     vec2 centered = gl_PointCoord - vec2(0.5);
     float r = length(centered) * 2.0;
-    if (r >= 0.96) discard;
+    if (r >= 0.94) discard;
 
-    // Sample pixel-exact zero-border Gaussian cloud sprite and reinforce with analytic C2 window
-    // so additive stacking has uniform blending and zero blur-end seam or square clipping
+    // Sample zero-border Gaussian cloud sprite and multiply by analytic C2 window
+    // so additive stacking stays completely smooth with zero box edges or seams
     vec4 tex = texture2D(uMap, gl_PointCoord);
-    float u = clamp(r / 0.96, 0.0, 1.0);
+    float u = clamp(r / 0.94, 0.0, 1.0);
     float edgeWindow = 1.0 - u * u;
     edgeWindow = edgeWindow * edgeWindow;
 
     float alpha = tex.a * edgeWindow * vAlpha * uOpacity;
-    if (alpha <= 0.0005) discard;
+    if (alpha < uAlphaTest) discard;
 
     gl_FragColor = vec4(vColor * tex.rgb, clamp(alpha, 0.0, 1.0));
   }
@@ -354,19 +357,20 @@ function createCosmicCloudSpriteTexture(): THREE.CanvasTexture {
         const idx = (y * size + x) * 4;
 
         if (r >= cutoffRadius) {
-          data[idx] = 255;
-          data[idx + 1] = 255;
-          data[idx + 2] = 255;
+          data[idx] = 0;
+          data[idx + 1] = 0;
+          data[idx + 2] = 0;
           data[idx + 3] = 0;
         } else {
           const u = r / cutoffRadius;
-          const gauss = Math.exp(-u * u * 4.2);
+          const gauss = Math.exp(-u * u * 4.5);
           const windowC2 = (1 - u * u) * (1 - u * u);
           const alpha = Math.max(0, Math.min(1, gauss * windowC2));
-          data[idx] = 255;
-          data[idx + 1] = 255;
-          data[idx + 2] = 255;
-          data[idx + 3] = Math.round(alpha * 255);
+          const rgb = alpha <= 0.003 ? 0 : Math.round(Math.min(1, Math.pow(alpha, 0.35)) * 255);
+          data[idx] = rgb;
+          data[idx + 1] = rgb;
+          data[idx + 2] = rgb;
+          data[idx + 3] = alpha <= 0.003 ? 0 : Math.round(alpha * 255);
         }
       }
     }
@@ -374,7 +378,7 @@ function createCosmicCloudSpriteTexture(): THREE.CanvasTexture {
   }
 
   const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.colorSpace = THREE.NoColorSpace;
   tex.wrapS = THREE.ClampToEdgeWrapping;
   tex.wrapT = THREE.ClampToEdgeWrapping;
   tex.minFilter = THREE.LinearMipmapLinearFilter;
@@ -932,11 +936,13 @@ export class NeuralCosmosManager {
         uniforms: {
           uMap: { value: cloudSpriteTex },
           uOpacity: { value: spec.opacity },
+          uAlphaTest: { value: 0.004 },
           uPixelRatio: { value: cloudPixelRatio },
           uSizeScale: { value: 1.0 },
         },
         vertexColors: true,
         transparent: true,
+        alphaTest: 0.004,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
         depthTest: true,
@@ -1034,8 +1040,11 @@ export class NeuralCosmosManager {
       fragmentShader: MILKY_WAY_FRAGMENT_SHADER,
       uniforms: this.milkyWayUniforms,
       transparent: true,
+      alphaTest: 0.004,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
+      depthTest: true,
+      toneMapped: false,
       fog: false,
     });
     const milkyWayStars = new THREE.Points(starGeo, milkyWayMat);
@@ -1071,7 +1080,7 @@ export class NeuralCosmosManager {
       vertexColors: true,
       transparent: true,
       opacity: 0.14,
-      alphaTest: 0,
+      alphaTest: 0.004,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       depthTest: true,

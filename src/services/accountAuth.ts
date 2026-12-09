@@ -115,6 +115,50 @@ export function pushAppRoute(target: AuthRedirectTarget): void {
   }
 }
 
+const CACHED_ACCOUNT_STORAGE_KEY = 'aeon_cached_account_v1';
+
+export function loadCachedAccountSnapshot(): EonAccountUser | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(CACHED_ACCOUNT_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<EonAccountUser>;
+    if (!parsed || typeof parsed.id !== 'string' || typeof parsed.email !== 'string') {
+      return null;
+    }
+    return {
+      id: parsed.id,
+      email: parsed.email,
+      displayName: parsed.displayName || parsed.email.split('@')[0] || 'Explorer',
+      photoURL: parsed.photoURL,
+      provider: parsed.provider === 'google' ? 'google' : 'email',
+      emailVerified: Boolean(parsed.emailVerified),
+      preferredVoice: parsed.preferredVoice,
+      createdAt: parsed.createdAt || new Date().toISOString(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveCachedAccountSnapshot(account: EonAccountUser): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(CACHED_ACCOUNT_STORAGE_KEY, JSON.stringify(account));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function clearCachedAccountSnapshot(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(CACHED_ACCOUNT_STORAGE_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export function mapFirebaseUserToAccount(
   user: User,
   preferredVoice?: EonVoiceName
@@ -171,13 +215,40 @@ function formatFirebaseAuthError(error: unknown, fallback: string): Error {
 export function subscribeToAuthSession(
   callback: (firebaseUser: User | null, account: EonAccountUser | null) => void
 ): () => void {
-  return onAuthStateChanged(auth, (fbUser) => {
-    if (fbUser) {
-      callback(fbUser, mapFirebaseUserToAccount(fbUser));
+  let active = true;
+  let hydrated = false;
+
+  void authPersistenceReady.then(() => {
+    hydrated = true;
+    if (!active) return;
+    const current = auth.currentUser;
+    if (current) {
+      const mapped = mapFirebaseUserToAccount(current);
+      saveCachedAccountSnapshot(mapped);
+      callback(current, mapped);
     } else {
+      clearCachedAccountSnapshot();
       callback(null, null);
     }
   });
+
+  const unsub = onAuthStateChanged(auth, (fbUser) => {
+    if (!active) return;
+    if (fbUser) {
+      hydrated = true;
+      const mapped = mapFirebaseUserToAccount(fbUser);
+      saveCachedAccountSnapshot(mapped);
+      callback(fbUser, mapped);
+    } else if (hydrated) {
+      clearCachedAccountSnapshot();
+      callback(null, null);
+    }
+  });
+
+  return () => {
+    active = false;
+    unsub();
+  };
 }
 
 export async function signUpWithEmail(input: {
@@ -259,6 +330,7 @@ export async function refreshAuthVerificationStatus(): Promise<{
 }
 
 export async function logoutEmailAccount(): Promise<void> {
+  clearCachedAccountSnapshot();
   try {
     await signOut(auth);
   } catch {

@@ -14,6 +14,7 @@ import {
   HELLO_EON_TOOLS,
   isQuotaExhaustedError,
   runAdaptiveHighThinking,
+  runContextVisionExtraction,
   runMapsGrounding,
   runPulseFormat,
   runSearchGrounding,
@@ -48,16 +49,14 @@ async function startServer() {
     res.json({ ok: true, service: 'AEON' });
   });
 
-  // --- Zero-404 Default 3D Avatar Model Discovery (granado_espada_meriel_3d_model_extract) ---
+  // --- Zero-404 Default 3D Avatar Model Discovery (aeon-bust-textured.glb / aeon-avatar.glb) ---
   app.get('/api/models/avatar', (_req, res) => {
     const modelsRoot = path.resolve(process.cwd(), 'public', 'models');
     const relCandidates = [
-      'granado_espada_meriel_3d_model_extract.glb',
-      'granado_espada_meriel_3d_model_extract.gltf',
-      'granado_espada_meriel_3d_model_extract/granado_espada_meriel_3d_model_extract.glb',
-      'granado_espada_meriel_3d_model_extract/granado_espada_meriel_3d_model_extract.gltf',
-      'granado_espada_meriel_3d_model_extract/scene.glb',
-      'granado_espada_meriel_3d_model_extract/scene.gltf',
+      'aeon-bust-textured.glb',
+      'aeon-avatar.glb',
+      'aeon-bust-textured.gltf',
+      'aeon-avatar.gltf',
     ];
 
     for (const rel of relCandidates) {
@@ -68,31 +67,27 @@ async function startServer() {
           available: true,
           url: encodedUrl,
           filename: path.basename(rel),
-          modelName: 'granado_espada_meriel_3d_model_extract',
+          modelName: path.basename(rel, path.extname(rel)),
         });
         return;
       }
     }
 
-    // Also scan public/models/ (1 level deep) for any matching meriel .glb/.gltf extract
+    // Also scan public/models/ (1 level deep) for any matching AEON or avatar .glb/.gltf model
     try {
       if (fs.existsSync(modelsRoot)) {
         const entries = fs.readdirSync(modelsRoot, { withFileTypes: true });
         for (const entry of entries) {
-          if (
-            entry.isFile() &&
-            /\.(glb|gltf)$/i.test(entry.name) &&
-            /meriel|granado_espada/i.test(entry.name)
-          ) {
+          if (entry.isFile() && /\.(glb|gltf)$/i.test(entry.name)) {
             res.json({
               available: true,
               url: `/models/${encodeURIComponent(entry.name)}`,
               filename: entry.name,
-              modelName: 'granado_espada_meriel_3d_model_extract',
+              modelName: path.basename(entry.name, path.extname(entry.name)),
             });
             return;
           }
-          if (entry.isDirectory() && /meriel|granado_espada/i.test(entry.name)) {
+          if (entry.isDirectory() && /aeon|avatar/i.test(entry.name)) {
             const subDir = path.join(modelsRoot, entry.name);
             const subFiles = fs.readdirSync(subDir, { withFileTypes: true });
             const match = subFiles.find((f) => f.isFile() && /\.(glb|gltf)$/i.test(f.name));
@@ -101,7 +96,7 @@ async function startServer() {
                 available: true,
                 url: `/models/${encodeURIComponent(entry.name)}/${encodeURIComponent(match.name)}`,
                 filename: match.name,
-                modelName: 'granado_espada_meriel_3d_model_extract',
+                modelName: entry.name,
               });
               return;
             }
@@ -116,7 +111,7 @@ async function startServer() {
       available: false,
       url: null,
       filename: null,
-      modelName: 'granado_espada_meriel_3d_model_extract',
+      modelName: 'aeon-bust-textured',
     });
   });
 
@@ -365,6 +360,197 @@ async function startServer() {
         error: isTimeout
           ? 'Smart Bridge timed out after 5 seconds.'
           : 'Smart Bridge could not reach the remote webhook endpoint.',
+      });
+    }
+  });
+
+  // --- AEON Cross-Platform Context Engine: Instant Screenshot + Gemini Vision Extraction ---
+  const ALLOWED_VISION_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp']);
+
+  app.post('/api/context-capture/analyze', async (req, res) => {
+    try {
+      const {
+        command = '',
+        imageBase64,
+        mimeType,
+        windowTitle,
+        activeUrl,
+        currentIsoTime,
+        timezone,
+      } = (req.body || {}) as {
+        command?: string;
+        imageBase64?: string;
+        mimeType?: string;
+        windowTitle?: string;
+        activeUrl?: string;
+        currentIsoTime?: string;
+        timezone?: string;
+      };
+
+      const trimmedCommand = typeof command === 'string' ? command.trim().slice(0, 1000) : '';
+      let cleanBase64: string | undefined;
+      let cleanMime: string | undefined;
+
+      if (typeof imageBase64 === 'string' && imageBase64.trim().length > 0) {
+        let rawB64 = imageBase64.trim();
+        let resolvedMime = typeof mimeType === 'string' ? mimeType.trim().toLowerCase() : 'image/jpeg';
+        const dataUriMatch = rawB64.match(/^data:(image\/(?:png|jpeg|webp));base64,(.+)$/i);
+        if (dataUriMatch) {
+          resolvedMime = dataUriMatch[1].toLowerCase();
+          rawB64 = dataUriMatch[2];
+        }
+        if (!ALLOWED_VISION_MIMES.has(resolvedMime)) {
+          res.status(400).json({ error: 'Only PNG, JPEG, and WebP screenshots are supported.' });
+          return;
+        }
+        if (rawB64.length > 10_500_000) {
+          res.status(413).json({ error: 'Screenshot payload is too large (max ~8MB).' });
+          return;
+        }
+        cleanBase64 = rawB64;
+        cleanMime = resolvedMime;
+      }
+
+      if (!cleanBase64 && !trimmedCommand && !activeUrl?.trim()) {
+        res.status(400).json({ error: 'Capture a screenshot or enter a command to analyze.' });
+        return;
+      }
+
+      const extracted = await runContextVisionExtraction({
+        command: trimmedCommand,
+        imageBase64: cleanBase64,
+        mimeType: cleanMime,
+        windowTitle: typeof windowTitle === 'string' ? windowTitle.slice(0, 240) : undefined,
+        activeUrl: typeof activeUrl === 'string' ? activeUrl.slice(0, 512) : undefined,
+        currentIsoTime:
+          typeof currentIsoTime === 'string' && !Number.isNaN(Date.parse(currentIsoTime))
+            ? currentIsoTime
+            : new Date().toISOString(),
+        timezone:
+          typeof timezone === 'string' && timezone.trim().length > 0
+            ? timezone.trim().slice(0, 64)
+            : 'UTC',
+      });
+
+      res.json({ extracted });
+    } catch (err) {
+      if (isQuotaExhaustedError(err)) {
+        res.status(429).json({
+          error:
+            'Gemini daily quota reached. Upgrade or select a billing-enabled API key in Settings > Secrets.',
+        });
+        return;
+      }
+      const message =
+        err instanceof Error ? err.message : 'Failed to extract context from screen capture.';
+      res.status(502).json({ error: message });
+    }
+  });
+
+  // --- AEON Context Action Executor: SSRF-Hardened n8n / Make / Custom Webhook Relay ---
+  app.post('/api/context-capture/webhook', async (req, res) => {
+    try {
+      const { webhookUrl, authHeaderName, authToken, payload } = (req.body || {}) as {
+        webhookUrl?: string;
+        authHeaderName?: string;
+        authToken?: string;
+        payload?: Record<string, unknown>;
+      };
+
+      if (typeof webhookUrl !== 'string' || webhookUrl.trim().length < 10 || webhookUrl.length > 512) {
+        res.status(400).json({ error: 'Provide a valid HTTPS n8n / Make webhook URL.' });
+        return;
+      }
+
+      let parsed: URL;
+      try {
+        parsed = new URL(webhookUrl.trim());
+      } catch {
+        res.status(400).json({ error: 'Invalid webhook URL format.' });
+        return;
+      }
+
+      if (parsed.protocol !== 'https:') {
+        res.status(400).json({ error: 'Only secure https:// webhook endpoints are permitted.' });
+        return;
+      }
+      if (parsed.username || parsed.password) {
+        res.status(400).json({ error: 'Webhook URLs must not contain embedded credentials.' });
+        return;
+      }
+
+      const host = parsed.hostname.toLowerCase();
+      if (
+        host === 'localhost' ||
+        host.endsWith('.local') ||
+        host.endsWith('.internal') ||
+        host.endsWith('.localhost') ||
+        (net.isIP(host) && isPrivateOrReservedIp(host))
+      ) {
+        res.status(403).json({ error: 'Private or local network webhook targets are blocked.' });
+        return;
+      }
+
+      let resolved: Array<{ address: string }>;
+      try {
+        resolved = await dns.lookup(host, { all: true, verbatim: true });
+      } catch {
+        res.status(400).json({ error: 'Could not resolve webhook hostname.' });
+        return;
+      }
+      if (!resolved.length || resolved.some((entry) => isPrivateOrReservedIp(entry.address))) {
+        res.status(403).json({ error: 'Webhook hostname resolves to a restricted network address.' });
+        return;
+      }
+
+      const serializedBody = JSON.stringify({
+        source: 'aeon-context-engine',
+        sentAt: new Date().toISOString(),
+        ...(payload && typeof payload === 'object' ? payload : {}),
+      });
+      if (serializedBody.length > 24_576) {
+        res.status(413).json({ error: 'Webhook payload exceeds 24KB limit.' });
+        return;
+      }
+
+      const outboundHeaders: Record<string, string> = {
+        'Content-Type': 'application/json',
+        'User-Agent': 'AEON-ContextEngine/1.0',
+      };
+      if (typeof authToken === 'string' && authToken.trim().length > 0 && authToken.length <= 512) {
+        const headerKey =
+          typeof authHeaderName === 'string' ? authHeaderName.trim().toLowerCase() : 'authorization';
+        if (ALLOWED_BRIDGE_AUTH_HEADERS.has(headerKey)) {
+          outboundHeaders[headerKey] = authToken.trim();
+        }
+      }
+
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 6500);
+      try {
+        const upstream = await fetch(parsed.toString(), {
+          method: 'POST',
+          headers: outboundHeaders,
+          body: serializedBody,
+          redirect: 'error',
+          signal: controller.signal,
+        });
+        res.status(upstream.ok ? 200 : 502).json({
+          ok: upstream.ok,
+          statusCode: upstream.status,
+          message: upstream.ok
+            ? `Delivered to ${host} (${upstream.status}).`
+            : `Webhook returned HTTP ${upstream.status}.`,
+        });
+      } finally {
+        clearTimeout(timer);
+      }
+    } catch (err) {
+      const isTimeout = err instanceof Error && err.name === 'AbortError';
+      res.status(isTimeout ? 504 : 502).json({
+        error: isTimeout
+          ? 'Webhook request timed out after 6.5 seconds.'
+          : 'Could not reach the remote n8n / Make webhook endpoint.',
       });
     }
   });

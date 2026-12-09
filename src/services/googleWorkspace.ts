@@ -29,12 +29,84 @@ provider.setCustomParameters({ prompt: 'select_account' });
 let isSigningIn = false;
 let cachedAccessToken: string | null = null;
 
+const WORKSPACE_CACHE_PREFIX = 'aeon_workspace_snapshot_v1_';
+
+export interface WorkspaceSnapshotCache {
+  events: CalendarEventItem[];
+  tasks: TaskItem[];
+  taskListId: string;
+  gmailMessages: GmailMessageItem[];
+  sheetRows: SheetTaskRow[];
+  spreadsheetId: string | null;
+  spreadsheetUrl: string | null;
+  spreadsheetTitle: string | null;
+  syncedAt: string;
+}
+
+export function saveWorkspaceSnapshotCache(
+  uid: string,
+  snapshot: WorkspaceSnapshotCache
+): void {
+  if (typeof window === 'undefined' || !uid) return;
+  try {
+    window.localStorage.setItem(
+      `${WORKSPACE_CACHE_PREFIX}${uid}`,
+      JSON.stringify(snapshot)
+    );
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function loadWorkspaceSnapshotCache(uid: string): WorkspaceSnapshotCache | null {
+  if (typeof window === 'undefined' || !uid) return null;
+  try {
+    const raw = window.localStorage.getItem(`${WORKSPACE_CACHE_PREFIX}${uid}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<WorkspaceSnapshotCache>;
+    if (!parsed || typeof parsed !== 'object') return null;
+    return {
+      events: Array.isArray(parsed.events) ? parsed.events : [],
+      tasks: Array.isArray(parsed.tasks) ? parsed.tasks : [],
+      taskListId: typeof parsed.taskListId === 'string' ? parsed.taskListId : '@default',
+      gmailMessages: Array.isArray(parsed.gmailMessages) ? parsed.gmailMessages : [],
+      sheetRows: Array.isArray(parsed.sheetRows) ? parsed.sheetRows : [],
+      spreadsheetId: typeof parsed.spreadsheetId === 'string' ? parsed.spreadsheetId : null,
+      spreadsheetUrl: typeof parsed.spreadsheetUrl === 'string' ? parsed.spreadsheetUrl : null,
+      spreadsheetTitle: typeof parsed.spreadsheetTitle === 'string' ? parsed.spreadsheetTitle : null,
+      syncedAt: typeof parsed.syncedAt === 'string' ? parsed.syncedAt : new Date().toISOString(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function clearWorkspaceSnapshotCache(uid?: string | null): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (uid) {
+      window.localStorage.removeItem(`${WORKSPACE_CACHE_PREFIX}${uid}`);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export const initGoogleAuth = (
   onAuthSuccess?: (user: User, token: string) => void,
   onAuthFailure?: () => void,
   onFirebaseUserChange?: (user: User | null) => void
 ) => {
-  return onAuthStateChanged(auth, (user: User | null) => {
+  let active = true;
+  let hydrated = false;
+
+  void authPersistenceReady.then(() => {
+    hydrated = true;
+  });
+
+  const unsub = onAuthStateChanged(auth, (user: User | null) => {
+    if (!active) return;
+    if (!user && !hydrated) return;
     onFirebaseUserChange?.(user);
     if (user) {
       if (cachedAccessToken) {
@@ -48,6 +120,11 @@ export const initGoogleAuth = (
       onAuthFailure?.();
     }
   });
+
+  return () => {
+    active = false;
+    unsub();
+  };
 };
 
 export const signInWithGoogleWorkspace = async (): Promise<{
@@ -72,6 +149,8 @@ export const signInWithGoogleWorkspace = async (): Promise<{
 export const getWorkspaceAccessToken = (): string | null => cachedAccessToken;
 
 export const signOutGoogleWorkspace = async (): Promise<void> => {
+  const uid = auth.currentUser?.uid;
+  clearWorkspaceSnapshotCache(uid);
   await auth.signOut();
   cachedAccessToken = null;
 };

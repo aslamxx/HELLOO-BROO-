@@ -25,6 +25,7 @@ export interface ParticleShaderUniforms {
   uReducedMotion: THREE.IUniform<number>;
   uRipples: THREE.IUniform<THREE.Vector4[]>;
   uRippleColors: THREE.IUniform<THREE.Color[]>;
+  uAlphaTest: THREE.IUniform<number>;
 }
 
 const VERTEX_SHADER = /* glsl */ `
@@ -161,28 +162,30 @@ const VERTEX_SHADER = /* glsl */ `
 `;
 
 const FRAGMENT_SHADER = /* glsl */ `
+  uniform float uAlphaTest;
+
   varying vec3 vColor;
   varying float vAlpha;
 
   void main() {
     vec2 centered = gl_PointCoord - vec2(0.5);
     float d = length(centered);
-    if (d >= 0.495) discard;
+    if (d >= 0.485) discard;
 
-    // C2 smooth radial edge window guarantees alpha & derivative reach exact 0.0 before sprite boundary,
-    // eliminating any visible circular cutoff ring or blur-end seam when additive sprites overlap
-    float radialNorm = clamp(d / 0.495, 0.0, 1.0);
+    // C2 smooth radial edge window guarantees alpha & slope hit exact 0.0 well inside the sprite edge,
+    // eliminating any visible box-like sprite boundary or circular seam under additive overlap
+    float radialNorm = clamp(d / 0.485, 0.0, 1.0);
     float edgeWindow = 1.0 - radialNorm * radialNorm;
     edgeWindow = edgeWindow * edgeWindow;
 
-    // Soft optical bokeh mist halo + HDR pinpoint starlight core that triggers silky UnrealBloom
-    float mistHalo = exp(-radialNorm * radialNorm * 3.8) * edgeWindow * 0.62;
-    float softBody = smoothstep(1.0, 0.12, radialNorm) * edgeWindow * 0.52;
+    // Soft optical bokeh mist halo + HDR pinpoint starlight core
+    float mistHalo = exp(-radialNorm * radialNorm * 4.0) * edgeWindow * 0.62;
+    float softBody = smoothstep(1.0, 0.14, radialNorm) * edgeWindow * 0.50;
     float hotCore = exp(-radialNorm * radialNorm * 14.0) * edgeWindow;
 
     vec3 finalColor = vColor * (0.94 + hotCore * 0.52) + vec3(0.75, 0.92, 1.0) * hotCore * 0.54;
     float alpha = clamp((mistHalo + softBody) * vAlpha, 0.0, 0.94);
-    if (alpha <= 0.0005) discard;
+    if (alpha < uAlphaTest) discard;
     gl_FragColor = vec4(finalColor, alpha);
   }
 `;
@@ -220,6 +223,7 @@ export function createEonParticleMaterial(pixelRatio: number): {
     uReducedMotion: { value: 0 },
     uRipples: { value: ripples },
     uRippleColors: { value: rippleColors },
+    uAlphaTest: { value: 0.004 },
   };
 
   const material = new THREE.ShaderMaterial({
@@ -227,6 +231,7 @@ export function createEonParticleMaterial(pixelRatio: number): {
     vertexShader: VERTEX_SHADER,
     fragmentShader: FRAGMENT_SHADER,
     transparent: true,
+    alphaTest: 0.004,
     depthWrite: false,
     depthTest: true,
     blending: THREE.AdditiveBlending,

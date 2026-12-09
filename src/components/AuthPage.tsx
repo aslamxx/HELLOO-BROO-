@@ -12,6 +12,7 @@ import {
   ShieldCheck,
   Sparkles,
   User,
+  X,
 } from 'lucide-react';
 import type {
   AuthRedirectTarget,
@@ -57,6 +58,7 @@ interface AuthPageProps {
   onRefreshVerification: () => Promise<void>;
   onRetrySessionInit: () => void;
   onSignOut: () => Promise<void>;
+  onClose?: () => void;
 }
 
 export const AuthPage: React.FC<AuthPageProps> = ({
@@ -76,6 +78,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
   onRefreshVerification,
   onRetrySessionInit,
   onSignOut,
+  onClose,
 }) => {
   const [displayName, setDisplayName] = useState('');
   const [email, setEmail] = useState('');
@@ -87,6 +90,15 @@ export const AuthPage: React.FC<AuthPageProps> = ({
   useEffect(() => {
     setError(null);
   }, [mode, gateStage]);
+
+  useEffect(() => {
+    if (!onClose) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
 
   const handleGoogleClick = async () => {
     setError(null);
@@ -175,6 +187,17 @@ export const AuthPage: React.FC<AuthPageProps> = ({
           aria-hidden="true"
           className="h-[1px] w-full bg-gradient-to-r from-transparent via-[#A855F7]/65 to-transparent"
         />
+
+        {onClose && (
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close sign in dialog"
+            className="absolute top-3.5 right-3.5 z-20 h-8 w-8 rounded-full bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] text-[#A1A1AA] hover:text-[#F4F4F6] flex items-center justify-center transition-colors touch-manipulation"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        )}
 
         <div className="p-6 sm:p-7 space-y-5">
           {/* Brand Lockup */}

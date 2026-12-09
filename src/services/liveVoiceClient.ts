@@ -135,6 +135,7 @@ export class LiveVoiceClient {
   private hadSessionError = false;
   private pendingInitialPrompt: string | null = null;
   private volume = 0.92;
+  private playbackSpeed = 1.0;
   private browserSpeechActive = false;
   private browserSpeechStartedMs = 0;
   private spectrumFrame: AudioSpectrumFrame = {
@@ -174,6 +175,21 @@ export class LiveVoiceClient {
     this.volume = Math.max(0, Math.min(1, volume));
     if (this.outputGain && this.outputCtx) {
       this.outputGain.gain.setTargetAtTime(this.volume, this.outputCtx.currentTime, 0.04);
+    }
+  }
+
+  setPlaybackSpeed(speed: number) {
+    const clamped = Math.max(0.75, Math.min(2.0, Number.isFinite(speed) ? speed : 1.0));
+    this.playbackSpeed = Math.round(clamped * 100) / 100;
+    if (this.outputCtx) {
+      const now = this.outputCtx.currentTime;
+      for (const src of this.activeSources) {
+        try {
+          src.playbackRate.setTargetAtTime(this.playbackSpeed, now, 0.03);
+        } catch {
+          // ignore if source already ended
+        }
+      }
     }
   }
 
@@ -225,6 +241,7 @@ export class LiveVoiceClient {
     const audioBuffer = await ctx.decodeAudioData(arrayBuffer.slice(0));
     const source = ctx.createBufferSource();
     source.buffer = audioBuffer;
+    source.playbackRate.value = this.playbackSpeed;
     source.connect(this.outputGain);
 
     this.ensureLevelLoopRunning();
@@ -263,7 +280,7 @@ export class LiveVoiceClient {
         window.speechSynthesis.cancel();
         const utterance = new SpeechSynthesisUtterance(text.trim());
         utterance.volume = this.volume;
-        utterance.rate = 0.96;
+        utterance.rate = Math.max(0.5, Math.min(2.0, 0.96 * this.playbackSpeed));
         utterance.pitch = 0.96;
 
         const voices = window.speechSynthesis.getVoices();
@@ -563,12 +580,14 @@ export class LiveVoiceClient {
 
     const source = ctx.createBufferSource();
     source.buffer = audioBuffer;
+    const rate = this.playbackSpeed;
+    source.playbackRate.value = rate;
     source.connect(this.outputGain);
 
     const now = ctx.currentTime;
     const startAt = Math.max(now + 0.01, this.nextStartTime);
     source.start(startAt);
-    this.nextStartTime = startAt + audioBuffer.duration;
+    this.nextStartTime = startAt + audioBuffer.duration / Math.max(0.5, rate);
 
     this.activeSources.add(source);
     source.onended = () => {

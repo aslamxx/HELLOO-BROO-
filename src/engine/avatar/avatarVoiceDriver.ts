@@ -1,4 +1,8 @@
-import type { AudioSpectrumFrame, AvatarBehaviorState } from '../../types/eon';
+import type {
+  AudioSpectrumFrame,
+  AvatarBehaviorState,
+  AvatarSentiment,
+} from '../../types/eon';
 
 export interface AvatarExpressionOutput {
   jawOpen: number;
@@ -10,6 +14,9 @@ export interface AvatarExpressionOutput {
   visemeOO: number;
   eyeBlink: number;
   browLift: number;
+  browFurrow: number;
+  cheekSquint: number;
+  mouthFrown: number;
   smileSubtle: number;
   headPitch: number;
   headYaw: number;
@@ -25,6 +32,60 @@ export interface AvatarExpressionOutput {
   nodImpulse: number;
   torsoLean: number;
   bodySway: number;
+  sentiment: AvatarSentiment;
+}
+
+/**
+ * Lightweight deterministic sentiment classifier for AEON voice transcripts & chat replies,
+ * driving natural facial expressions (smile, brow lift/furrow, cheek squint, head tilt, aura tint).
+ */
+export function detectAvatarSentiment(
+  text: string,
+  state: AvatarBehaviorState
+): AvatarSentiment {
+  const clean = (text || '').trim().toLowerCase();
+  if (clean.length > 0) {
+    if (
+      /\b(awesome|amazing|fantastic|brilliant|congrats|congratulations|woohoo|celebrate|love it|incredible|exciting|excited|yay)\b|!{2,}/.test(
+        clean
+      )
+    ) {
+      return 'excited';
+    }
+    if (
+      /\b(sorry|apologize|unfortunately|tough|difficult|stressful|worried|hang in there|i understand|here for you|take care|hope you feel|frustrating)\b/.test(
+        clean
+      )
+    ) {
+      return 'empathetic';
+    }
+    if (
+      /\b(happy|glad|great|wonderful|welcome|pleasure|delighted|good morning|good evening|hello|hi there|nice|thank you|thanks|done|ready|scheduled|saved)\b/.test(
+        clean
+      )
+    ) {
+      return 'happy';
+    }
+    if (
+      /\?|\b(curious|interesting|wonder|let me check|what if|would you like|shall i|how about|which one|tell me more)\b/.test(
+        clean
+      )
+    ) {
+      return 'curious';
+    }
+    if (
+      /\b(analyzing|calculating|summary|schedule|deadline|priority|important|focus|plan|strategy|warning|error|alert|failed)\b/.test(
+        clean
+      )
+    ) {
+      return 'focused';
+    }
+  }
+
+  if (state === 'thinking') return 'focused';
+  if (state === 'listening') return 'curious';
+  if (state === 'high_energy') return 'excited';
+  return 'neutral';
 }
 
 function expDamp(current: number, target: number, lambda: number, dt: number): number {
@@ -42,6 +103,9 @@ export class AvatarVoiceDriver {
     visemeOO: 0,
     eyeBlink: 0,
     browLift: 0,
+    browFurrow: 0,
+    cheekSquint: 0,
+    mouthFrown: 0,
     smileSubtle: 0.08,
     headPitch: 0,
     headYaw: 0,
@@ -57,9 +121,10 @@ export class AvatarVoiceDriver {
     nodImpulse: 0,
     torsoLean: 0,
     bodySway: 0,
+    sentiment: 'neutral',
   };
 
-  private nextBlinkAt = 2.6;
+  private nextBlinkAt = 3.2;
   private blinkTimer = 0;
   private prevVocalEnv = 0;
   private cadencePhase = 0;
@@ -71,27 +136,28 @@ export class AvatarVoiceDriver {
     spectrum: AudioSpectrumFrame,
     fftSensitivity: number,
     reducedMotion: boolean,
-    syncMouthToVoice = true
+    syncMouthToVoice = true,
+    sentiment: AvatarSentiment = 'neutral'
   ): AvatarExpressionOutput {
     const safeDt = Math.min(0.05, Math.max(0.001, dt));
     const gain = Math.max(0.4, Math.min(2.2, fftSensitivity));
 
-    // Organic blink cycle (non-periodic interval 2.8s - 6.1s)
+    // Organic procedural eye blink cycle (3.0s - 5.0s natural interval, 150ms curve)
     let blinkTarget = 0;
     if (!reducedMotion) {
       if (elapsed >= this.nextBlinkAt) {
-        this.blinkTimer = 0.16;
-        const jitter = 2.8 + (Math.sin(elapsed * 13.37) * 0.5 + 0.5) * 3.3;
-        this.nextBlinkAt = elapsed + jitter;
+        this.blinkTimer = 0.15;
+        const interval = 3.0 + Math.random() * 2.0;
+        this.nextBlinkAt = elapsed + interval;
       }
       if (this.blinkTimer > 0) {
         this.blinkTimer = Math.max(0, this.blinkTimer - safeDt);
-        const phase = 1 - this.blinkTimer / 0.16;
+        const phase = 1 - this.blinkTimer / 0.15;
         blinkTarget = Math.sin(phase * Math.PI);
       }
     }
 
-    // Real audio FFT-driven speech envelope & viseme approximations from LiveVoiceClient (zero fake timers)
+    // Real Web Audio API FFT-driven speech envelope & frequency-band visemes
     const hasAgentAudio = spectrum.agent > 0.015;
     const isSpeaking =
       state === 'speaking' ||
@@ -173,6 +239,9 @@ export class AvatarVoiceDriver {
     this.cadencePhase += safeDt * (isSpeaking ? 1.65 + rawVocalEnv * 4.4 : 0.72) * motionScale;
 
     let targetBrow = 0.06;
+    let targetBrowFurrow = 0;
+    let targetCheekSquint = 0.04;
+    let targetMouthFrown = 0;
     let targetSmile = 0.12;
     let targetPitch = 0;
     let targetYaw = 0;
@@ -198,7 +267,6 @@ export class AvatarVoiceDriver {
       targetNod = Math.sin(elapsed * 0.48) * 0.006 * motionScale;
       targetTorsoLean = Math.sin(elapsed * 0.38) * 0.005 * motionScale;
     } else if (state === 'listening') {
-      // Attentive slight forward tilt & heightened acoustic responsiveness
       targetPitch = (0.036 + micEnergy * 0.028) * motionScale;
       targetYaw = Math.sin(elapsed * 0.52) * 0.034 * motionScale;
       targetRoll = (0.026 + micEnergy * 0.016) * motionScale;
@@ -212,11 +280,11 @@ export class AvatarVoiceDriver {
       targetTorsoLean = (0.014 + micEnergy * 0.012) * motionScale;
       targetBodySway = (Math.sin(elapsed * 0.64) * 0.009 + micEnergy * 0.008) * motionScale;
     } else if (state === 'thinking') {
-      // Contemplative upward gaze + rapid internal neural pathway current
       targetPitch = -0.044 * motionScale;
       targetYaw = Math.sin(elapsed * 0.62) * 0.075 * motionScale;
       targetRoll = -0.022 * motionScale;
       targetBrow = 0.32;
+      targetBrowFurrow = 0.24;
       targetSmile = 0.05;
       targetEnergy = 0.72;
       targetRim = 1.08 + Math.sin(elapsed * 3.1) * 0.16;
@@ -226,7 +294,6 @@ export class AvatarVoiceDriver {
       targetTorsoLean = -0.009 * motionScale;
       targetBodySway = Math.sin(elapsed * 0.46) * 0.013 * motionScale;
     } else if (state === 'speaking') {
-      // Expressive cadence-synced nods, subtle chin tilts, micro-turns & upper-torso emphasis
       const cadenceNod = Math.sin(this.cadencePhase) * 0.015 * (0.35 + rawVocalEnv * 0.65);
       const trebleChinLift = -Math.min(1, spectrum.agentTreble * gain * 1.2) * 0.014;
       targetPitch = (Math.sin(elapsed * 0.95) * 0.016 + trebleChinLift) * motionScale;
@@ -263,6 +330,34 @@ export class AvatarVoiceDriver {
       targetBodySway = Math.sin(elapsed * 0.88) * 0.018 * motionScale;
     }
 
+    // Layer sentiment-based facial expressions cleanly over active conversation state
+    if (sentiment === 'happy') {
+      targetSmile = Math.min(0.85, targetSmile + 0.36);
+      targetCheekSquint = 0.34;
+      targetBrow = Math.min(0.85, targetBrow + 0.14);
+      targetRoll += 0.018 * motionScale;
+    } else if (sentiment === 'excited') {
+      targetSmile = Math.min(0.95, targetSmile + 0.48);
+      targetCheekSquint = 0.46;
+      targetBrow = Math.min(0.95, targetBrow + 0.28);
+      targetRim += 0.24;
+      targetPitch -= 0.016 * motionScale;
+    } else if (sentiment === 'curious') {
+      targetBrow = Math.min(0.9, targetBrow + 0.26);
+      targetRoll += 0.036 * motionScale;
+      targetPitch -= 0.01 * motionScale;
+    } else if (sentiment === 'focused') {
+      targetBrowFurrow = Math.min(0.75, targetBrowFurrow + 0.38);
+      targetSmile = Math.max(0.02, targetSmile * 0.35);
+      targetPitch += 0.012 * motionScale;
+    } else if (sentiment === 'empathetic') {
+      targetBrow = Math.min(0.85, targetBrow + 0.24);
+      targetMouthFrown = 0.22;
+      targetSmile = Math.max(0.06, targetSmile * 0.55);
+      targetRoll -= 0.034 * motionScale;
+      targetPitch += 0.02 * motionScale;
+    }
+
     // Fast attack for speech articulation, natural decay
     const jawLambda = rawJaw > this.current.jawOpen ? 26 : 15;
     const wideLambda = rawWide > this.current.mouthWide ? 22 : 13;
@@ -278,8 +373,11 @@ export class AvatarVoiceDriver {
     this.current.visemeEE = expDamp(this.current.visemeEE, rawVisemeEE, wideLambda, safeDt);
     this.current.visemeOO = expDamp(this.current.visemeOO, rawVisemeOO, funnelLambda, safeDt);
     this.current.eyeBlink = expDamp(this.current.eyeBlink, blinkTarget, 34, safeDt);
-    this.current.browLift = expDamp(this.current.browLift, targetBrow, 9, safeDt);
-    this.current.smileSubtle = expDamp(this.current.smileSubtle, targetSmile, 7, safeDt);
+    this.current.browLift = expDamp(this.current.browLift, targetBrow, 7.5, safeDt);
+    this.current.browFurrow = expDamp(this.current.browFurrow, targetBrowFurrow, 7.0, safeDt);
+    this.current.cheekSquint = expDamp(this.current.cheekSquint, targetCheekSquint, 7.0, safeDt);
+    this.current.mouthFrown = expDamp(this.current.mouthFrown, targetMouthFrown, 6.5, safeDt);
+    this.current.smileSubtle = expDamp(this.current.smileSubtle, targetSmile, 6.5, safeDt);
     this.current.headPitch = expDamp(this.current.headPitch, targetPitch, 5.5, safeDt);
     this.current.headYaw = expDamp(this.current.headYaw, targetYaw, 4.5, safeDt);
     this.current.headRoll = expDamp(this.current.headRoll, targetRoll, 5.0, safeDt);
@@ -301,7 +399,9 @@ export class AvatarVoiceDriver {
     this.current.nodImpulse = expDamp(this.current.nodImpulse, targetNod, 9.5, safeDt);
     this.current.torsoLean = expDamp(this.current.torsoLean, targetTorsoLean, 6.2, safeDt);
     this.current.bodySway = expDamp(this.current.bodySway, targetBodySway, 4.8, safeDt);
+    this.current.sentiment = sentiment;
 
     return this.current;
   }
 }
+

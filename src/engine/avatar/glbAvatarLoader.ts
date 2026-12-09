@@ -7,11 +7,11 @@ import type { AvatarExpressionOutput } from './avatarVoiceDriver';
 import type { AvatarGazeInput, AvatarIntroReveal, EonAvatarHandle } from './avatarTypes';
 
 /**
- * Primary 3D Avatar Model Identity: `granado_espada_meriel_3d_model_extract`
+ * Primary 3D Avatar Model Identity: `aeon-bust-textured.glb` (with `/models/aeon-avatar.glb` support).
  * Supports `.glb` / `.gltf` assets in `/public/models/` (discovered via zero-404 `/api/models/avatar`),
  * `VITE_EON_AVATAR_GLB_URL` env override, or locally uploaded `.glb` / multi-file `.gltf` bundles.
  */
-export const MERIEL_MODEL_BASENAME = 'granado_espada_meriel_3d_model_extract';
+export const DEFAULT_AVATAR_BASENAME = 'aeon-bust-textured';
 
 const ENV_AVATAR_URL =
   typeof import.meta !== 'undefined'
@@ -20,7 +20,7 @@ const ENV_AVATAR_URL =
     : undefined;
 
 /**
- * Zero-404 server-assisted model discovery for `granado_espada_meriel_3d_model_extract`.
+ * Zero-404 server-assisted model discovery for `/models/aeon-bust-textured.glb` and `/models/aeon-avatar.glb`.
  * Returns a loadable URL if the model is configured via env var or present in `/public/models/`,
  * or `null` cleanly without firing 404 requests in the browser console.
  */
@@ -31,28 +31,34 @@ export async function discoverDefaultAvatarUrl(
     const clean = ENV_AVATAR_URL.trim();
     return {
       url: clean,
-      filename: clean.split('/').pop() || `${MERIEL_MODEL_BASENAME}.glb`,
+      filename: clean.split('/').pop() || `${DEFAULT_AVATAR_BASENAME}.glb`,
     };
   }
 
   try {
     const resp = await fetch('/api/models/avatar', { signal });
-    if (!resp.ok) return null;
-    const data = (await resp.json()) as {
-      available?: boolean;
-      url?: string | null;
-      filename?: string | null;
-    };
-    if (data.available && data.url) {
-      return {
-        url: data.url,
-        filename: data.filename || `${MERIEL_MODEL_BASENAME}.glb`,
+    if (resp.ok) {
+      const data = (await resp.json()) as {
+        available?: boolean;
+        url?: string | null;
+        filename?: string | null;
       };
+      if (data.available && data.url) {
+        return {
+          url: data.url,
+          filename: data.filename || `${DEFAULT_AVATAR_BASENAME}.glb`,
+        };
+      }
+      return null;
     }
-    return null;
   } catch {
-    return null;
+    // Fall through to static asset fallback probe if API is unavailable
   }
+
+  return {
+    url: '/models/aeon-bust-textured.glb',
+    filename: 'aeon-bust-textured.glb',
+  };
 }
 
 interface BoundMorphTarget {
@@ -66,6 +72,9 @@ interface BoundMorphTarget {
   visemeOOIndices: number[];
   blinkIndices: number[];
   browIndices: number[];
+  browFurrowIndices: number[];
+  cheekSquintIndices: number[];
+  mouthFrownIndices: number[];
   smileIndices: number[];
 }
 
@@ -83,6 +92,12 @@ interface HoloShaderUniforms {
   uMaterialize: { value: number };
   uMinY: { value: number };
   uHeight: { value: number };
+  uStaticFaceDeform: { value: number };
+  uMouthOpen: { value: number };
+  uMouthWide: { value: number };
+  uBlinkWeight: { value: number };
+  uSmileWeight: { value: number };
+  uBrowLift: { value: number };
 }
 
 function createBackAuraTexture(): THREE.CanvasTexture {
@@ -171,17 +186,54 @@ function enhanceAvatarMaterial(
       shader.uniforms.uMaterialize = uniforms.uMaterialize;
       shader.uniforms.uMinY = uniforms.uMinY;
       shader.uniforms.uHeight = uniforms.uHeight;
+      shader.uniforms.uStaticFaceDeform = uniforms.uStaticFaceDeform;
+      shader.uniforms.uMouthOpen = uniforms.uMouthOpen;
+      shader.uniforms.uMouthWide = uniforms.uMouthWide;
+      shader.uniforms.uBlinkWeight = uniforms.uBlinkWeight;
+      shader.uniforms.uSmileWeight = uniforms.uSmileWeight;
+      shader.uniforms.uBrowLift = uniforms.uBrowLift;
 
       shader.vertexShader = shader.vertexShader
         .replace(
           '#include <common>',
           `#include <common>
+          uniform float uMinY;
+          uniform float uHeight;
+          uniform float uStaticFaceDeform;
+          uniform float uMouthOpen;
+          uniform float uMouthWide;
+          uniform float uBlinkWeight;
+          uniform float uSmileWeight;
+          uniform float uBrowLift;
           varying vec3 vEonWorldPos;
-          varying vec3 vEonWorldNormal;`
+          varying vec3 vEonWorldNormal;
+          varying float vEonEyeMask;`
         )
         .replace(
           '#include <begin_vertex>',
           `#include <begin_vertex>
+          vec4 eonPreWorld = modelMatrix * vec4(transformed, 1.0);
+          float eonYNorm = clamp((eonPreWorld.y - uMinY) / max(0.001, uHeight), 0.0, 1.0);
+          float eonFrontFace = smoothstep(0.0, 0.35, eonPreWorld.z) * smoothstep(0.55, 0.0, abs(eonPreWorld.x));
+          // Anatomically localized facial zones for unrigged textured busts (zero effect on rigged/morph GLBs)
+          float eonMouthZone = exp(-pow((eonYNorm - 0.56) / 0.062, 2.0)) * smoothstep(0.32, 0.0, abs(eonPreWorld.x)) * eonFrontFace;
+          float eonCheekZone = exp(-pow((eonYNorm - 0.62) / 0.065, 2.0)) * smoothstep(0.05, 0.24, abs(eonPreWorld.x)) * smoothstep(0.45, 0.2, abs(eonPreWorld.x)) * eonFrontFace;
+          float eonBrowZone = exp(-pow((eonYNorm - 0.745) / 0.045, 2.0)) * smoothstep(0.38, 0.0, abs(eonPreWorld.x)) * eonFrontFace;
+          float eonEyeZone = exp(-pow((eonYNorm - 0.695) / 0.026, 2.0)) * smoothstep(0.05, 0.16, abs(eonPreWorld.x)) * smoothstep(0.34, 0.18, abs(eonPreWorld.x)) * eonFrontFace;
+          vEonEyeMask = eonEyeZone * uStaticFaceDeform;
+
+          if (uStaticFaceDeform > 0.5) {
+            // Frequency-driven lip-sync jaw/mouth articulation
+            transformed.y -= eonMouthZone * uMouthOpen * 0.026;
+            transformed.z += eonMouthZone * (uMouthOpen * 0.012 + uMouthWide * 0.008);
+            transformed.x *= 1.0 + eonMouthZone * (uMouthWide * 0.032 + uSmileWeight * 0.022);
+            // Sentiment micro-expressions (cheek smile lift + brow lift)
+            transformed.y += eonCheekZone * uSmileWeight * 0.014;
+            transformed.y += eonBrowZone * uBrowLift * 0.012;
+            // Subtle upper-eyelid blink dip
+            transformed.y -= eonEyeZone * uBlinkWeight * 0.009;
+          }
+
           vec4 eonWorldPos = modelMatrix * vec4(transformed, 1.0);
           vEonWorldPos = eonWorldPos.xyz;
           vEonWorldNormal = normalize(mat3(modelMatrix) * objectNormal);`
@@ -197,8 +249,10 @@ function enhanceAvatarMaterial(
           uniform float uMaterialize;
           uniform float uMinY;
           uniform float uHeight;
+          uniform float uBlinkWeight;
           varying vec3 vEonWorldPos;
-          varying vec3 vEonWorldNormal;`
+          varying vec3 vEonWorldNormal;
+          varying float vEonEyeMask;`
         )
         .replace(
           '#include <dithering_fragment>',
@@ -212,13 +266,15 @@ function enhanceAvatarMaterial(
           float eonHeightNorm = clamp((vEonWorldPos.y - uMinY) / max(0.001, uHeight), 0.0, 1.0);
           float eonSweepBand = smoothstep(0.14, 0.0, abs(eonHeightNorm - uMaterialize)) * (1.0 - step(0.995, uMaterialize));
           float eonRevealMask = smoothstep(uMaterialize + 0.04, uMaterialize - 0.02, eonHeightNorm);
+          // Subtle soft-lid blink shadow on static sculpted bust eyes
+          gl_FragColor.rgb *= 1.0 - clamp(vEonEyeMask * uBlinkWeight * 0.42, 0.0, 0.48);
           gl_FragColor.rgb += eonRimCol * eonRim * (0.28 + uRimStrength * 0.62);
           gl_FragColor.rgb += mix(uRimVioletColor, uRimMagentaColor, 0.5) * eonSweepBand * 0.72;
           gl_FragColor.a *= mix(1.0, eonRevealMask, 1.0 - step(0.995, uMaterialize));
           #include <dithering_fragment>`
         );
     };
-    mat.customProgramCacheKey = () => 'eon-meriel-pink-violet-fresnel-v1';
+    mat.customProgramCacheKey = () => 'eon-aeon-bust-fresnel-expression-v2';
     mat.needsUpdate = true;
   }
 }
@@ -239,6 +295,9 @@ function collectMorphBindings(mesh: THREE.Mesh): BoundMorphTarget | null {
     visemeOOIndices: [],
     blinkIndices: [],
     browIndices: [],
+    browFurrowIndices: [],
+    cheekSquintIndices: [],
+    mouthFrownIndices: [],
     smileIndices: [],
   };
 
@@ -259,6 +318,12 @@ function collectMorphBindings(mesh: THREE.Mesh): BoundMorphTarget | null {
       entry.blinkIndices.push(idx);
     } else if (/brow.?inner.?up|brow.?up|brow.?outer.?up/.test(n)) {
       entry.browIndices.push(idx);
+    } else if (/brow.?down|brow.?furrow|frown.?brow/.test(n)) {
+      entry.browFurrowIndices.push(idx);
+    } else if (/cheek.?squint|eye.?squint/.test(n)) {
+      entry.cheekSquintIndices.push(idx);
+    } else if (/mouth.?frown|frown/.test(n)) {
+      entry.mouthFrownIndices.push(idx);
     } else if (/mouth.?smile|smile/.test(n)) {
       entry.smileIndices.push(idx);
     }
@@ -274,6 +339,9 @@ function collectMorphBindings(mesh: THREE.Mesh): BoundMorphTarget | null {
     entry.visemeOOIndices.length +
     entry.blinkIndices.length +
     entry.browIndices.length +
+    entry.browFurrowIndices.length +
+    entry.cheekSquintIndices.length +
+    entry.mouthFrownIndices.length +
     entry.smileIndices.length;
 
   return totalBound > 0 ? entry : null;
@@ -418,9 +486,9 @@ function loadGltfFromUrl(
 }
 
 /**
- * Loads `granado_espada_meriel_3d_model_extract` from `/public/models/` (discovered via zero-404
- * `/api/models/avatar` or `VITE_EON_AVATAR_GLB_URL`) and mounts it above the holographic Earth
- * pedestal with pinkish-violet (#A855F7-#D946EF) rim lighting and procedural breathing.
+ * Loads `aeon-bust-textured.glb` (or `/models/aeon-avatar.glb`) from `/public/models/` (discovered
+ * via zero-404 `/api/models/avatar` or `VITE_EON_AVATAR_GLB_URL`) and mounts it above the holographic
+ * Earth pedestal with pinkish-violet (#A855F7-#D946EF) rim lighting and procedural breathing.
  */
 export async function loadDefaultGlbAvatar(
   isSoftwareGl: boolean,
@@ -461,7 +529,7 @@ export async function loadCustomGlbAvatar(
 
 function buildGlbAvatarHandle(gltf: GLTF, isSoftwareGl: boolean): EonAvatarHandle {
   const root = new THREE.Group();
-  root.name = 'EonMerielAvatarRoot';
+  root.name = 'AeonAvatarRoot';
 
   const modelPivot = new THREE.Group();
   root.add(modelPivot);
@@ -480,21 +548,21 @@ function buildGlbAvatarHandle(gltf: GLTF, isSoftwareGl: boolean): EonAvatarHandl
 
   const maxDim = Math.max(0.001, rawSize.x, rawSize.y, rawSize.z);
   const heightRatio = rawSize.y / Math.max(0.001, Math.max(rawSize.x, rawSize.z));
-  const isFullBody = heightRatio >= 1.15;
+  const isFullBody = heightRatio >= 1.45;
 
-  // Normalize full-body character (`granado_espada_meriel_3d_model_extract`) to 4.48u cleanly above pedestal
-  const targetHeight = isFullBody ? 4.48 : 3.45;
+  // Frame both sculpted busts (`aeon-bust-textured.glb`) and full-body rigs (`aeon-avatar.glb`) cleanly above pedestal
+  const targetHeight = isFullBody ? 4.48 : 3.25;
   const scaleFactor = targetHeight / (rawSize.y > 0.001 ? rawSize.y : maxDim);
   model.scale.setScalar(scaleFactor);
 
-  // Ground bottom-center flush at motionPivot local y = 0 (resting cleanly on obsidian plinth top)
+  // Ground bottom-center cleanly above the obsidian plinth surface
   const PLINTH_SURFACE_Y = 0.168;
   model.position.set(
     -rawCenter.x * scaleFactor,
     -rawBox.min.y * scaleFactor,
     -rawCenter.z * scaleFactor
   );
-  modelPivot.position.set(0, isFullBody ? PLINTH_SURFACE_Y : 1.05, 0);
+  modelPivot.position.set(0, isFullBody ? PLINTH_SURFACE_Y : PLINTH_SURFACE_Y + 0.56, 0);
   motionPivot.add(model);
 
   model.updateMatrixWorld(true);
@@ -506,7 +574,7 @@ function buildGlbAvatarHandle(gltf: GLTF, isSoftwareGl: boolean): EonAvatarHandl
 
   const restWorldBounds = new THREE.Box3().setFromObject(modelPivot);
 
-  // Pinkish-violet (#A855F7 -> #D946EF) Fresnel silhouette shader uniforms
+  // Pinkish-violet (#A855F7 -> #D946EF) Fresnel silhouette + static-bust expression shader uniforms
   const shaderUniforms: HoloShaderUniforms = {
     uRimVioletColor: { value: new THREE.Color(0xa855f7) },
     uRimMagentaColor: { value: new THREE.Color(0xd946ef) },
@@ -514,6 +582,12 @@ function buildGlbAvatarHandle(gltf: GLTF, isSoftwareGl: boolean): EonAvatarHandl
     uMaterialize: { value: 1.0 },
     uMinY: { value: restWorldBounds.min.y },
     uHeight: { value: Math.max(0.5, restWorldBounds.max.y - restWorldBounds.min.y) },
+    uStaticFaceDeform: { value: 0 },
+    uMouthOpen: { value: 0 },
+    uMouthWide: { value: 0 },
+    uBlinkWeight: { value: 0 },
+    uSmileWeight: { value: 0.12 },
+    uBrowLift: { value: 0.06 },
   };
 
   // Traverse meshes: enhance materials, discover morph targets & skeleton bones
@@ -618,6 +692,8 @@ function buildGlbAvatarHandle(gltf: GLTF, isSoftwareGl: boolean): EonAvatarHandl
   const hasJawMorph = boundMorphs.some(
     (t) => t.jawOpenIndices.length > 0 || t.visemeAAIndices.length > 0
   );
+  // Enable GPU vertex-zone lip-sync, eye blink & micro-expressions on unrigged sculpted busts (like aeon-bust-textured.glb)
+  shaderUniforms.uStaticFaceDeform.value = !hasJawMorph && !bones.jaw && !isFullBody ? 1.0 : 0.0;
 
   // Grounded obsidian plinth + pinkish-violet holographic rings above Earth horizon
   const helperDisposables: Array<{ dispose: () => void }> = [];
@@ -792,6 +868,11 @@ function buildGlbAvatarHandle(gltf: GLTF, isSoftwareGl: boolean): EonAvatarHandl
   const violetDefault = new THREE.Color(0xa855f7);
   const magentaDefault = new THREE.Color(0xd946ef);
   const cyanIridescent = new THREE.Color(0x38bdf8);
+  const happyRose = new THREE.Color(0xf472b6);
+  const focusedIndigo = new THREE.Color(0x6366f1);
+  const empatheticLavender = new THREE.Color(0xc084fc);
+  const sentimentTargetColor = new THREE.Color(0xd946ef);
+  const sentimentCurrentColor = new THREE.Color(0xd946ef);
   const accentScratch = new THREE.Color(0xd946ef);
 
   let smoothedSpeak = 0;
@@ -801,7 +882,7 @@ function buildGlbAvatarHandle(gltf: GLTF, isSoftwareGl: boolean): EonAvatarHandl
   let currentManualYaw = 0;
   const smoothedLook = { x: 0, y: 0 };
   const blinkState = {
-    nextBlinkTime: 2.2,
+    nextBlinkTime: 3.1,
     blinkProgress: -1,
     isDoubleBlink: false,
   };
@@ -888,26 +969,28 @@ function buildGlbAvatarHandle(gltf: GLTF, isSoftwareGl: boolean): EonAvatarHandl
       : 0;
     const mouthValue = smoothedAudio * syllableWave;
 
-    // --- B. NATURAL RANDOM EYE BLINKING (160ms, 2.4-5.8s, 22% double-blink) ---
+    // --- B. NATURAL PROCEDURAL EYE BLINKING (150ms, 3.0-5.0s randomized interval, 18% double-blink) ---
     let blinkWeight = 0;
-    if (blinkState.blinkProgress < 0 && elapsed >= blinkState.nextBlinkTime) {
-      blinkState.blinkProgress = 0;
-      blinkState.isDoubleBlink = Math.random() < 0.22;
-    }
-    if (blinkState.blinkProgress >= 0) {
-      const blinkDuration = 0.16;
-      blinkState.blinkProgress += safeDt / blinkDuration;
-      if (blinkState.blinkProgress <= 1) {
-        blinkWeight = Math.sin(blinkState.blinkProgress * Math.PI);
-      } else if (blinkState.isDoubleBlink && blinkState.blinkProgress <= 2.3) {
-        const secondPhase = blinkState.blinkProgress - 1.3;
-        if (secondPhase > 0 && secondPhase <= 1) {
-          blinkWeight = Math.sin(secondPhase * Math.PI) * 0.92;
+    if (!reducedMotion) {
+      if (blinkState.blinkProgress < 0 && elapsed >= blinkState.nextBlinkTime) {
+        blinkState.blinkProgress = 0;
+        blinkState.isDoubleBlink = Math.random() < 0.18;
+      }
+      if (blinkState.blinkProgress >= 0) {
+        const blinkDuration = 0.15;
+        blinkState.blinkProgress += safeDt / blinkDuration;
+        if (blinkState.blinkProgress <= 1) {
+          blinkWeight = Math.sin(blinkState.blinkProgress * Math.PI);
+        } else if (blinkState.isDoubleBlink && blinkState.blinkProgress <= 2.3) {
+          const secondPhase = blinkState.blinkProgress - 1.3;
+          if (secondPhase > 0 && secondPhase <= 1) {
+            blinkWeight = Math.sin(secondPhase * Math.PI) * 0.92;
+          }
+        } else {
+          blinkState.blinkProgress = -1;
+          blinkState.isDoubleBlink = false;
+          blinkState.nextBlinkTime = elapsed + 3.0 + Math.random() * 2.0;
         }
-      } else {
-        blinkState.blinkProgress = -1;
-        blinkState.isDoubleBlink = false;
-        blinkState.nextBlinkTime = elapsed + 2.4 + Math.random() * 3.4;
       }
     }
 
@@ -1069,8 +1152,17 @@ function buildGlbAvatarHandle(gltf: GLTF, isSoftwareGl: boolean): EonAvatarHandl
       for (const idx of target.browIndices) {
         target.influences[idx] = THREE.MathUtils.clamp(expr.browLift, 0, 0.85);
       }
+      for (const idx of target.browFurrowIndices) {
+        target.influences[idx] = THREE.MathUtils.clamp(expr.browFurrow, 0, 0.75);
+      }
+      for (const idx of target.cheekSquintIndices) {
+        target.influences[idx] = THREE.MathUtils.clamp(expr.cheekSquint, 0, 0.7);
+      }
+      for (const idx of target.mouthFrownIndices) {
+        target.influences[idx] = THREE.MathUtils.clamp(expr.mouthFrown, 0, 0.55);
+      }
       for (const idx of target.smileIndices) {
-        target.influences[idx] = THREE.MathUtils.clamp(expr.smileSubtle, 0, 0.72);
+        target.influences[idx] = THREE.MathUtils.clamp(expr.smileSubtle, 0, 0.85);
       }
     }
 
@@ -1078,7 +1170,24 @@ function buildGlbAvatarHandle(gltf: GLTF, isSoftwareGl: boolean): EonAvatarHandl
       mouthSyncWasActive = false;
     }
 
-    // Pinkish-violet (#A855F7 -> #D946EF) audio-reactive Fresnel rim pulses & rear rim lights
+    // Drive GPU facial shader uniforms for sculpted busts (Web Audio frequency lip-sync, 3-5s blink, sentiment expressions)
+    const staticMouthOpen = syncMouthToVoice
+      ? THREE.MathUtils.clamp(Math.max(mouthValue, expr.jawOpen * 0.95), 0, 1)
+      : 0;
+    const staticMouthWide = syncMouthToVoice
+      ? THREE.MathUtils.clamp(Math.max(mouthValue * 0.45, expr.mouthWide * 0.85), 0, 1)
+      : 0;
+    shaderUniforms.uMouthOpen.value = staticMouthOpen;
+    shaderUniforms.uMouthWide.value = staticMouthWide;
+    shaderUniforms.uBlinkWeight.value = THREE.MathUtils.clamp(blinkWeight, 0, 1);
+    shaderUniforms.uSmileWeight.value = THREE.MathUtils.clamp(expr.smileSubtle, 0, 0.9);
+    shaderUniforms.uBrowLift.value = THREE.MathUtils.clamp(
+      expr.browLift - expr.browFurrow * 0.65,
+      -0.45,
+      0.85
+    );
+
+    // Sentiment-tinted pinkish-violet (#A855F7 -> #D946EF) audio-reactive Fresnel rim pulses & rear rim lights
     const micVoiceEnergy = Math.min(1, spectrum.mic * 1.45 + spectrum.micMid * 0.55);
     const agentVoiceEnergy = Math.min(
       1,
@@ -1089,13 +1198,28 @@ function buildGlbAvatarHandle(gltf: GLTF, isSoftwareGl: boolean): EonAvatarHandl
       agentVoiceEnergy * 0.95 + syllablePulse * 0.55 + micVoiceEnergy * 0.78
     );
 
+    if (expr.sentiment === 'happy' || expr.sentiment === 'excited') {
+      sentimentTargetColor.copy(happyRose);
+    } else if (expr.sentiment === 'curious') {
+      sentimentTargetColor.copy(cyanIridescent);
+    } else if (expr.sentiment === 'focused') {
+      sentimentTargetColor.copy(focusedIndigo);
+    } else if (expr.sentiment === 'empathetic') {
+      sentimentTargetColor.copy(empatheticLavender);
+    } else {
+      sentimentTargetColor.copy(magentaDefault);
+    }
+    sentimentCurrentColor.lerp(sentimentTargetColor, 1 - Math.exp(-3.5 * safeDt));
+
     accentScratch.set(accentHex || '#D946EF');
     shaderUniforms.uRimVioletColor.value
       .copy(violetDefault)
+      .lerp(sentimentCurrentColor, 0.28)
       .lerp(cyanIridescent, micVoiceEnergy * 0.22 * (1 - agentVoiceEnergy));
     shaderUniforms.uRimMagentaColor.value
       .copy(magentaDefault)
-      .lerp(accentScratch, 0.18 + agentVoiceEnergy * 0.14);
+      .lerp(sentimentCurrentColor, 0.38)
+      .lerp(accentScratch, 0.16 + agentVoiceEnergy * 0.14);
     shaderUniforms.uRimStrength.value =
       (0.32 +
         expr.rimIntensity * 0.36 +

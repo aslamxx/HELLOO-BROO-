@@ -5,16 +5,20 @@ import {
   ChevronRight,
   Compass,
   MessageSquare,
+  PictureInPicture2,
 } from 'lucide-react';
 
-export type ServiceSubView = 'overview' | 'chat' | 'search' | 'memory';
+export type ServiceSubView = 'overview' | 'context' | 'chat' | 'search' | 'memory';
 
 interface ServicesHubProps {
   activeView: ServiceSubView;
   onSelectView: (view: ServiceSubView) => void;
   messageCount: number;
   memoryCount: number;
+  captureCount: number;
   incognitoMode: boolean;
+  onLaunchFloatingContext: () => void;
+  contextSlot: React.ReactNode;
   chatSlot: React.ReactNode;
   searchSlot: React.ReactNode;
   memorySlot: React.ReactNode;
@@ -25,18 +29,23 @@ export const ServicesHub: React.FC<ServicesHubProps> = ({
   onSelectView,
   messageCount,
   memoryCount,
+  captureCount,
   incognitoMode,
+  onLaunchFloatingContext,
+  contextSlot,
   chatSlot,
   searchSlot,
   memorySlot,
 }) => {
   if (activeView !== 'overview') {
     const title =
-      activeView === 'chat'
-        ? 'AI Chat & Pulse Format'
-        : activeView === 'search'
-          ? 'Web & Places Search'
-          : 'Living Memory';
+      activeView === 'context'
+        ? 'Floating Context Engine'
+        : activeView === 'chat'
+          ? 'AI Chat & Pulse Format'
+          : activeView === 'search'
+            ? 'Web & Places Search'
+            : 'Living Memory';
 
     return (
       <div className="h-full w-full flex flex-col bg-[#08080A]/86 backdrop-blur-md">
@@ -53,11 +62,13 @@ export const ServicesHub: React.FC<ServicesHubProps> = ({
           <div className="w-20 shrink-0" aria-hidden="true" />
         </div>
         <div className="flex-1 min-h-0 overflow-hidden">
-          {activeView === 'chat'
-            ? chatSlot
-            : activeView === 'search'
-              ? searchSlot
-              : memorySlot}
+          {activeView === 'context'
+            ? contextSlot
+            : activeView === 'chat'
+              ? chatSlot
+              : activeView === 'search'
+                ? searchSlot
+                : memorySlot}
         </div>
       </div>
     );
@@ -68,17 +79,51 @@ export const ServicesHub: React.FC<ServicesHubProps> = ({
       <div className="tab-scroll-container px-5 sm:px-8 pt-8 pb-16">
         <div className="mx-auto max-w-3xl space-y-8">
           {/* Calm Header */}
-          <header className="tab-scroll-item space-y-1.5">
-            <h2 className="font-display text-2xl font-light tracking-[-0.02em] text-[#F4F4F6]">
-              Services
-            </h2>
-            <p className="text-[13px] text-[#71717A]">
-              Focused AI tools for writing, live discovery, and living memory.
-            </p>
+          <header className="tab-scroll-item flex flex-wrap items-end justify-between gap-4">
+            <div className="space-y-1.5">
+              <h2 className="font-display text-2xl font-light tracking-[-0.02em] text-[#F4F4F6]">
+                Services
+              </h2>
+              <p className="text-[13px] text-[#71717A]">
+                Focused AI tools for screen capture automation, writing, live discovery, and living
+                memory.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onLaunchFloatingContext}
+              className="h-9 px-3.5 rounded-xl bg-[#A855F7]/20 hover:bg-[#A855F7]/30 border border-[#A855F7]/40 text-xs font-medium text-[#F4F4F6] inline-flex items-center gap-2 transition-colors touch-manipulation"
+            >
+              <PictureInPicture2 className="w-3.5 h-3.5 text-[#C084FC]" />
+              <span>Float Context (Alt+Space)</span>
+            </button>
           </header>
 
-          {/* 3 Scannable Quick AI Tool Cards */}
+          {/* 4 Scannable Quick AI Tool Cards */}
           <div className="space-y-4">
+            {/* 0. Always-on-Top Floating Context Engine */}
+            <button
+              type="button"
+              onClick={() => onSelectView('context')}
+              className="tab-scroll-item w-full text-left obsidian-card rounded-2xl p-5 sm:p-6 hover:border-[#A855F7]/40 transition-colors flex items-center justify-between gap-4 group touch-manipulation"
+            >
+              <div className="space-y-1.5 min-w-0">
+                <div className="flex items-center gap-2.5">
+                  <PictureInPicture2 className="w-4 h-4 text-[#A855F7] shrink-0" />
+                  <h3 className="text-[15px] font-medium text-[#F4F4F6]">
+                    Floating Context Engine &amp; Automations
+                  </h3>
+                </div>
+                <p className="text-xs text-[#71717A]">
+                  Always-on-top Vision screen snap, n8n/Make webhooks, Sheets &amp; WhatsApp
+                  reminders across Windows, macOS, Android &amp; iOS —{' '}
+                  <span className="font-mono tabular-nums text-[#A1A1AA]">{captureCount}</span>{' '}
+                  saved captures.
+                </p>
+              </div>
+              <ChevronRight className="w-4 h-4 text-[#71717A] group-hover:text-[#F4F4F6] group-hover:translate-x-0.5 transition-all shrink-0" />
+            </button>
+
             {/* 1. AI Chat & Pulse Format */}
             <button
               type="button"
@@ -148,3 +193,4 @@ export const ServicesHub: React.FC<ServicesHubProps> = ({
     </div>
   );
 };
+

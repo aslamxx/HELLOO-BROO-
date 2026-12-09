@@ -15,15 +15,24 @@ export default defineConfig(() => {
         includeAssets: ['favicon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
         manifest: {
           id: '/',
-          name: 'EON — Spatial AI OS',
-          short_name: 'EON',
-          description: 'Interactive 3D holographic AI companion, voice studio, Smart Room hub, and Google Workspace command OS.',
-          theme_color: '#060609',
-          background_color: '#060609',
+          name: 'AEON — Always-on-Top Spatial AI',
+          short_name: 'AEON',
+          description: 'Cross-platform AI companion with Always-on-Top Vision Context Engine, voice studio, and Google Workspace automation.',
+          theme_color: '#08080A',
+          background_color: '#08080A',
           display: 'standalone',
           orientation: 'portrait-primary',
           start_url: '/',
           scope: '/',
+          share_target: {
+            action: '/?context_share=1',
+            method: 'GET',
+            params: {
+              title: 'share_title',
+              text: 'share_text',
+              url: 'share_url',
+            },
+          },
           icons: [
             {
               src: 'favicon.svg',
@@ -57,7 +66,8 @@ export default defineConfig(() => {
           navigateFallbackDenylist: [/^\/api\//, /^\/ws\//],
         },
         devOptions: {
-          enabled: false,
+          enabled: true,
+          type: 'module',
         },
       }),
       // Copies src/assets into dist/ so root-relative URLs like

@@ -4,6 +4,7 @@ import {
   Box,
   Database,
   Ear,
+  Gauge,
   Link2,
   Mic,
   RotateCcw,
@@ -58,6 +59,8 @@ const TONE_OPTIONS: Array<{ id: ConversationToneMode; label: string }> = [
   { id: 'genz', label: 'Casual' },
   { id: 'serious', label: 'Focused' },
 ];
+
+const PLAYBACK_SPEED_PRESETS: number[] = [0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   open,
@@ -218,6 +221,50 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       }`}
                     >
                       {preset.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="space-y-2.5 rounded-xl border border-white/[0.08] bg-[#0B0C0E] p-3.5">
+              <div className="flex items-center justify-between gap-2 text-xs text-[#A1A1AA]">
+                <span className="flex items-center gap-1.5 font-medium text-[#F4F4F6]">
+                  <Gauge className="h-3.5 w-3.5 text-[#A855F7]" />
+                  Playback Speed
+                </span>
+                <span className="font-mono text-[#C084FC] tabular-nums">
+                  {(settings.voicePlaybackSpeed ?? 1.0).toFixed(2)}x
+                </span>
+              </div>
+              <input
+                type="range"
+                aria-label="Voice playback speed"
+                min={0.75}
+                max={2.0}
+                step={0.05}
+                value={settings.voicePlaybackSpeed ?? 1.0}
+                onChange={(e) =>
+                  onUpdateSettings({ voicePlaybackSpeed: parseFloat(e.target.value) })
+                }
+                className="cyber-slider w-full"
+              />
+              <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5 pt-0.5">
+                {PLAYBACK_SPEED_PRESETS.map((speed) => {
+                  const selected =
+                    Math.abs((settings.voicePlaybackSpeed ?? 1.0) - speed) < 0.015;
+                  return (
+                    <button
+                      key={speed}
+                      type="button"
+                      onClick={() => onUpdateSettings({ voicePlaybackSpeed: speed })}
+                      className={`h-7 rounded-lg border font-mono text-[11px] tabular-nums transition-colors ${
+                        selected
+                          ? 'border-[#A855F7]/65 bg-[#A855F7]/20 text-[#F4F4F6]'
+                          : 'border-white/[0.08] bg-white/[0.02] text-[#A1A1AA] hover:text-[#F4F4F6]'
+                      }`}
+                    >
+                      {speed}x
                     </button>
                   );
                 })}

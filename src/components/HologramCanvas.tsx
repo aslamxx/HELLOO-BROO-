@@ -6,6 +6,7 @@ import type {
   AudioSpectrumFrame,
   AvatarBehaviorState,
   AvatarMorphSyncInfo,
+  AvatarSentiment,
   CameraLodTier,
   CameraPreset,
   EonSettings,
@@ -70,6 +71,7 @@ interface HologramCanvasProps {
   smartRoom: SmartRoomState;
   audioSpectrumRef: React.MutableRefObject<AudioSpectrumFrame>;
   avatarStateRef: React.MutableRefObject<AvatarBehaviorState>;
+  avatarSentimentRef?: React.MutableRefObject<AvatarSentiment>;
   avatarScreenPosRef?: React.MutableRefObject<AvatarScreenAnchor>;
   activeStudioIndex?: number;
   incomingRipple: ParticleRipple | null;
@@ -135,6 +137,7 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
   smartRoom,
   audioSpectrumRef,
   avatarStateRef,
+  avatarSentimentRef,
   avatarScreenPosRef,
   activeStudioIndex = 0,
   incomingRipple,
@@ -169,6 +172,7 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
   const settingsRef = useRef(settings);
   const customAvatarAssetRef = useRef(customAvatarAsset);
   const activeStudioIndexRef = useRef(activeStudioIndex);
+  const avatarSentimentPropRef = useRef(avatarSentimentRef);
   const avatarScreenRef = useRef(avatarScreenPosRef);
   const introActiveInitialRef = useRef(introActive);
   const onSelectNodeRef = useRef(onSelectNode);
@@ -187,6 +191,7 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
   settingsRef.current = settings;
   customAvatarAssetRef.current = customAvatarAsset;
   activeStudioIndexRef.current = activeStudioIndex;
+  avatarSentimentPropRef.current = avatarSentimentRef;
   avatarScreenRef.current = avatarScreenPosRef;
   onSelectNodeRef.current = onSelectNode;
   onSpawnRippleRef.current = onSpawnRipple;
@@ -307,7 +312,7 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
     introCtrlRef.current?.start(settingsRef.current.reducedMotion);
   }, [replayIntroNonce]);
 
-  // Load EON 3D avatar (uploaded asset or granado_espada_meriel_3d_model_extract in /public/models/)
+  // Load AEON 3D avatar (uploaded asset or aeon-bust-textured.glb / aeon-avatar.glb in /public/models/)
   const sceneReadyVersionRef = useRef(0);
   const avatarAbortRef = useRef<AbortController | null>(null);
   const loadActiveAvatarRef = useRef<((assetOverride: CustomAvatarAsset | null) => Promise<void>) | null>(null);
@@ -553,7 +558,7 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
         }
       }
 
-      // 2. Primary default model: granado_espada_meriel_3d_model_extract in /public/models/ (zero-404 discovery)
+      // 2. Primary default model: aeon-bust-textured.glb / aeon-avatar.glb in /public/models/ (zero-404 discovery)
       try {
         const loadedDefault = await loadDefaultGlbAvatar(isSoftwareGl, controller.signal);
         if (isStale()) {
@@ -571,7 +576,7 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
         onDefaultAvatarDetectedRef.current?.(null);
       }
 
-      // 3. Minimal holographic pedestal core standby when Meriel model file is not yet placed or uploaded
+      // 3. Minimal holographic pedestal core standby when default AEON avatar model is not placed or uploaded
       if (!avatarHandleRef.current || avatarHandleRef.current.isCustomGlb) {
         const standbyCore = createHoloCoreStandby(isSoftwareGl);
         mountAvatarHandle(standbyCore);
@@ -1219,7 +1224,7 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
       particleUniforms.uLimeWeight.value = curPreset.limeWeight;
       particleUniforms.uReducedMotion.value = curSettings.reducedMotion ? 1 : 0;
 
-      // 6. Drive EON Avatar expressions strictly from real audio & state
+      // 6. Drive AEON Avatar expressions strictly from real audio, state & sentiment
       const expr = voiceDriver.update(
         dt,
         elapsed,
@@ -1227,7 +1232,8 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
         spectrum,
         curSettings.fftSensitivity,
         curSettings.reducedMotion,
-        curSettings.syncMouthToVoice
+        curSettings.syncMouthToVoice,
+        avatarSentimentPropRef.current?.current ?? 'neutral'
       );
       const activeAccentHex = curRoom.bulbs.on ? curRoom.bulbs.colorHex : '#A855F7';
       const activeAvatar = avatarHandleRef.current;

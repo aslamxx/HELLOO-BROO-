@@ -6,21 +6,55 @@ import type { AvatarGazeInput, AvatarIntroReveal, EonAvatarHandle } from './avat
 const PLINTH_SURFACE_Y = 0.168;
 
 function createAuraGlowTexture(): THREE.CanvasTexture {
+  const size = 256;
   const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 256;
+  canvas.width = size;
+  canvas.height = size;
   const ctx = canvas.getContext('2d');
   if (ctx) {
-    const grad = ctx.createRadialGradient(128, 128, 6, 128, 128, 124);
-    grad.addColorStop(0.0, 'rgba(168, 85, 247, 0.44)');
-    grad.addColorStop(0.36, 'rgba(139, 92, 246, 0.24)');
-    grad.addColorStop(0.7, 'rgba(56, 189, 248, 0.08)');
-    grad.addColorStop(1.0, 'rgba(8, 8, 10, 0.0)');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, 256, 256);
+    const imgData = ctx.createImageData(size, size);
+    const data = imgData.data;
+    const half = size * 0.5;
+    const cutoff = 0.86;
+    for (let y = 0; y < size; y++) {
+      const dy = (y + 0.5 - half) / half;
+      for (let x = 0; x < size; x++) {
+        const dx = (x + 0.5 - half) / half;
+        const r = Math.hypot(dx, dy);
+        const idx = (y * size + x) * 4;
+        if (r >= cutoff) {
+          data[idx] = 0;
+          data[idx + 1] = 0;
+          data[idx + 2] = 0;
+          data[idx + 3] = 0;
+        } else {
+          const u = r / cutoff;
+          const gauss = Math.exp(-u * u * 3.8);
+          const windowC2 = (1 - u * u) * (1 - u * u);
+          const alpha = Math.max(0, Math.min(1, gauss * windowC2 * 0.48));
+          // Blend smoothly from amethyst (#A855F7) at core to soft cyan (#38BDF8) at rim
+          const mixCyan = Math.min(1, u * 1.15);
+          const cr = 168 * (1 - mixCyan) + 56 * mixCyan;
+          const cg = 85 * (1 - mixCyan) + 189 * mixCyan;
+          const cb = 247 * (1 - mixCyan) + 248 * mixCyan;
+          const rgbFade = alpha <= 0.002 ? 0 : Math.min(1, Math.pow(alpha / 0.48, 0.35));
+          data[idx] = Math.round(cr * rgbFade);
+          data[idx + 1] = Math.round(cg * rgbFade);
+          data[idx + 2] = Math.round(cb * rgbFade);
+          data[idx + 3] = alpha <= 0.002 ? 0 : Math.round(alpha * 255);
+        }
+      }
+    }
+    ctx.putImageData(imgData, 0, 0);
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.premultiplyAlpha = false;
+  tex.needsUpdate = true;
   return tex;
 }
 
@@ -396,8 +430,11 @@ export function createHoloCoreStandby(isSoftwareGl: boolean): EonAvatarHandle {
     map: auraTex,
     transparent: true,
     opacity: 0.26,
+    alphaTest: 0.004,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
+    toneMapped: false,
+    fog: false,
   });
   const auraSprite = new THREE.Sprite(auraMat);
   auraSprite.position.set(0, 2.55, -0.82);

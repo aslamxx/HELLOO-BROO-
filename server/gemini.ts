@@ -8,6 +8,7 @@ import type {
   AdaptiveAnalysisResult,
   AdaptivePreference,
   CalendarEventItem,
+  ContextExtractionResult,
   ConversationToneMode,
   EonVoiceName,
   GroundingMapPlace,
@@ -910,4 +911,211 @@ ABSOLUTE NON-NEGOTIABLE RULES:
 
   return buildWordPreservingDiff(cleanedInput, payload.formattedText, payload.summary);
 }
+
+const VALID_CONTEXT_CATEGORIES = new Set(['job', 'event', 'task', 'contact', 'link', 'note']);
+const VALID_CONTEXT_INTENTS = new Set([
+  'save_and_remind',
+  'save_only',
+  'remind_only',
+  'send_webhook',
+]);
+const VALID_SHEET_CATEGORIES = new Set(['Work', 'Personal', 'General', 'Daily']);
+const VALID_PRIORITIES = new Set(['Low', 'Medium', 'High']);
+
+function sanitizeExtractedHttpUrl(raw?: string): string {
+  if (!raw || typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString();
+    }
+  } catch {
+    // Ignore non-URL strings
+  }
+  return '';
+}
+
+export async function runContextVisionExtraction(input: {
+  command: string;
+  imageBase64?: string;
+  mimeType?: string;
+  windowTitle?: string;
+  activeUrl?: string;
+  currentIsoTime: string;
+  timezone: string;
+}): Promise<ContextExtractionResult> {
+  const ai = createGeminiClient();
+  const safeCommand = input.command.trim().slice(0, 1000) || 'Save what is on my screen and extract key details.';
+  const parts: Array<
+    | { inlineData: { mimeType: string; data: string } }
+    | { text: string }
+  > = [];
+
+  if (input.imageBase64 && input.mimeType) {
+    parts.push({
+      inlineData: {
+        mimeType: input.mimeType,
+        data: input.imageBase64,
+      },
+    });
+  }
+
+  const contextLines = [
+    `USER COMMAND: ${safeCommand}`,
+    `CURRENT TIMESTAMP: ${input.currentIsoTime}`,
+    `USER TIMEZONE: ${input.timezone}`,
+  ];
+  if (input.windowTitle?.trim()) {
+    contextLines.push(`ACTIVE WINDOW / APP TITLE: ${input.windowTitle.trim().slice(0, 240)}`);
+  }
+  if (input.activeUrl?.trim()) {
+    contextLines.push(`ACTIVE URL / SHARED LINK: ${input.activeUrl.trim().slice(0, 512)}`);
+  }
+  parts.push({ text: contextLines.join('\n') });
+
+  const response = await generateContentWithFallback(ai, {
+    model: 'gemini-4-hydrogen',
+    contents: { parts },
+    config: {
+      thinkingConfig: {
+        thinkingLevel: ThinkingLevel.LOW,
+      },
+      systemInstruction: `You are AEON's Cross-Platform Context Engine (Vision + OS Window Extractor).
+Inspect the attached screenshot (if provided) and any active window title, URL, and user command.
+Extract accurate, strictly grounded structured metadata directly visible on the screen or explicitly stated in the user command.
+
+CRITICAL RULES:
+- NEVER invent URLs, salaries, dates, phone numbers, or emails that are not visibly present in the screenshot or user command. Leave "url" as "" if no valid http/https URL is visible.
+- For jobs (LinkedIn, Indeed, Glassdoor, Greenhouse, Lever, native desktop apps, mobile screenshots), set category = "job", title = exact job role, organization = exact company name, and put location/compensation/deadline/apply info in keyDetails.
+- Resolve relative reminder phrases ("tomorrow", "tomorrow at 10am", "in 2 hours", "next Monday") accurately relative to CURRENT TIMESTAMP and USER TIMEZONE into a valid ISO-8601 string in reminderIso (if no specific time is given for "tomorrow", default to 09:00 local time). If no reminder was requested, set reminderIso = "" and reminderLabel = "".
+- Create a clean, concise whatsappMessage ready to send as a reminder including the extracted title, organization, reminder time, and URL (if present).
+- Return strictly valid JSON matching the schema.`,
+      responseMimeType: 'application/json',
+      responseSchema: {
+        type: Type.OBJECT,
+        properties: {
+          category: {
+            type: Type.STRING,
+            description: 'One of: job, event, task, contact, link, note',
+          },
+          title: {
+            type: Type.STRING,
+            description: 'Concise primary title (e.g., job title, event name, task summary).',
+          },
+          organization: {
+            type: Type.STRING,
+            description: 'Company, app, sender, or source name if visible; empty string otherwise.',
+          },
+          url: {
+            type: Type.STRING,
+            description: 'Exact visible http/https URL if present; otherwise empty string.',
+          },
+          summary: {
+            type: Type.STRING,
+            description: 'Crisp 1-2 sentence summary of the screen context.',
+          },
+          reminderIso: {
+            type: Type.STRING,
+            description: 'Resolved ISO-8601 reminder timestamp if requested; otherwise empty string.',
+          },
+          reminderLabel: {
+            type: Type.STRING,
+            description: 'Human-readable reminder timing (e.g., "Tomorrow · 9:00 AM"); empty if none.',
+          },
+          actionIntent: {
+            type: Type.STRING,
+            description: 'One of: save_and_remind, save_only, remind_only, send_webhook',
+          },
+          keyDetails: {
+            type: Type.ARRAY,
+            items: { type: Type.STRING },
+            description: 'Up to 6 concise extracted facts (salary, location, deadline, notes).',
+          },
+          whatsappMessage: {
+            type: Type.STRING,
+            description: 'Ready-to-send concise WhatsApp reminder text.',
+          },
+          suggestedSheetCategory: {
+            type: Type.STRING,
+            description: 'One of: Work, Personal, General, Daily',
+          },
+          suggestedPriority: {
+            type: Type.STRING,
+            description: 'One of: Low, Medium, High',
+          },
+        },
+        required: [
+          'category',
+          'title',
+          'organization',
+          'url',
+          'summary',
+          'reminderIso',
+          'reminderLabel',
+          'actionIntent',
+          'keyDetails',
+          'whatsappMessage',
+          'suggestedSheetCategory',
+          'suggestedPriority',
+        ],
+      },
+    },
+  });
+
+  const parsed = JSON.parse((response.text ?? '{}').trim()) as Partial<ContextExtractionResult>;
+  const category = VALID_CONTEXT_CATEGORIES.has(String(parsed.category))
+    ? (parsed.category as ContextExtractionResult['category'])
+    : 'note';
+  const actionIntent = VALID_CONTEXT_INTENTS.has(String(parsed.actionIntent))
+    ? (parsed.actionIntent as ContextExtractionResult['actionIntent'])
+    : 'save_and_remind';
+  const suggestedSheetCategory = VALID_SHEET_CATEGORIES.has(String(parsed.suggestedSheetCategory))
+    ? (parsed.suggestedSheetCategory as ContextExtractionResult['suggestedSheetCategory'])
+    : category === 'job'
+      ? 'Work'
+      : 'General';
+  const suggestedPriority = VALID_PRIORITIES.has(String(parsed.suggestedPriority))
+    ? (parsed.suggestedPriority as ContextExtractionResult['suggestedPriority'])
+    : 'Medium';
+
+  const safeUrl =
+    sanitizeExtractedHttpUrl(parsed.url) || sanitizeExtractedHttpUrl(input.activeUrl);
+  const title = String(parsed.title || 'Captured Screen Context').trim().slice(0, 160);
+  const organization = String(parsed.organization || '').trim().slice(0, 120);
+  const summary = String(parsed.summary || safeCommand).trim().slice(0, 500);
+  const reminderIso =
+    typeof parsed.reminderIso === 'string' && !Number.isNaN(Date.parse(parsed.reminderIso))
+      ? new Date(parsed.reminderIso).toISOString()
+      : '';
+  const reminderLabel = String(parsed.reminderLabel || '').trim().slice(0, 80);
+  const keyDetails = Array.isArray(parsed.keyDetails)
+    ? parsed.keyDetails
+        .map((d) => String(d || '').trim().slice(0, 160))
+        .filter(Boolean)
+        .slice(0, 6)
+    : [];
+  const whatsappMessage =
+    String(parsed.whatsappMessage || '').trim().slice(0, 600) ||
+    `AEON Reminder: ${title}${organization ? ` (${organization})` : ''}${
+      reminderLabel ? ` — ${reminderLabel}` : ''
+    }${safeUrl ? ` ${safeUrl}` : ''}`;
+
+  return {
+    category,
+    title,
+    organization,
+    url: safeUrl,
+    summary,
+    reminderIso,
+    reminderLabel,
+    actionIntent,
+    keyDetails,
+    whatsappMessage,
+    suggestedSheetCategory,
+    suggestedPriority,
+  };
+}
+
 

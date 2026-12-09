@@ -21,6 +21,14 @@ export type AvatarBehaviorState =
   | 'speaking'
   | 'high_energy';
 
+export type AvatarSentiment =
+  | 'neutral'
+  | 'happy'
+  | 'curious'
+  | 'focused'
+  | 'empathetic'
+  | 'excited';
+
 export type ChatMode = 'companion' | 'fast' | 'think' | 'pulse_format';
 
 export type EonVoiceName = 'Kore' | 'Zephyr' | 'Puck' | 'Charon' | 'Fenrir';
@@ -111,6 +119,7 @@ export type WelcomeGreetingStyle =
 export interface EonSettings {
   voiceName: EonVoiceName;
   voiceVolume: number;
+  voicePlaybackSpeed: number;
   micDeviceId: string;
   alwaysOnHearing: boolean;
   conversationTone: ConversationToneMode;
@@ -466,3 +475,55 @@ export interface AdminUserDirectoryItem {
   createdAt: string;
   updatedAt: string;
 }
+
+export type ContextCaptureCategory =
+  | 'job'
+  | 'event'
+  | 'task'
+  | 'contact'
+  | 'link'
+  | 'note';
+
+export type ContextActionIntent =
+  | 'save_and_remind'
+  | 'save_only'
+  | 'remind_only'
+  | 'send_webhook';
+
+export interface ContextExtractionResult {
+  category: ContextCaptureCategory;
+  title: string;
+  organization: string;
+  url: string;
+  summary: string;
+  reminderIso: string;
+  reminderLabel: string;
+  actionIntent: ContextActionIntent;
+  keyDetails: string[];
+  whatsappMessage: string;
+  suggestedSheetCategory: 'Work' | 'Personal' | 'General' | 'Daily';
+  suggestedPriority: 'Low' | 'Medium' | 'High';
+}
+
+export interface ContextWebhookConfig {
+  webhookUrl: string;
+  providerLabel: 'n8n' | 'make' | 'custom';
+  authHeaderName: 'authorization' | 'x-api-key' | 'x-webhook-secret';
+  authToken: string;
+  autoSendOnExtract: boolean;
+  whatsappPhone: string;
+}
+
+export interface SavedContextCapture {
+  id: string;
+  command: string;
+  platform: 'windows' | 'macos' | 'android' | 'ios' | 'web';
+  captureSource: 'electron' | 'screen' | 'upload' | 'paste' | 'share' | 'text';
+  windowTitle?: string;
+  thumbnailDataUrl?: string;
+  extracted: ContextExtractionResult;
+  webhookStatus?: 'idle' | 'sent' | 'failed';
+  webhookMessage?: string;
+  createdAt: string;
+}
+

@@ -438,26 +438,31 @@ export class CosmicEventDirector {
           const dx = (x + 0.5 - half) / half;
           const r = Math.hypot(dx, dy);
           const idx = (y * 64 + x) * 4;
-          img.data[idx] = 255;
-          img.data[idx + 1] = 255;
-          img.data[idx + 2] = 255;
           if (r >= cutoff) {
+            img.data[idx] = 0;
+            img.data[idx + 1] = 0;
+            img.data[idx + 2] = 0;
             img.data[idx + 3] = 0;
           } else {
             const u = r / cutoff;
-            const a = Math.exp(-u * u * 4.5) * (1 - u * u) * (1 - u * u);
-            img.data[idx + 3] = Math.round(Math.max(0, Math.min(1, a)) * 255);
+            const a = Math.max(0, Math.min(1, Math.exp(-u * u * 4.5) * (1 - u * u) * (1 - u * u)));
+            const rgb = a <= 0.003 ? 0 : Math.round(Math.min(1, Math.pow(a, 0.35)) * 255);
+            img.data[idx] = rgb;
+            img.data[idx + 1] = rgb;
+            img.data[idx + 2] = rgb;
+            img.data[idx + 3] = a <= 0.003 ? 0 : Math.round(a * 255);
           }
         }
       }
       burstCtx.putImageData(img, 0, 0);
     }
     const burstSpriteTex = new THREE.CanvasTexture(burstSpriteCanvas);
-    burstSpriteTex.colorSpace = THREE.SRGBColorSpace;
+    burstSpriteTex.colorSpace = THREE.NoColorSpace;
     burstSpriteTex.wrapS = THREE.ClampToEdgeWrapping;
     burstSpriteTex.wrapT = THREE.ClampToEdgeWrapping;
     burstSpriteTex.minFilter = THREE.LinearMipmapLinearFilter;
     burstSpriteTex.magFilter = THREE.LinearFilter;
+    burstSpriteTex.premultiplyAlpha = false;
     burstSpriteTex.needsUpdate = true;
     this.disposables.push(burstSpriteTex);
 
@@ -484,7 +489,7 @@ export class CosmicEventDirector {
         color: new THREE.Color(b === 0 ? 0x67e8f9 : 0xe040a0),
         transparent: true,
         opacity: 0,
-        alphaTest: 0,
+        alphaTest: 0.004,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
         depthTest: true,
