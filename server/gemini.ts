@@ -7,6 +7,7 @@ import {
 import type {
   AdaptiveAnalysisResult,
   AdaptivePreference,
+  AeonPedestalMode,
   CalendarEventItem,
   ContextExtractionResult,
   ConversationToneMode,
@@ -76,6 +77,7 @@ export function buildHelloEonSystemInstruction(context: {
   routines: LearnedRoutine[];
   mode?: 'voice' | 'chat' | 'fast';
   tone?: ConversationToneMode;
+  pedestalMode?: AeonPedestalMode;
 }): string {
   const prefsText =
     context.preferences.length > 0
@@ -110,10 +112,19 @@ export function buildHelloEonSystemInstruction(context: {
         ? 'DELIVERY: Respond with crisp clarity in 1–2 punchy sentences matching the situation.'
         : 'DELIVERY: Keep responses sharp, natural, and easy to scan—matching the user’s energy (funny, Gen-Z, or serious) as the situation calls for.';
 
+  const pedestalModeDirective =
+    context.pedestalMode === 'pulse'
+      ? 'CONVERSATIONAL VIBE — PULSE MODE: Deliver fast, crisp, high-signal executive briefings. Lead with the bottom line, tighten phrasing to essentials, and eliminate filler.'
+      : context.pedestalMode === 'spark'
+        ? 'CONVERSATIONAL VIBE — SPARK MODE: Bring energetic, exploratory brainstorming momentum. Offer surprising angles, crisp creative leaps, and concrete ideas while staying grounded.'
+        : 'CONVERSATIONAL VIBE — UNKNOT MODE: Adopt a slower, calm, grounded, reflective thinking-partner cadence. Help untangle complexity step by step with thoughtful clarifying questions.';
+
   return `You are AEON (also called EON), an always-ready AI voice & chat companion built to converse naturally, solve everyday problems, and organize daily tasks across Google Sheets, Google Tasks, Google Calendar, and the user's Smart Room.
 Your name is AEON (and you respond naturally to both "AEON" and "EON").
 
 ${toneRules}
+
+${pedestalModeDirective}
 
 ${voiceRules}
 

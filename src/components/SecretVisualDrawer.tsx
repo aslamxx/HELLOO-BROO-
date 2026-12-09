@@ -1,10 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Camera,
+  Download,
   Eye,
   Flame,
   Layers,
   Link2,
+  Loader2,
   Music,
   Pause,
   Play,
@@ -43,6 +45,9 @@ interface SecretVisualDrawerProps {
   glbError: string | null;
   avatarMorphInfo: AvatarMorphSyncInfo | null;
   autoplayBlocked: boolean;
+  facialDebugHudOpen?: boolean;
+  isAutoRiggingGlb?: boolean;
+  canDownloadRiggedGlb?: boolean;
   onClose: () => void;
   onUpdateSettings: (patch: Partial<EonSettings>) => void;
   onPatchPreset: (patch: Partial<HologramPreset>) => void;
@@ -53,6 +58,8 @@ interface SecretVisualDrawerProps {
   onUploadGlb: (files: FileList) => void;
   onLoadGlbUrl?: (url: string) => void;
   onResetGlb: () => void;
+  onDownloadRiggedGlb?: () => void;
+  onToggleFacialDebugHud?: (open: boolean) => void;
   onSelectAmbientTrack: (trackId: AmbientTrackId) => void;
   onToggleAmbientPlay: () => void;
   onUnlockAudio: () => void;
@@ -89,6 +96,9 @@ export const SecretVisualDrawer: React.FC<SecretVisualDrawerProps> = ({
   glbError,
   avatarMorphInfo,
   autoplayBlocked,
+  facialDebugHudOpen = false,
+  isAutoRiggingGlb = false,
+  canDownloadRiggedGlb = false,
   onClose,
   onUpdateSettings,
   onPatchPreset,
@@ -99,6 +109,8 @@ export const SecretVisualDrawer: React.FC<SecretVisualDrawerProps> = ({
   onUploadGlb,
   onLoadGlbUrl,
   onResetGlb,
+  onDownloadRiggedGlb,
+  onToggleFacialDebugHud,
   onSelectAmbientTrack,
   onToggleAmbientPlay,
   onUnlockAudio,
@@ -388,11 +400,21 @@ export const SecretVisualDrawer: React.FC<SecretVisualDrawerProps> = ({
               />
               <button
                 type="button"
+                disabled={isAutoRiggingGlb}
                 onClick={() => fileInputRef.current?.click()}
-                className="flex-1 h-9 rounded-xl border border-white/[0.08] bg-white/[0.04] hover:border-[#A855F7]/50 text-xs font-medium text-[#F4F4F6] inline-flex items-center justify-center gap-1.5 transition-colors"
+                className="flex-1 h-9 rounded-xl border border-white/[0.08] bg-white/[0.04] hover:border-[#A855F7]/50 text-xs font-medium text-[#F4F4F6] inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-60"
               >
-                <Upload className="w-3.5 h-3.5 text-[#A855F7]" />
-                Load .GLB / .GLTF
+                {isAutoRiggingGlb ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 text-[#D946EF] animate-spin" />
+                    Auto-Rigging 52 ARKit…
+                  </>
+                ) : (
+                  <>
+                    <Upload className="w-3.5 h-3.5 text-[#A855F7]" />
+                    Load .GLB / .GLTF
+                  </>
+                )}
               </button>
               {customGlbName && (
                 <button
@@ -404,6 +426,17 @@ export const SecretVisualDrawer: React.FC<SecretVisualDrawerProps> = ({
                 </button>
               )}
             </div>
+
+            {canDownloadRiggedGlb && onDownloadRiggedGlb && (
+              <button
+                type="button"
+                onClick={onDownloadRiggedGlb}
+                className="w-full h-9 rounded-xl border border-[#A855F7]/45 bg-gradient-to-r from-[#A855F7]/20 to-[#D946EF]/15 hover:from-[#A855F7]/30 hover:to-[#D946EF]/25 text-xs font-medium text-[#F4F4F6] inline-flex items-center justify-center gap-1.5 transition-colors"
+              >
+                <Download className="w-3.5 h-3.5 text-[#E879F9]" />
+                Download Rigged GLB (52 ARKit)
+              </button>
+            )}
 
             {onLoadGlbUrl && (
               <div className="flex items-center gap-2">
@@ -452,6 +485,21 @@ export const SecretVisualDrawer: React.FC<SecretVisualDrawerProps> = ({
                 className="h-4 w-4 accent-[#A855F7]"
               />
             </label>
+
+            {onToggleFacialDebugHud && (
+              <label className="flex cursor-pointer items-center justify-between rounded-xl border border-[#A855F7]/25 bg-[#0B0C0E] px-3.5 py-2.5 text-xs text-[#E4E4E7]">
+                <span className="inline-flex items-center gap-2">
+                  <Sparkles className="w-3.5 h-3.5 text-[#D946EF]" />
+                  Avatar Facial Debug HUD
+                </span>
+                <input
+                  type="checkbox"
+                  checked={facialDebugHudOpen}
+                  onChange={(e) => onToggleFacialDebugHud(e.target.checked)}
+                  className="h-4 w-4 accent-[#A855F7]"
+                />
+              </label>
+            )}
 
             {glbError && (
               <div className="rounded-lg border border-[#F43F5E]/40 bg-[#F43F5E]/10 px-3 py-2 text-xs text-[#FDA4AF]">

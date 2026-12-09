@@ -3,8 +3,10 @@ import { RotateCcw } from 'lucide-react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import type {
+  AeonPedestalMode,
   AudioSpectrumFrame,
   AvatarBehaviorState,
+  AvatarFacialTelemetry,
   AvatarMorphSyncInfo,
   AvatarSentiment,
   CameraLodTier,
@@ -19,7 +21,11 @@ import type {
   SpatialNode,
 } from '../types/eon';
 import { AvatarVoiceDriver } from '../engine/avatar/avatarVoiceDriver';
-import type { CustomAvatarAsset, EonAvatarHandle } from '../engine/avatar/avatarTypes';
+import type {
+  AvatarDebugControlsInput,
+  CustomAvatarAsset,
+  EonAvatarHandle,
+} from '../engine/avatar/avatarTypes';
 import {
   loadCustomGlbAvatar,
   loadDefaultGlbAvatar,
@@ -51,6 +57,11 @@ import {
   createEonParticleMaterial,
   MAX_GPU_RIPPLES,
 } from '../engine/shaders/particleShaders';
+import {
+  PEDESTAL_MODE_META,
+  useAssistantSession,
+} from '../context/AssistantSessionContext';
+import { aeonSoundEngine } from '../engine/audio/aeonSoundEngine';
 
 export interface HologramCameraActions {
   applyPreset: (preset: CameraPreset) => void;
@@ -72,6 +83,9 @@ interface HologramCanvasProps {
   avatarStateRef: React.MutableRefObject<AvatarBehaviorState>;
   avatarSentimentRef?: React.MutableRefObject<AvatarSentiment>;
   avatarScreenPosRef?: React.MutableRefObject<AvatarScreenAnchor>;
+  avatarDebugControlsRef?: React.MutableRefObject<AvatarDebugControlsInput>;
+  triggerBlinkNonce?: number;
+  facialDebugHudOpen?: boolean;
   activeStudioIndex?: number;
   incomingRipple: ParticleRipple | null;
   incomingPeerBeacon: PeerBeaconUpdate | null;
@@ -89,11 +103,13 @@ interface HologramCanvasProps {
   onGlbError?: (message: string) => void;
   onDefaultAvatarDetected?: (filename: string | null) => void;
   onAvatarMorphInfo?: (info: AvatarMorphSyncInfo) => void;
+  onFacialTelemetry?: (telemetry: AvatarFacialTelemetry) => void;
   onSpawnRipple: (coords: { x: number; y: number; z: number; colorHex: string }) => void;
   onLocalCursorMove?: (coords: { x: number; y: number; z: number }) => void;
   onIntroProgress?: (progress: number, phaseLabel: string) => void;
   onIntroGreetingCue?: () => void;
   onIntroComplete?: () => void;
+  onPedestalModeCycle?: (mode: AeonPedestalMode) => void;
 }
 
 function detectSoftwareWebGL(): boolean {
@@ -138,6 +154,9 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
   avatarStateRef,
   avatarSentimentRef,
   avatarScreenPosRef,
+  avatarDebugControlsRef,
+  triggerBlinkNonce = 0,
+  facialDebugHudOpen = false,
   activeStudioIndex = 0,
   incomingRipple,
   incomingPeerBeacon,
@@ -155,15 +174,27 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
   onGlbError,
   onDefaultAvatarDetected,
   onAvatarMorphInfo,
+  onFacialTelemetry,
   onSpawnRipple,
   onLocalCursorMove,
   onIntroProgress,
   onIntroGreetingCue,
   onIntroComplete,
+  onPedestalModeCycle,
 }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const [webglUnavailable, setWebglUnavailable] = useState(false);
   const [retryNonce, setRetryNonce] = useState(0);
+  const {
+    choreographyRef,
+    pedestalMode,
+    pedestalHovered,
+    cyclePedestalMode,
+    setPedestalHovered,
+  } = useAssistantSession();
+  const [pedestalFlashMode, setPedestalFlashMode] = useState<AeonPedestalMode | null>(null);
+  const pedestalFlashTimerRef = useRef<number | null>(null);
+  const pedestalLabelElRef = useRef<HTMLDivElement | null>(null);
 
   // Latest reactive props read inside the single rAF loop without recreating WebGLRenderer
   const presetRef = useRef(preset);
@@ -173,6 +204,8 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
   const activeStudioIndexRef = useRef(activeStudioIndex);
   const avatarSentimentPropRef = useRef(avatarSentimentRef);
   const avatarScreenRef = useRef(avatarScreenPosRef);
+  const avatarDebugControlsPropRef = useRef(avatarDebugControlsRef);
+  const facialDebugHudOpenRef = useRef(facialDebugHudOpen);
   const introActiveInitialRef = useRef(introActive);
   const onSelectNodeRef = useRef(onSelectNode);
   const onSpawnRippleRef = useRef(onSpawnRipple);
@@ -181,9 +214,13 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
   const onGlbErrorRef = useRef(onGlbError);
   const onDefaultAvatarDetectedRef = useRef(onDefaultAvatarDetected);
   const onAvatarMorphInfoRef = useRef(onAvatarMorphInfo);
+  const onFacialTelemetryRef = useRef(onFacialTelemetry);
   const onIntroProgressRef = useRef(onIntroProgress);
   const onIntroGreetingCueRef = useRef(onIntroGreetingCue);
   const onIntroCompleteRef = useRef(onIntroComplete);
+  const onPedestalModeCycleRef = useRef(onPedestalModeCycle);
+  const cyclePedestalModeRef = useRef(cyclePedestalMode);
+  const setPedestalHoveredRef = useRef(setPedestalHovered);
 
   presetRef.current = preset;
   smartRoomRef.current = smartRoom;
@@ -192,6 +229,8 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
   activeStudioIndexRef.current = activeStudioIndex;
   avatarSentimentPropRef.current = avatarSentimentRef;
   avatarScreenRef.current = avatarScreenPosRef;
+  avatarDebugControlsPropRef.current = avatarDebugControlsRef;
+  facialDebugHudOpenRef.current = facialDebugHudOpen;
   onSelectNodeRef.current = onSelectNode;
   onSpawnRippleRef.current = onSpawnRipple;
   onLocalCursorMoveRef.current = onLocalCursorMove;
@@ -199,9 +238,13 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
   onGlbErrorRef.current = onGlbError;
   onDefaultAvatarDetectedRef.current = onDefaultAvatarDetected;
   onAvatarMorphInfoRef.current = onAvatarMorphInfo;
+  onFacialTelemetryRef.current = onFacialTelemetry;
   onIntroProgressRef.current = onIntroProgress;
   onIntroGreetingCueRef.current = onIntroGreetingCue;
   onIntroCompleteRef.current = onIntroComplete;
+  onPedestalModeCycleRef.current = onPedestalModeCycle;
+  cyclePedestalModeRef.current = cyclePedestalMode;
+  setPedestalHoveredRef.current = setPedestalHovered;
   const visualModeRef = useRef(visualMode);
   visualModeRef.current = visualMode;
 
@@ -229,6 +272,13 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
     cosmosRef.current?.setSelectedNode(selectedNodeId);
     synapticNetRef.current?.setSelectedNode(selectedNodeId);
   }, [selectedNodeId]);
+
+  // Manual blink trigger from Avatar Facial Debug HUD
+  useEffect(() => {
+    if (triggerBlinkNonce > 0) {
+      avatarHandleRef.current?.triggerBlink?.();
+    }
+  }, [triggerBlinkNonce]);
 
   // Sync camera idleOrbit & lock settings
   useEffect(() => {
@@ -336,8 +386,8 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
     const height = Math.max(1, container.clientHeight || window.innerHeight);
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x08080a);
-    scene.fog = new THREE.FogExp2(0x08080a, 0.015);
+    scene.background = new THREE.Color(0x060609);
+    scene.fog = new THREE.FogExp2(0x060609, 0.015);
     sceneRef.current = scene;
 
     const camera = new THREE.PerspectiveCamera(46, width / Math.max(1, height), 0.05, 90);
@@ -835,6 +885,10 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
 
       updatePointerNdc(e.clientX, e.clientY);
       raycaster.setFromCamera(pointerNdc, camera);
+      // Clicking the emitter pedestal ring should allow a clean mode-cycle tap (or OrbitControls drag) without hijacking into avatar rotation
+      if (avatar.pedestalHitProxy && raycaster.intersectObject(avatar.pedestalHitProxy, false).length > 0) {
+        return;
+      }
       const avatarHits = raycaster.intersectObject(avatar.hitProxy, false);
       if (avatarHits.length > 0) {
         isDraggingAvatar = true;
@@ -882,9 +936,18 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
       updatePointerNdc(e.clientX, e.clientY);
       raycaster.setFromCamera(pointerNdc, camera);
 
-      // Affordance cursor when hovering AEON directly or interactive Cosmos nodes
+      // Affordance cursor when hovering clickable Pedestal Mode Ring, AEON body, or Cosmos nodes
       const avatar = avatarHandleRef.current;
-      if (avatar?.hitProxy && raycaster.intersectObject(avatar.hitProxy, false).length > 0) {
+      const hittingPedestal = Boolean(
+        avatar?.pedestalHitProxy &&
+          raycaster.intersectObject(avatar.pedestalHitProxy, false).length > 0
+      );
+      setPedestalHoveredRef.current(hittingPedestal);
+
+      if (hittingPedestal) {
+        cosmos.setHoveredNode(null);
+        renderer.domElement.style.cursor = 'pointer';
+      } else if (avatar?.hitProxy && raycaster.intersectObject(avatar.hitProxy, false).length > 0) {
         cosmos.setHoveredNode(null);
         renderer.domElement.style.cursor = 'grab';
       } else {
@@ -920,6 +983,32 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
       if (introCtrl.isActive() || touchGestureHandler.isMultiTouchActive()) return;
       const distMoved = Math.hypot(e.clientX - pointerDownX, e.clientY - pointerDownY);
       if (distMoved > 8) return; // User was rotating EON or orbiting/panning camera
+
+      updatePointerNdc(e.clientX, e.clientY);
+      raycaster.setFromCamera(pointerNdc, camera);
+
+      // Layer 0 priority: Clickable Pedestal Mode Ring -> cycles Pulse / Unknot / Spark
+      const avatar = avatarHandleRef.current;
+      if (
+        avatar?.pedestalHitProxy &&
+        raycaster.intersectObject(avatar.pedestalHitProxy, false).length > 0
+      ) {
+        const nextMode = cyclePedestalModeRef.current();
+        const meta = PEDESTAL_MODE_META[nextMode];
+        aeonSoundEngine.playMoodTick(nextMode);
+        pushRippleRef.current?.(0, 0.35, 0, meta.accentHex);
+        setPedestalFlashMode(nextMode);
+        if (pedestalFlashTimerRef.current !== null) {
+          window.clearTimeout(pedestalFlashTimerRef.current);
+        }
+        pedestalFlashTimerRef.current = window.setTimeout(() => {
+          pedestalFlashTimerRef.current = null;
+          setPedestalFlashMode(null);
+        }, 1500);
+        onPedestalModeCycleRef.current?.(nextMode);
+        return;
+      }
+
       if (wasDraggingAvatar) return; // Simple tap directly on EON keeps pose calm without spawning behind-her ripple
 
       updatePointerNdc(e.clientX, e.clientY);
@@ -1124,6 +1213,14 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
 
     const voiceDriver = new AvatarVoiceDriver();
     const bulbColor = new THREE.Color(0x22d3ee);
+    const lightColorViolet = new THREE.Color(0xa855f7);
+    const lightColorCyan = new THREE.Color(0x38bdf8);
+    const lightColorMagenta = new THREE.Color(0xd946ef);
+    const targetRimColorA = new THREE.Color(0xa855f7);
+    const targetRimColorB = new THREE.Color(0xd946ef);
+    const targetPedestalColor = new THREE.Color(0xa855f7);
+    let smoothSpeakingLift = 0;
+    let lastBargeInNonce = choreographyRef.current.bargeInNonce;
     // Pre-allocated zero-GC vectors for per-frame camera-velocity motion blur computation
     const prevCamPos = camera.position.clone();
     const prevCamDir = new THREE.Vector3();
@@ -1133,6 +1230,7 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
     const camDelta = new THREE.Vector3();
     const dirDelta = new THREE.Vector3();
     const avatarProjVec = new THREE.Vector3();
+    const pedestalProjVec = new THREE.Vector3();
     camera.getWorldDirection(prevCamDir);
     let smoothBlurVx = 0;
     let smoothBlurVy = 0;
@@ -1142,6 +1240,7 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
     let lastTime = performance.now();
     let elapsed = 0;
     let lastIntroUiReport = 0;
+    let lastTelemetryReport = 0;
 
     const tick = () => {
       if (disposed) return;
@@ -1161,6 +1260,15 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
       const curSettings = settingsRef.current;
       const spectrum = audioSpectrumRef.current;
       const avatarState = avatarStateRef.current;
+      const choreo = choreographyRef.current;
+      const debugCtrls = avatarDebugControlsPropRef.current?.current;
+      const eyeTrackingEnabled = debugCtrls?.eyeTrackingEnabled ?? true;
+
+      // Immediately relax mouth blendshapes when a barge-in interrupt occurs
+      if (choreo.bargeInNonce !== lastBargeInNonce) {
+        lastBargeInNonce = choreo.bargeInNonce;
+        voiceDriver.resetMouthWeights();
+      }
 
       // 0. Advance pre-warmed Awakening Intro spatial reveal (holds cleanly until avatar mesh + shaders are compiled)
       const introState = introCtrl.update(
@@ -1185,8 +1293,10 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
           onIntroProgressRef.current?.(1, 'Universe Ready');
           onIntroCompleteRef.current?.();
         }
-        // 1. Update Hybrid Camera with subtle mouse-tracking parallax & detect 3-tier LOD
-        const parallaxActive = gazeState.lastActiveMs > 0 && now - gazeState.lastActiveMs < 4000;
+        // 1. Update Hybrid Camera with relative 12% portrait dolly & subtle mouse-tracking parallax
+        cameraCtrl.setAssistantChoreographyState(choreo.state);
+        const parallaxActive =
+          eyeTrackingEnabled && gazeState.lastActiveMs > 0 && now - gazeState.lastActiveMs < 4000;
         cameraCtrl.setPointerParallax(gazeState.x, gazeState.y, parallaxActive);
         lodTier = cameraCtrl.update(dt, curSettings.reducedMotion);
       }
@@ -1235,7 +1345,7 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
       particleUniforms.uLimeWeight.value = curPreset.limeWeight;
       particleUniforms.uReducedMotion.value = curSettings.reducedMotion ? 1 : 0;
 
-      // 6. Drive AEON Avatar expressions strictly from real audio, state & sentiment
+      // 6. Drive AEON Avatar expressions strictly from real audio, state, sentiment & optional Debug HUD overrides
       const expr = voiceDriver.update(
         dt,
         elapsed,
@@ -1244,13 +1354,15 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
         curSettings.fftSensitivity,
         curSettings.reducedMotion,
         curSettings.syncMouthToVoice,
-        avatarSentimentPropRef.current?.current ?? 'neutral'
+        avatarSentimentPropRef.current?.current ?? 'neutral',
+        debugCtrls
       );
       const activeAccentHex = curRoom.bulbs.on ? curRoom.bulbs.colorHex : '#A855F7';
       const activeAvatar = avatarHandleRef.current;
       gazeScratch.x = gazeState.x;
       gazeScratch.y = gazeState.y;
-      gazeScratch.active = gazeState.lastActiveMs > 0 && now - gazeState.lastActiveMs < 3500;
+      gazeScratch.active =
+        eyeTrackingEnabled && gazeState.lastActiveMs > 0 && now - gazeState.lastActiveMs < 3500;
       activeAvatar?.update(
         dt,
         elapsed,
@@ -1262,8 +1374,24 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
         introState.reveal,
         camera.position,
         curSettings.syncMouthToVoice,
-        gazeScratch
+        gazeScratch,
+        choreo
       );
+
+      // Publish throttled (~10 Hz) ARKit facial telemetry only while the Debug HUD is open
+      if (
+        facialDebugHudOpenRef.current &&
+        activeAvatar?.getFacialTelemetry &&
+        now - lastTelemetryReport >= 100
+      ) {
+        lastTelemetryReport = now;
+        const snapshot = activeAvatar.getFacialTelemetry(expr.resolvedEmotion);
+        const customName = customAvatarAssetRef.current?.name;
+        if (customName) {
+          snapshot.filename = customName;
+        }
+        onFacialTelemetryRef.current?.(snapshot);
+      }
 
       // 7. Scroll/wheel & studio-index spatial parallax for holographic Earth horizon + Neural Cosmos update
       const curStudioIdx = activeStudioIndexRef.current;
@@ -1288,17 +1416,85 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
         spectrum,
         lodTier,
         curSettings.reducedMotion,
-        introState.cosmosOpacityMul
+        introState.cosmosOpacityMul,
+        choreo
       );
 
       // 8. Update Interactive Synaptic Nebula Network, Cinematic Backdrop, Cosmic Events, Visual Modes & Peer Beacons
       const audioEnergy = Math.max(spectrum.agent, spectrum.mic);
 
-      // Live audio-reactive cool violet (#A855F7) & cyan (#38BDF8) shoulder rim spotlights + pedestal uplight
-      const voiceRimLift = Math.min(1, spectrum.agent * 1.45 + spectrum.mic * 1.15);
-      rimSpotLight.intensity = 3.6 + voiceRimLift * 1.45 + spectrum.agentMid * 0.45;
-      cyanRimSpotLight.intensity = 2.8 + voiceRimLift * 1.15 + spectrum.agentTreble * 0.42;
-      pedestalUpLight.intensity = 1.15 + voiceRimLift * 0.6 + spectrum.micTreble * 0.25;
+      // 4-state + Pedestal Mode choreographed shoulder rim spotlights & pedestal uplight (heavily damped, never strobing)
+      const modePrimaryLight =
+        choreo.pedestalMode === 'pulse'
+          ? lightColorCyan
+          : choreo.pedestalMode === 'spark'
+            ? lightColorMagenta
+            : lightColorViolet;
+      const modeSecondaryLight =
+        choreo.pedestalMode === 'pulse'
+          ? lightColorViolet
+          : choreo.pedestalMode === 'spark'
+            ? lightColorViolet
+            : lightColorMagenta;
+
+      if (choreo.state === 'LISTENING') {
+        targetRimColorA.copy(lightColorViolet).lerp(modePrimaryLight, 0.28);
+        targetRimColorB.copy(lightColorCyan).lerp(modeSecondaryLight, 0.25);
+        targetPedestalColor.copy(lightColorCyan).lerp(modePrimaryLight, 0.28);
+      } else if (choreo.state === 'SPEAKING') {
+        targetRimColorA.copy(lightColorMagenta).lerp(modePrimaryLight, 0.28);
+        targetRimColorB.copy(lightColorViolet).lerp(modeSecondaryLight, 0.25);
+        targetPedestalColor.copy(lightColorMagenta).lerp(modePrimaryLight, 0.28);
+      } else {
+        targetRimColorA.copy(modePrimaryLight);
+        targetRimColorB.copy(modeSecondaryLight);
+        targetPedestalColor.copy(modePrimaryLight);
+      }
+
+      const colorDampLambda = 3.4;
+      rimSpotLight.color.r = THREE.MathUtils.damp(rimSpotLight.color.r, targetRimColorA.r, colorDampLambda, dt);
+      rimSpotLight.color.g = THREE.MathUtils.damp(rimSpotLight.color.g, targetRimColorA.g, colorDampLambda, dt);
+      rimSpotLight.color.b = THREE.MathUtils.damp(rimSpotLight.color.b, targetRimColorA.b, colorDampLambda, dt);
+      cyanRimSpotLight.color.r = THREE.MathUtils.damp(cyanRimSpotLight.color.r, targetRimColorB.r, colorDampLambda, dt);
+      cyanRimSpotLight.color.g = THREE.MathUtils.damp(cyanRimSpotLight.color.g, targetRimColorB.g, colorDampLambda, dt);
+      cyanRimSpotLight.color.b = THREE.MathUtils.damp(cyanRimSpotLight.color.b, targetRimColorB.b, colorDampLambda, dt);
+      pedestalUpLight.color.r = THREE.MathUtils.damp(pedestalUpLight.color.r, targetPedestalColor.r, colorDampLambda, dt);
+      pedestalUpLight.color.g = THREE.MathUtils.damp(pedestalUpLight.color.g, targetPedestalColor.g, colorDampLambda, dt);
+      pedestalUpLight.color.b = THREE.MathUtils.damp(pedestalUpLight.color.b, targetPedestalColor.b, colorDampLambda, dt);
+
+      const rawLift =
+        choreo.state === 'SPEAKING'
+          ? Math.min(0.85, spectrum.agent * 1.05 + spectrum.agentMid * 0.3)
+          : choreo.state === 'LISTENING'
+            ? Math.min(0.65, spectrum.mic * 0.9)
+            : 0.08 * (0.5 + 0.5 * Math.sin(elapsed * 1.15));
+      smoothSpeakingLift = THREE.MathUtils.damp(smoothSpeakingLift, rawLift, 3.2, dt);
+
+      const targetRimA = 3.55 + smoothSpeakingLift * 1.05;
+      const targetRimB =
+        choreo.state === 'LISTENING' ? 3.15 + smoothSpeakingLift * 0.9 : 2.75 + smoothSpeakingLift * 0.85;
+      const targetPedestalInt = 1.05 + smoothSpeakingLift * 0.55 + (choreo.pedestalHovered ? 0.25 : 0);
+
+      rimSpotLight.intensity = THREE.MathUtils.damp(rimSpotLight.intensity, targetRimA, 3.8, dt);
+      cyanRimSpotLight.intensity = THREE.MathUtils.damp(cyanRimSpotLight.intensity, targetRimB, 3.8, dt);
+      pedestalUpLight.intensity = THREE.MathUtils.damp(pedestalUpLight.intensity, targetPedestalInt, 3.8, dt);
+
+      // Project pedestal base to screen coordinates for the minimal hover label, 1.5s mode flash pill, and Memory Spark pulse target (zero React re-renders)
+      const pedEl = pedestalLabelElRef.current;
+      if (activeAvatar?.getPedestalWorldCenter) {
+        activeAvatar.getPedestalWorldCenter(pedestalProjVec);
+        pedestalProjVec.project(camera);
+        if (pedestalProjVec.z >= -1 && pedestalProjVec.z <= 1) {
+          const rect = renderer.domElement.getBoundingClientRect();
+          const px = (pedestalProjVec.x * 0.5 + 0.5) * rect.width;
+          const py = (-pedestalProjVec.y * 0.5 + 0.5) * rect.height;
+          choreo.pedestalScreenX = rect.left + px;
+          choreo.pedestalScreenY = rect.top + py;
+          if (pedEl) {
+            pedEl.style.transform = `translate3d(${px.toFixed(1)}px, ${(py + 10).toFixed(1)}px, 0) translate(-50%, -50%)`;
+          }
+        }
+      }
 
       // Project AEON's 3D torso/core anchor to screen coordinates (zero GC) for magnetic Mic drop ring
       const screenTargetRef = avatarScreenRef.current;
@@ -1371,6 +1567,11 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
 
     return () => {
       disposed = true;
+      if (pedestalFlashTimerRef.current !== null) {
+        window.clearTimeout(pedestalFlashTimerRef.current);
+        pedestalFlashTimerRef.current = null;
+      }
+      setPedestalHoveredRef.current(false);
       cancelAnimationFrame(rafId);
       window.clearTimeout(timerId);
       resizeObserver.disconnect();
@@ -1431,10 +1632,44 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
         container.removeChild(renderer.domElement);
       }
     };
-  }, [audioSpectrumRef, avatarStateRef, cameraActionRef, retryNonce]);
+  }, [audioSpectrumRef, avatarStateRef, cameraActionRef, choreographyRef, retryNonce]);
+
+  const displayMode = pedestalFlashMode ?? pedestalMode;
+  const displayModeMeta = PEDESTAL_MODE_META[displayMode];
+  const showPedestalPill = !introActive && (Boolean(pedestalFlashMode) || pedestalHovered);
 
   return (
     <div ref={mountRef} className="w-full h-full relative select-none touch-none">
+      {/* Minimal Pedestal Mode Ring Hover Label / 1.5s Mode Flash Pill */}
+      <div
+        ref={pedestalLabelElRef}
+        aria-live="polite"
+        className={`pointer-events-none absolute top-0 left-0 z-10 transition-opacity duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+          showPedestalPill ? 'opacity-100' : 'opacity-0'
+        }`}
+        style={{ transform: 'translate3d(50vw, 62vh, 0) translate(-50%, -50%)' }}
+      >
+        <div
+          className="inline-flex items-center gap-2 rounded-full bg-[#060609]/80 backdrop-blur-xl px-3 py-1 text-[11px] font-medium tracking-[0.02em] text-[#F4F4F6] whitespace-nowrap"
+          style={{
+            border: `1px solid ${displayModeMeta.accentHex}55`,
+            boxShadow: `0 0 20px ${displayModeMeta.accentHex}24`,
+          }}
+        >
+          <span
+            aria-hidden="true"
+            className="w-1.5 h-1.5 rounded-full shrink-0"
+            style={{ backgroundColor: displayModeMeta.accentHex }}
+          />
+          <span>Mode · {displayModeMeta.label}</span>
+          {pedestalHovered && !pedestalFlashMode && (
+            <span className="text-[10px] text-[#A1A1AA] pl-1 border-l border-white/[0.1]">
+              Click to cycle
+            </span>
+          )}
+        </div>
+      </div>
+
       {webglUnavailable && (
         <div className="absolute inset-0 z-10 flex flex-col items-center justify-center px-6 text-center bg-[radial-gradient(circle_at_50%_38%,rgba(168,85,247,0.22),rgba(6,6,9,0.96)_70%)]">
           <div className="max-w-sm rounded-2xl uai-panel-strong px-6 py-5 space-y-3">

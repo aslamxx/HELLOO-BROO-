@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { MotionConfig } from 'motion/react';
 import {
   ChevronDown,
@@ -9,17 +9,29 @@ import {
   PictureInPicture2,
   Settings,
   Sparkles,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
+import {
+  AssistantSessionProvider,
+  PEDESTAL_MODE_META,
+  useAssistantSession,
+} from './context/AssistantSessionContext';
+import { aeonSoundEngine } from './engine/audio/aeonSoundEngine';
 import {
   HologramCanvas,
   type AvatarScreenAnchor,
   type HologramCameraActions,
 } from './components/HologramCanvas';
-import type { CustomAvatarAsset } from './engine/avatar/avatarTypes';
+import type {
+  AvatarDebugControlsInput,
+  CustomAvatarAsset,
+} from './engine/avatar/avatarTypes';
 import { detectAvatarSentiment } from './engine/avatar/avatarVoiceDriver';
 import { isValidGlbAvatarUrl } from './engine/avatar/glbAvatarLoader';
 import { AdaptiveBrainPanel } from './components/AdaptiveBrainPanel';
+import { AvatarFacialDebugHud } from './components/AvatarFacialDebugHud';
 import { BottomControlDock } from './components/BottomControlDock';
 import { ChatDrawer } from './components/ChatDrawer';
 import { ChatOnlyOverlayWindow } from './components/ChatOnlyOverlayWindow';
@@ -36,6 +48,12 @@ import {
   extractActiveSentence,
   LiveSentenceCaptionCard,
 } from './components/LiveSentenceCaptionCard';
+import { LiveProjectionCard } from './components/LiveProjectionCard';
+import {
+  MemoryFilamentOverlay,
+  type MemoryFilamentEvent,
+} from './components/MemoryFilamentOverlay';
+import { MemorySparksOverlay } from './components/MemorySparksOverlay';
 import { NodeInspectorHud } from './components/NodeInspectorHud';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PlannerPanel, type PlannerTabId } from './components/PlannerPanel';
@@ -139,10 +157,14 @@ import {
 import type {
   AdaptiveAnalysisResult,
   AdaptivePreference,
+  AeonPedestalMode,
   AmbientTrackId,
   AudioSpectrumFrame,
   AuthRedirectTarget,
   AvatarBehaviorState,
+  AvatarDebugEmotionMode,
+  AvatarDebugVisemeId,
+  AvatarFacialTelemetry,
   AvatarMorphSyncInfo,
   AvatarSentiment,
   CalendarEventItem,
@@ -164,9 +186,11 @@ import type {
   LoginHistoryEntry,
   LoginHistoryEventType,
   LoginHistoryProvider,
+  MemorySparkItem,
   Participant,
   ParticleRipple,
   PendingWorkspaceMutation,
+  ProjectionCardPayload,
   PulseFormatResult,
   SavedContextCapture,
   SheetTaskRow,
@@ -191,6 +215,44 @@ function extractAvatarLabelFromUrl(rawUrl: string): string {
     return segment ? decodeURIComponent(segment) : rawUrl;
   } catch {
     return rawUrl;
+  }
+}
+
+async function inspectGlbRigMetadata(
+  file: File
+): Promise<{ morphCount: number; hasSkin: boolean }> {
+  try {
+    const headerBuf = await file.slice(0, 20).arrayBuffer();
+    if (headerBuf.byteLength < 20) return { morphCount: 0, hasSkin: false };
+    const header = new DataView(headerBuf);
+    const magic = header.getUint32(0, true);
+    const version = header.getUint32(4, true);
+    const jsonChunkLength = header.getUint32(12, true);
+    const jsonChunkType = header.getUint32(16, true);
+    if (magic !== 0x46546c67 || version !== 2 || jsonChunkType !== 0x4e4f534a) {
+      return { morphCount: 0, hasSkin: false };
+    }
+    if (jsonChunkLength === 0 || jsonChunkLength > 8 * 1024 * 1024) {
+      return { morphCount: 0, hasSkin: false };
+    }
+    const jsonBuf = await file.slice(20, 20 + jsonChunkLength).arrayBuffer();
+    const jsonText = new TextDecoder('utf-8').decode(jsonBuf).replace(/\0+$/, '');
+    const gltf = JSON.parse(jsonText) as {
+      meshes?: Array<{ primitives?: Array<{ targets?: unknown[] }> }>;
+      skins?: unknown[];
+    };
+    let morphCount = 0;
+    for (const mesh of gltf.meshes ?? []) {
+      for (const prim of mesh.primitives ?? []) {
+        if (Array.isArray(prim.targets)) {
+          morphCount = Math.max(morphCount, prim.targets.length);
+        }
+      }
+    }
+    const hasSkin = Array.isArray(gltf.skins) && gltf.skins.length > 0;
+    return { morphCount, hasSkin };
+  } catch {
+    return { morphCount: 0, hasSkin: false };
   }
 }
 
@@ -221,6 +283,98 @@ function createWelcomeMessage(): ChatMessage {
     mode: 'companion',
     timestamp: new Date().toISOString(),
   };
+}
+
+/**
+ * Detects structured spoken outputs (lists, drafted prompts, brief summaries)
+ * so AEON can project a clean scannable card above the Live Audio Capsule.
+ */
+function extractStructuredProjectionCard(
+  agentText: string,
+  badge?: string
+): ProjectionCardPayload | null {
+  const cleaned = agentText.trim();
+  if (cleaned.length < 48) return null;
+
+  const rawLines = cleaned
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+
+  const bulletPattern = /^(?:[-*•]|(?:\d+[.)]))\s+/;
+  const bulletLines = rawLines
+    .filter((line) => bulletPattern.test(line))
+    .map((line) => line.replace(bulletPattern, '').trim())
+    .filter(Boolean);
+
+  if (bulletLines.length >= 2) {
+    const firstNonBullet = rawLines.find((line) => !bulletPattern.test(line));
+    const title = firstNonBullet
+      ? firstNonBullet.replace(/[:\s]+$/, '').slice(0, 56)
+      : 'AEON Brief';
+    return {
+      id: `proj-${Date.now()}`,
+      title,
+      badge,
+      bullets: bulletLines.slice(0, 6),
+      copyText: [title, ...bulletLines.map((b) => `• ${b}`)].join('\n'),
+    };
+  }
+
+  // Detect explicit drafted prompt / summary / action plan cues
+  const structuredCueMatch = cleaned.match(
+    /^(?:here(?:'s| is)\s+(?:a|your|the)\s+)?(draft(?:ed)?\s+(?:prompt|email|reply|message)|summary|brief|plan|checklist|takeaways?)\s*[:—-]\s*([\s\S]+)$/i
+  );
+  if (structuredCueMatch) {
+    const label = structuredCueMatch[1]
+      .replace(/^\w/, (c) => c.toUpperCase())
+      .slice(0, 48);
+    const body = structuredCueMatch[2].trim();
+    return {
+      id: `proj-${Date.now()}`,
+      title: label,
+      badge,
+      body,
+      copyText: body,
+    };
+  }
+
+  // Detect spoken numbered cadence ("First, ... Second, ... Third, ...")
+  const ordinalParts = cleaned.match(
+    /(?:first|1st|number one)[,:\s]+[^.?!]+[.?!]\s*(?:second|2nd|number two)[,:\s]+[^.?!]+[.?!](?:\s*(?:third|3rd|number three|finally)[,:\s]+[^.?!]+[.?!])?/i
+  );
+  if (ordinalParts) {
+    const sentences = ordinalParts[0]
+      .split(/(?<=[.?!])\s+/)
+      .map((s) => s.trim())
+      .filter((s) => s.length > 8);
+    if (sentences.length >= 2) {
+      return {
+        id: `proj-${Date.now()}`,
+        title: 'Key Takeaways',
+        badge,
+        bullets: sentences.slice(0, 4),
+        copyText: sentences.map((s) => `• ${s}`).join('\n'),
+      };
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Distills a concise 3-6 word memory summary label for the Return-Visit payoff toast.
+ */
+function summarizeSessionForMemory(rawTopic: string): string {
+  const normalized = rawTopic
+    .replace(/^(?:hey\s+aeon|aeon|please|can you|could you|help me|give me|let's|lets)\s+/i, '')
+    .replace(/[^\w\s'-]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!normalized) return 'Voice session memory';
+  const words = normalized.split(' ').slice(0, 6);
+  const phrase = words.join(' ');
+  return phrase.charAt(0).toUpperCase() + phrase.slice(1);
 }
 
 const INITIAL_PRESET: HologramPreset = {
@@ -362,6 +516,7 @@ function loadInitialSettings(): EonSettings {
     musicMuted: false,
     musicEnabled: true,
     musicDuckMode: 'duck',
+    uiSoundEffects: true,
   };
 
   try {
@@ -375,6 +530,38 @@ function loadInitialSettings(): EonSettings {
 }
 
 export default function App() {
+  return (
+    <AssistantSessionProvider>
+      <AeonAppShell />
+    </AssistantSessionProvider>
+  );
+}
+
+function AeonAppShell() {
+  const {
+    assistantState,
+    pedestalMode,
+    speakerMuted,
+    setAssistantState,
+    toggleSpeakerMuted,
+    setAudioReady,
+    triggerThinkingPulse,
+    triggerSparkPulse,
+    triggerMemoryFilament,
+    notifyBargeIn,
+  } = useAssistantSession();
+  const pedestalModeRef = useRef<AeonPedestalMode>(pedestalMode);
+  useEffect(() => {
+    pedestalModeRef.current = pedestalMode;
+  }, [pedestalMode]);
+  const [projectionCard, setProjectionCard] = useState<ProjectionCardPayload | null>(null);
+  const [memoryAbsorbEvent, setMemoryAbsorbEvent] = useState<MemoryFilamentEvent | null>(null);
+  const memoryAbsorbTimerRef = useRef<number | null>(null);
+  const sessionLastTopicRef = useRef<string>('');
+  const [awaitingVoiceReply, setAwaitingVoiceReply] = useState(false);
+  const thinkingPauseTimerRef = useRef<number | null>(null);
+  const prevAssistantStateRef = useRef(assistantState);
+
   const urlParams = new URLSearchParams(window.location.search);
   const initialRoomId = urlParams.get('room') || 'neural-cosmos';
   const initialPresetParam = urlParams.get('preset') || undefined;
@@ -469,6 +656,17 @@ export default function App() {
   );
   const [defaultModelFilename, setDefaultModelFilename] = useState<string | null>(null);
   const [glbError, setGlbError] = useState<string | null>(null);
+  const [isAutoRiggingGlb, setIsAutoRiggingGlb] = useState(false);
+
+  // Avatar Facial Debug HUD State
+  const [facialDebugHudOpen, setFacialDebugHudOpen] = useState(false);
+  const [emotionOverride, setEmotionOverride] = useState<AvatarDebugEmotionMode>('auto');
+  const [eyeTrackingEnabled, setEyeTrackingEnabled] = useState(true);
+  const [triggerBlinkNonce, setTriggerBlinkNonce] = useState(0);
+  const [activeDebugViseme, setActiveDebugViseme] = useState<AvatarDebugVisemeId | null>(null);
+  const [testPhraseBusy, setTestPhraseBusy] = useState(false);
+  const [facialTelemetry, setFacialTelemetry] = useState<AvatarFacialTelemetry | null>(null);
+  const visemePulseTimerRef = useRef<number | null>(null);
 
   // 3D Cosmos & Collaboration State
   const [roomId] = useState(initialRoomId);
@@ -593,7 +791,28 @@ export default function App() {
   const avatarStateRef = useRef<AvatarBehaviorState>('idle');
   const avatarSentimentRef = useRef<AvatarSentiment>('neutral');
   const avatarScreenPosRef = useRef<AvatarScreenAnchor>({ x: 0, y: 0, visible: false });
+  const avatarDebugControlsRef = useRef<AvatarDebugControlsInput>({
+    emotionOverride: 'auto',
+    eyeTrackingEnabled: true,
+    activeViseme: null,
+  });
   const cameraActionRef = useRef<HologramCameraActions | null>(null);
+
+  useEffect(() => {
+    avatarDebugControlsRef.current.emotionOverride = emotionOverride;
+    avatarDebugControlsRef.current.eyeTrackingEnabled = eyeTrackingEnabled;
+    avatarDebugControlsRef.current.activeViseme = activeDebugViseme
+      ? { id: activeDebugViseme, weight: 1.0 }
+      : null;
+  }, [emotionOverride, eyeTrackingEnabled, activeDebugViseme]);
+
+  useEffect(() => {
+    return () => {
+      if (visemePulseTimerRef.current) {
+        window.clearTimeout(visemePulseTimerRef.current);
+      }
+    };
+  }, []);
 
   const roomSocketRef = useRef<RoomSocketClient | null>(null);
   const liveVoiceRef = useRef<LiveVoiceClient | null>(null);
@@ -682,6 +901,7 @@ export default function App() {
     musicCtrlRef.current?.setVolume(settings.musicVolume);
     musicCtrlRef.current?.setMuted(settings.musicMuted);
     musicCtrlRef.current?.setDuckMode(settings.musicDuckMode);
+    aeonSoundEngine.setMuted(settings.uiSoundEffects === false);
 
     // Debounced Firestore sync of assistant preferences for verified signed-in users
     const activeFbUser = firebaseUserRef.current;
@@ -802,15 +1022,28 @@ export default function App() {
     }
   }, [settings.ambientTrack, settings.musicEnabled, isSessionUnlocked]);
 
-  // Keep avatar behavior state, sentiment expressions & voice-aware music auto-ducking synced
+  // Detect browser Web Audio readiness on mount for the subtle "Voice ready" micro-indicator
+  useEffect(() => {
+    const win = window as unknown as { AudioContext?: unknown; webkitAudioContext?: unknown };
+    setAudioReady(Boolean(win.AudioContext || win.webkitAudioContext));
+  }, [setAudioReady]);
+
+  // Keep avatar behavior state, 4-state choreography, sentiment expressions & voice-aware music auto-ducking synced
   useEffect(() => {
     const isSpeaking =
       voiceStatus === 'speaking' || speakingMessageId !== null || testingVoice;
+    const isActiveSession =
+      voiceStatus === 'connecting' ||
+      voiceStatus === 'listening' ||
+      voiceStatus === 'speaking' ||
+      speakingMessageId !== null ||
+      testingVoice;
+
     if (isSpeaking) {
       avatarStateRef.current =
         activePreset.turbulence > 0.72 ? 'high_energy' : 'speaking';
       musicCtrlRef.current?.setVoiceDuckState('speaking');
-    } else if (chatBusy || fastBusy) {
+    } else if (chatBusy || fastBusy || awaitingVoiceReply) {
       avatarStateRef.current = 'thinking';
       musicCtrlRef.current?.setVoiceDuckState('normal');
     } else if (voiceStatus === 'listening') {
@@ -821,12 +1054,36 @@ export default function App() {
       musicCtrlRef.current?.setVoiceDuckState('normal');
     }
 
+    const nextChoreoState = !isActiveSession
+      ? 'IDLE_LANDING'
+      : isSpeaking
+        ? 'SPEAKING'
+        : voiceStatus === 'connecting' || chatBusy || fastBusy || awaitingVoiceReply
+          ? 'THINKING'
+          : 'LISTENING';
+
+    setAssistantState(nextChoreoState);
+    if (nextChoreoState === 'THINKING' && prevAssistantStateRef.current !== 'THINKING') {
+      triggerThinkingPulse();
+    }
+    prevAssistantStateRef.current = nextChoreoState;
+
     const latestAssistantMsg = [...messagesRef.current]
       .reverse()
       .find((m) => m.role === 'assistant');
     const sentimentSource = liveAgentFullTurnRef.current || latestAssistantMsg?.text || '';
     avatarSentimentRef.current = detectAvatarSentiment(sentimentSource, avatarStateRef.current);
-  }, [voiceStatus, speakingMessageId, testingVoice, chatBusy, fastBusy, activePreset.turbulence]);
+  }, [
+    voiceStatus,
+    speakingMessageId,
+    testingVoice,
+    chatBusy,
+    fastBusy,
+    awaitingVoiceReply,
+    activePreset.turbulence,
+    setAssistantState,
+    triggerThinkingPulse,
+  ]);
 
   // Cleanup custom GLB/GLTF blob URLs (and companion .bin/texture URLs) on unmount or swap
   useEffect(() => {
@@ -852,6 +1109,125 @@ export default function App() {
       setToast((curr) => (curr === msg ? null : curr));
     }, 3400);
   }, []);
+
+  const triggerMemoryAbsorbedPayoff = useCallback(
+    (summaryLabel: string) => {
+      const cleanSummary = summaryLabel.trim() || 'Session memory saved';
+      triggerMemoryFilament();
+      aeonSoundEngine.playMemoryShimmer();
+      const eventId = Date.now();
+      setMemoryAbsorbEvent({ id: eventId, summary: cleanSummary });
+      if (memoryAbsorbTimerRef.current !== null) {
+        window.clearTimeout(memoryAbsorbTimerRef.current);
+      }
+      memoryAbsorbTimerRef.current = window.setTimeout(() => {
+        setMemoryAbsorbEvent((curr) => (curr?.id === eventId ? null : curr));
+        memoryAbsorbTimerRef.current = null;
+      }, 2050);
+    },
+    [triggerMemoryFilament]
+  );
+
+  useEffect(() => {
+    return () => {
+      if (memoryAbsorbTimerRef.current !== null) {
+        window.clearTimeout(memoryAbsorbTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handlePedestalModeCycle = useCallback((nextMode: AeonPedestalMode) => {
+    const meta = PEDESTAL_MODE_META[nextMode];
+    liveVoiceRef.current?.injectPedestalModeContext(nextMode, meta.systemDirective);
+  }, []);
+
+  // Phase 2: Dynamic Curiosity-Gap Status Line derived from live memory & workspace state
+  const curiosityStatusLine = useMemo(() => {
+    const unreadMailCount = gmailMessages.filter((m) => m.isUnread).length;
+    const openTaskCount = tasks.filter((t) => !t.completed).length;
+    const pendingSheetCount = sheetRows.filter((r) => r.status !== 'Done').length;
+    const plannerItemCount = openTaskCount + events.length + pendingSheetCount;
+    const priorUserMsgs = messages.filter((m) => m.id !== 'welcome-1' && m.role === 'user');
+    const lastUserTopic = priorUserMsgs.length
+      ? priorUserMsgs[priorUserMsgs.length - 1].text.trim()
+      : '';
+
+    if (unreadMailCount > 0 && plannerItemCount > 0) {
+      const mailWord = unreadMailCount === 1 ? 'unread mail' : 'unread mails';
+      const plannerWord = plannerItemCount === 1 ? 'planner item' : 'planner items';
+      return `${unreadMailCount} ${mailWord} and ${plannerItemCount} ${plannerWord} ready — want the 30-second brief?`;
+    }
+    if (unreadMailCount > 0) {
+      const mailWord = unreadMailCount === 1 ? 'unread message' : 'unread messages';
+      return `${unreadMailCount} ${mailWord} waiting in your inbox — want a crisp triage?`;
+    }
+    if (plannerItemCount > 0) {
+      const plannerWord = plannerItemCount === 1 ? 'planner item' : 'planner items';
+      return `${plannerItemCount} ${plannerWord} lined up today — want to lock your top priority?`;
+    }
+    if (lastUserTopic) {
+      const snippet =
+        lastUserTopic.length > 42 ? `${lastUserTopic.slice(0, 40).trim()}…` : lastUserTopic;
+      return `Pick up where we left off on “${snippet}”?`;
+    }
+    return 'No timers. No clutter. Just speak whenever you’re ready.';
+  }, [gmailMessages, tasks, sheetRows, events, messages]);
+
+  // Phase 2: 2-3 Floating Holographic Memory Sparks tied to live app/memory state
+  const memorySparks = useMemo<MemorySparkItem[]>(() => {
+    const sparks: MemorySparkItem[] = [];
+    const unreadMailCount = gmailMessages.filter((m) => m.isUnread).length;
+    const openTaskCount = tasks.filter((t) => !t.completed).length;
+    const pendingSheetCount = sheetRows.filter((r) => r.status !== 'Done').length;
+    const plannerItemCount = openTaskCount + events.length + pendingSheetCount;
+    const priorUserMsgs = messages.filter((m) => m.id !== 'welcome-1' && m.role === 'user');
+    const latestMail = gmailMessages.find((m) => m.isUnread) ?? gmailMessages[0];
+
+    if (unreadMailCount > 0) {
+      sparks.push({
+        id: 'spark-inbox',
+        label: 'Inbox',
+        count: unreadMailCount,
+        accentHex: '#38BDF8',
+        kind: 'inbox',
+        prompt: latestMail
+          ? `Give me a crisp 30-second brief of my ${unreadMailCount} unread inbox item(s), starting with "${latestMail.subject}".`
+          : `Give me a crisp 30-second brief of my ${unreadMailCount} unread inbox messages.`,
+      });
+    }
+
+    if (plannerItemCount > 0) {
+      sparks.push({
+        id: 'spark-planner',
+        label: 'Planner',
+        count: plannerItemCount,
+        accentHex: '#A855F7',
+        kind: 'planner',
+        prompt: `Walk me through my ${plannerItemCount} planner items today and suggest the single highest-leverage focus first.`,
+      });
+    }
+
+    if (priorUserMsgs.length > 0) {
+      const lastTopic = priorUserMsgs[priorUserMsgs.length - 1].text.trim().slice(0, 90);
+      sparks.push({
+        id: 'spark-thread',
+        label: 'Resume Thread',
+        accentHex: '#D946EF',
+        kind: 'thread',
+        prompt: `Let's pick up right where we left off on: "${lastTopic}". Give me a quick recap and next step.`,
+      });
+    } else if (sparks.length < 2) {
+      sparks.push({
+        id: 'spark-daily-pulse',
+        label: 'Daily Pulse',
+        accentHex: '#D946EF',
+        kind: 'thread',
+        prompt: 'Give me my 60-second daily pulse and help me set one clear focus priority.',
+      });
+    }
+
+    return sparks.slice(0, 3);
+  }, [gmailMessages, tasks, sheetRows, events, messages]);
 
   const updateSettings = useCallback((patch: Partial<EonSettings>) => {
     setSettings((prev) => {
@@ -2575,6 +2951,13 @@ export default function App() {
               ],
             };
             localPulseFormatsRef.current.set(assistantPfMsg.id, pfResult);
+            setProjectionCard({
+              id: `proj-pf-${nowMs}`,
+              title: 'Polished Draft',
+              badge: 'Pulse Format',
+              body: pfResult.formattedText,
+              copyText: pfResult.formattedText,
+            });
             setMessages((prev) => [
               ...prev.filter((m) => m.id !== 'welcome-1'),
               userPfMsg,
@@ -2687,6 +3070,10 @@ export default function App() {
 
     if (!rawText) return;
 
+    if (speaker === 'user' || !sessionLastTopicRef.current) {
+      sessionLastTopicRef.current = rawText;
+    }
+
     const seq = Date.now() + (speaker === 'agent' ? 1 : 0);
     const voiceMsg: ChatMessage = {
       id: `voice-${speaker === 'user' ? 'u' : 'a'}-${seq}-${Math.random().toString(36).slice(2, 6)}`,
@@ -2739,10 +3126,21 @@ export default function App() {
 
   // Live Voice Client Lifecycle (gemini-3.8-live + shared TTS audio bus)
   useEffect(() => {
+    const clearThinkingTimer = () => {
+      if (thinkingPauseTimerRef.current !== null) {
+        window.clearTimeout(thinkingPauseTimerRef.current);
+        thinkingPauseTimerRef.current = null;
+      }
+    };
+
     const voice = new LiveVoiceClient({
       onStatusChange: (status, detail) => {
         setVoiceStatus(status);
         if (detail !== undefined) setVoiceStatusText(detail);
+        if (status === 'speaking' || status === 'idle' || status === 'error') {
+          clearThinkingTimer();
+          setAwaitingVoiceReply(false);
+        }
         if (status === 'idle') {
           flushAllVoiceTurnsToHistory();
           setSpeakingMessageId(null);
@@ -2750,6 +3148,9 @@ export default function App() {
         }
       },
       onInputTranscript: (text) => {
+        clearThinkingTimer();
+        setAwaitingVoiceReply(false);
+
         const startsNewUserTurn = lastVoiceTurnSpeakerRef.current === 'agent';
         if (startsNewUserTurn) {
           commitVoiceTurnToHistory('agent');
@@ -2766,8 +3167,20 @@ export default function App() {
           liveUserLastSegIdxRef.current = sentenceIndex;
           setLiveUserSentenceKey((k) => k + 1);
         }
+
+        // Briefly enter THINKING shimmer + upward light pulse once user pauses at end of utterance
+        if (liveUserFullTurnRef.current.trim().length > 2) {
+          thinkingPauseTimerRef.current = window.setTimeout(() => {
+            if (voiceStatusRef.current === 'listening') {
+              setAwaitingVoiceReply(true);
+            }
+          }, 950);
+        }
       },
       onOutputTranscript: (text) => {
+        clearThinkingTimer();
+        setAwaitingVoiceReply(false);
+
         const startsNewAgentTurn = lastVoiceTurnSpeakerRef.current === 'user';
         if (startsNewAgentTurn) {
           commitVoiceTurnToHistory('user');
@@ -2790,7 +3203,30 @@ export default function App() {
         }
       },
       onTurnComplete: () => {
+        clearThinkingTimer();
+        setAwaitingVoiceReply(false);
+        const completedAgentTurn = liveAgentFullTurnRef.current.trim();
+        if (completedAgentTurn) {
+          const card = extractStructuredProjectionCard(
+            completedAgentTurn,
+            PEDESTAL_MODE_META[pedestalModeRef.current].label
+          );
+          if (card) {
+            setProjectionCard(card);
+          }
+        }
         flushAllVoiceTurnsToHistory();
+      },
+      onBargeIn: () => {
+        clearThinkingTimer();
+        setAwaitingVoiceReply(false);
+        liveAgentFullTurnRef.current = '';
+        liveAgentLastSegIdxRef.current = 0;
+        setLiveAgentLine('');
+        setLiveAgentFullPreview('');
+        setSpeakingMessageId(null);
+        setTestingVoice(false);
+        notifyBargeIn();
       },
       onToolCall: (call) => {
         if (!isSessionUnlockedRef.current) return;
@@ -2808,10 +3244,54 @@ export default function App() {
     liveVoiceRef.current = voice;
 
     return () => {
+      clearThinkingTimer();
       voice.dispose();
       liveVoiceRef.current = null;
     };
-  }, [applyAiToolCalls, commitVoiceTurnToHistory, flushAllVoiceTurnsToHistory, showToast]);
+  }, [applyAiToolCalls, commitVoiceTurnToHistory, flushAllVoiceTurnsToHistory, notifyBargeIn, showToast]);
+
+  // Sync top-corner Speaker Mute toggle into LiveVoiceClient (downstream of AnalyserNode so lip-sync stays intact)
+  useEffect(() => {
+    liveVoiceRef.current?.setSpeakerMuted(speakerMuted);
+  }, [speakerMuted]);
+
+  const handleBargeIn = useCallback(() => {
+    if (thinkingPauseTimerRef.current !== null) {
+      window.clearTimeout(thinkingPauseTimerRef.current);
+      thinkingPauseTimerRef.current = null;
+    }
+    setAwaitingVoiceReply(false);
+    liveVoiceRef.current?.bargeInInterrupt('manual', 120);
+    liveAgentFullTurnRef.current = '';
+    liveAgentLastSegIdxRef.current = 0;
+    setLiveAgentLine('');
+    setLiveAgentFullPreview('');
+    setSpeakingMessageId(null);
+    setTestingVoice(false);
+    notifyBargeIn();
+  }, [notifyBargeIn]);
+
+  // Spacebar manual barge-in fallback while AEON is SPEAKING
+  useEffect(() => {
+    if (assistantState !== 'SPEAKING' || !isSessionUnlocked) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code !== 'Space' || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      e.preventDefault();
+      handleBargeIn();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [assistantState, isSessionUnlocked, handleBargeIn]);
 
   const startLiveVoiceSession = useCallback(
     async (options?: { initialWakePrompt?: string; seedUserCaption?: string }) => {
@@ -2823,6 +3303,7 @@ export default function App() {
       liveAgentFullTurnRef.current = '';
       liveUserLastSegIdxRef.current = 0;
       liveAgentLastSegIdxRef.current = 0;
+      sessionLastTopicRef.current = options?.seedUserCaption?.trim() || '';
       setLiveUserFullPreview(options?.seedUserCaption || '');
       setLiveAgentFullPreview('');
       setLiveUserLine(options?.seedUserCaption || '');
@@ -2834,6 +3315,7 @@ export default function App() {
           settingsRef.current.micDeviceId || undefined,
           {
             tone: settingsRef.current.conversationTone || 'adaptive',
+            pedestalMode: pedestalModeRef.current,
             initialWakePrompt: options?.initialWakePrompt,
           }
         );
@@ -2869,6 +3351,9 @@ export default function App() {
       });
 
       const trimmed = whisperPrompt?.trim();
+      if (trimmed) {
+        setAwaitingVoiceReply(true);
+      }
       await startLiveVoiceSession(
         trimmed
           ? {
@@ -2882,6 +3367,15 @@ export default function App() {
   );
 
   const handleEndVoice = useCallback(() => {
+    if (thinkingPauseTimerRef.current !== null) {
+      window.clearTimeout(thinkingPauseTimerRef.current);
+      thinkingPauseTimerRef.current = null;
+    }
+    setAwaitingVoiceReply(false);
+    const capturedTopic =
+      liveUserFullTurnRef.current.trim() ||
+      sessionLastTopicRef.current.trim() ||
+      liveAgentFullTurnRef.current.trim();
     flushAllVoiceTurnsToHistory();
     setVoicePaused(false);
     setVoiceMuted(false);
@@ -2890,9 +3384,15 @@ export default function App() {
     liveVoiceRef.current?.disconnect();
     void releaseScreenWakeLock();
     lastVoiceTurnSpeakerRef.current = null;
+    sessionLastTopicRef.current = '';
     setLiveUserLine('');
     setLiveAgentLine('');
-  }, [flushAllVoiceTurnsToHistory]);
+
+    if (capturedTopic && !incognitoModeRef.current) {
+      const memoryLabel = summarizeSessionForMemory(capturedTopic);
+      triggerMemoryAbsorbedPayoff(memoryLabel);
+    }
+  }, [flushAllVoiceTurnsToHistory, triggerMemoryAbsorbedPayoff]);
 
   const handleToggleVoice = async () => {
     if (!isSessionUnlockedRef.current) return;
@@ -3551,7 +4051,7 @@ export default function App() {
     }
   };
 
-  const handleUploadGlb = (filesInput: FileList | File[]) => {
+  const handleUploadGlb = async (filesInput: FileList | File[]) => {
     const fileList = Array.from(filesInput);
     const primaryFile = fileList.find((f) => /\.(glb|gltf)$/i.test(f.name));
     if (!primaryFile) {
@@ -3567,6 +4067,50 @@ export default function App() {
     } catch {
       // ignore storage errors
     }
+
+    const isBinaryGlb = /\.glb$/i.test(primaryFile.name);
+    if (isBinaryGlb) {
+      const meta = await inspectGlbRigMetadata(primaryFile);
+      if (meta.morphCount < 52 || !meta.hasSkin) {
+        setIsAutoRiggingGlb(true);
+        showToast('Auto-rigging 52 ARKit blendshapes & Head/Neck skeleton…');
+        try {
+          const rawBytes = await primaryFile.arrayBuffer();
+          const resp = await fetch('/api/models/auto-rig', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'model/gltf-binary',
+            },
+            body: rawBytes,
+          });
+          if (resp.ok) {
+            const riggedBlob = await resp.blob();
+            const riggedUrl = URL.createObjectURL(riggedBlob);
+            const wasAutoRigged = resp.headers.get('X-AEON-Auto-Rigged') === 'true';
+            const baseName = primaryFile.name.replace(/\.glb$/i, '');
+            const downloadName = `${baseName}-arkit52.glb`;
+            setCustomAvatarAsset({
+              url: riggedUrl,
+              name: primaryFile.name,
+              source: 'file',
+              autoRigged: wasAutoRigged,
+              downloadName,
+            });
+            showToast(
+              wasAutoRigged
+                ? 'Auto-rigged with 52 ARKit blendshapes — ready to preview or download.'
+                : `Loaded 3D avatar: ${primaryFile.name}`
+            );
+            return;
+          }
+        } catch {
+          // Fall through cleanly to direct preview if server auto-rig is unavailable
+        } finally {
+          setIsAutoRiggingGlb(false);
+        }
+      }
+    }
+
     const primaryUrl = URL.createObjectURL(primaryFile);
     const resourceMap: Record<string, string> = {};
     for (const file of fileList) {
@@ -3587,6 +4131,55 @@ export default function App() {
     });
     showToast(`Loading 3D avatar: ${primaryFile.name}`);
   };
+
+  const handleDownloadRiggedGlb = useCallback(() => {
+    if (!customAvatarAsset || !customAvatarAsset.autoRigged) return;
+    const link = document.createElement('a');
+    link.href = customAvatarAsset.url;
+    link.download =
+      customAvatarAsset.downloadName ||
+      customAvatarAsset.name.replace(/\.glb$/i, '-arkit52.glb');
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    showToast(`Downloading ${link.download}`);
+  }, [customAvatarAsset, showToast]);
+
+  const handleDebugVisemePulse = useCallback((viseme: AvatarDebugVisemeId) => {
+    if (visemePulseTimerRef.current) {
+      window.clearTimeout(visemePulseTimerRef.current);
+    }
+    setActiveDebugViseme(viseme);
+    liveVoiceRef.current?.playVisemeCue(viseme);
+    visemePulseTimerRef.current = window.setTimeout(() => {
+      setActiveDebugViseme(null);
+      visemePulseTimerRef.current = null;
+    }, 440);
+  }, []);
+
+  const handleTestFullSpeechPhrase = useCallback(async () => {
+    if (testPhraseBusy) return;
+    if (visemePulseTimerRef.current) {
+      window.clearTimeout(visemePulseTimerRef.current);
+      visemePulseTimerRef.current = null;
+    }
+    setTestPhraseBusy(true);
+    try {
+      const client = liveVoiceRef.current;
+      if (client) {
+        await client.playTestSpeechPhrase((stepViseme) => {
+          setActiveDebugViseme(stepViseme);
+        });
+      }
+    } finally {
+      setActiveDebugViseme(null);
+      setTestPhraseBusy(false);
+    }
+  }, [testPhraseBusy]);
+
+  const handleTriggerBlink = useCallback(() => {
+    setTriggerBlinkNonce((n) => n + 1);
+  }, []);
 
   const handleLoadGlbUrl = (rawUrl: string) => {
     const trimmed = rawUrl.trim();
@@ -4138,7 +4731,7 @@ export default function App() {
   return (
     <MotionConfig reducedMotion="user">
     <div
-      className="relative h-[100dvh] w-full flex flex-col bg-[#08080A] text-[#F4F4F6] overflow-hidden"
+      className="relative h-[100dvh] w-full flex flex-col bg-[#060609] text-[#F4F4F6] overflow-hidden"
       style={
         {
           '--aeon-header-height': `${isSessionUnlocked ? headerHeight : 0}px`,
@@ -4146,11 +4739,11 @@ export default function App() {
         } as React.CSSProperties
       }
     >
-      {/* Sticky Smoked-Glass Horizontal Header (Far-left AEON cutout, Centered 3 tabs, Far-right Incognito + Account) */}
+      {/* Sticky Smoked-Glass Horizontal Header (Secondary nav gently fades to 50% on landing, lifting to 100% on hover or active session) */}
       {isSessionUnlocked && (
       <header
         ref={headerRef}
-        className="sticky top-0 z-40 w-full aeon-sticky-header grid grid-cols-[1fr_auto_1fr] items-center px-3.5 sm:px-6 shrink-0"
+        className="group/header sticky top-0 z-40 w-full aeon-sticky-header grid grid-cols-[1fr_auto_1fr] items-center px-3.5 sm:px-6 shrink-0"
       >
         {/* Zone 1 (Far-Left): Standalone Transparent AEON Cutout Logo (triple-click for hidden visual controls) */}
         <div className="flex items-center justify-start min-w-0">
@@ -4173,6 +4766,8 @@ export default function App() {
           <div className="relative inline-flex items-stretch gap-1 sm:gap-2 px-1 min-w-max h-full">
             {aeonTabItems.map((item) => {
               const active = !authRouteMode && activeAeonTab === item.id;
+              const fadeOnLanding =
+                assistantState === 'IDLE_LANDING' && activeAeonTab === 'voice' && !active;
               return (
                 <button
                   key={item.id}
@@ -4183,17 +4778,19 @@ export default function App() {
                   role="tab"
                   aria-selected={active}
                   onClick={() => handleSelectAeonTab(item.id)}
-                  className={`relative px-3 sm:px-4 h-full inline-flex items-center text-[12.5px] font-medium transition-colors duration-200 whitespace-nowrap shrink-0 touch-manipulation ${
+                  className={`relative px-3 sm:px-4 h-full inline-flex items-center text-[12.5px] font-medium transition-[color,opacity] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] whitespace-nowrap shrink-0 touch-manipulation ${
                     active
-                      ? 'text-[#F4F4F6]'
-                      : 'text-[#71717A] hover:text-[#F4F4F6]'
+                      ? 'text-[#F4F4F6] opacity-100'
+                      : fadeOnLanding
+                        ? 'text-[#A1A1AA] opacity-50 group-hover/header:opacity-100 hover:text-[#F4F4F6]'
+                        : 'text-[#71717A] hover:text-[#F4F4F6]'
                   }`}
                 >
                   <span className="relative z-10 tracking-[0.01em]">{item.label}</span>
                 </button>
               );
             })}
-            {/* Animated Sliding Active Tab Underline (cubic-bezier(0.16, 1, 0.3, 1)) */}
+            {/* Animated Sliding Active Tab Underline (cubic-bezier(0.22, 1, 0.36, 1)) */}
             <span
               ref={tabIndicatorRef}
               aria-hidden="true"
@@ -4202,7 +4799,7 @@ export default function App() {
           </div>
         </nav>
 
-        {/* Zone 3 (Far-Right): Subtle Incognito Toggle Icon + Quiet Account Access */}
+        {/* Zone 3 (Far-Right): Context, Account, Speaker Mute & Incognito Toggle */}
         <div className="flex items-center justify-end gap-1.5 sm:gap-2 min-w-0">
           {isSessionUnlocked && (
             <button
@@ -4210,10 +4807,12 @@ export default function App() {
               onClick={() => setFloatingContextOpen((v) => !v)}
               title="Always-on-Top Floating Context Engine (Alt+Space)"
               aria-label="Open Floating Context Engine"
-              className={`h-8 px-2 sm:px-2.5 rounded-full border text-[11px] font-medium inline-flex items-center gap-1.5 transition-colors shrink-0 touch-manipulation ${
+              className={`h-8 px-2 sm:px-2.5 rounded-full border text-[11px] font-medium inline-flex items-center gap-1.5 transition-[background-color,border-color,color,opacity] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] shrink-0 touch-manipulation ${
                 floatingContextOpen
-                  ? 'bg-[#A855F7]/24 border-[#A855F7]/50 text-[#F4F4F6]'
-                  : 'bg-white/[0.03] hover:bg-white/[0.08] border-white/[0.08] text-[#D4D4D8]'
+                  ? 'bg-[#A855F7]/24 border-[#A855F7]/50 text-[#F4F4F6] opacity-100'
+                  : assistantState === 'IDLE_LANDING' && activeAeonTab === 'voice'
+                    ? 'bg-white/[0.03] hover:bg-white/[0.08] border-white/[0.08] text-[#D4D4D8] opacity-50 group-hover/header:opacity-100'
+                    : 'bg-white/[0.03] hover:bg-white/[0.08] border-white/[0.08] text-[#D4D4D8]'
               }`}
             >
               <PictureInPicture2 className="w-3.5 h-3.5 text-[#A855F7]" />
@@ -4337,6 +4936,26 @@ export default function App() {
             </button>
           )}
 
+          {/* Low-Opacity Speaker Mute Toggle (silences AEON voice output without interrupting lip-sync) */}
+          <button
+            type="button"
+            onClick={toggleSpeakerMuted}
+            aria-pressed={speakerMuted}
+            aria-label={speakerMuted ? 'Unmute AEON speaker' : 'Mute AEON speaker'}
+            title={speakerMuted ? 'Speaker Muted — click to unmute' : 'Mute AEON Speaker'}
+            className={`h-8 w-8 rounded-full border flex items-center justify-center transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] shrink-0 touch-manipulation ${
+              speakerMuted
+                ? 'bg-[#D946EF]/20 border-[#D946EF]/50 text-[#F5D0FE] opacity-100'
+                : 'bg-transparent hover:bg-white/[0.06] border-white/[0.06] hover:border-white/[0.14] text-[#A1A1AA] hover:text-[#F4F4F6] opacity-55 hover:opacity-100'
+            }`}
+          >
+            {speakerMuted ? (
+              <VolumeX className="w-3.5 h-3.5" />
+            ) : (
+              <Volume2 className="w-3.5 h-3.5" />
+            )}
+          </button>
+
           {/* Far-Right Subtle Incognito Toggle Icon (Pauses saving chats & memories to cloud) */}
           <button
             type="button"
@@ -4352,10 +4971,10 @@ export default function App() {
                 ? 'Incognito On (cloud saving paused)'
                 : 'Incognito Mode (pause cloud saving)'
             }
-            className={`h-8 w-8 rounded-full border flex items-center justify-center transition-all shrink-0 touch-manipulation ${
+            className={`h-8 w-8 rounded-full border flex items-center justify-center transition-all duration-300 shrink-0 touch-manipulation ${
               incognitoMode
-                ? 'bg-[#A855F7]/20 border-[#A855F7]/50 text-[#C084FC] shadow-[0_0_16px_rgba(168,85,247,0.28)]'
-                : 'bg-transparent hover:bg-white/[0.05] border-white/[0.06] hover:border-white/[0.14] text-[#71717A] hover:text-[#F4F4F6]'
+                ? 'bg-[#A855F7]/20 border-[#A855F7]/50 text-[#C084FC] shadow-[0_0_16px_rgba(168,85,247,0.28)] opacity-100'
+                : 'bg-transparent hover:bg-white/[0.05] border-white/[0.06] hover:border-white/[0.14] text-[#71717A] hover:text-[#F4F4F6] opacity-55 group-hover/header:opacity-100'
             }`}
           >
             <EyeOff className="w-3.5 h-3.5" />
@@ -4364,15 +4983,13 @@ export default function App() {
       </header>
       )}
 
-      {/* Fixed Full-Bleed 3D WebGL Stage — extends edge-to-edge behind header and down behind starter whispers (zero bottom strip) */}
+      {/* Fixed Full-Bleed 3D WebGL Stage — Void #060609 canvas with native 3D 12% portrait dolly */}
       <div
         aria-hidden={!isSessionUnlocked}
-        className={`fixed inset-0 w-screen h-[100dvh] z-0 overflow-hidden bg-[#08080A] transition-[transform,opacity,filter] duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] will-change-transform ${
+        className={`fixed inset-0 w-screen h-[100dvh] z-0 overflow-hidden bg-[#060609] transition-[transform,opacity,filter] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform ${
           !isSessionUnlocked
             ? 'scale-[1.03] blur-[14px] brightness-[0.38] saturate-[0.85] pointer-events-none select-none'
-            : isVoiceSessionActive
-              ? 'scale-[1.035] opacity-100'
-              : 'scale-100 opacity-100'
+            : 'scale-100 opacity-100'
         }`}
       >
         {/* Subtle Organic 15s Breathing Halo Centered Behind the AEON Avatar */}
@@ -4384,7 +5001,7 @@ export default function App() {
             className="h-[340px] w-[340px] sm:h-[460px] sm:w-[460px] rounded-full uai-orb-float"
             style={{
               background:
-                'radial-gradient(circle, rgba(168, 85, 247, 0.14) 0%, rgba(168, 85, 247, 0.045) 44%, rgba(8, 8, 10, 0) 72%)',
+                'radial-gradient(circle, rgba(168, 85, 247, 0.14) 0%, rgba(217, 70, 239, 0.045) 44%, rgba(6, 6, 9, 0) 72%)',
             }}
           />
         </div>
@@ -4398,6 +5015,9 @@ export default function App() {
             avatarStateRef={avatarStateRef}
             avatarSentimentRef={avatarSentimentRef}
             avatarScreenPosRef={avatarScreenPosRef}
+            avatarDebugControlsRef={avatarDebugControlsRef}
+            triggerBlinkNonce={triggerBlinkNonce}
+            facialDebugHudOpen={facialDebugHudOpen}
             activeStudioIndex={activeStudioIndex}
             incomingRipple={incomingRipple}
             incomingPeerBeacon={incomingPeerBeacon}
@@ -4422,15 +5042,21 @@ export default function App() {
             }}
             onDefaultAvatarDetected={setDefaultModelFilename}
             onAvatarMorphInfo={setAvatarMorphInfo}
+            onFacialTelemetry={setFacialTelemetry}
             onSpawnRipple={handleSpawnRipple}
             onLocalCursorMove={handleLocalCursorMove}
             onIntroProgress={handleIntroProgress}
             onIntroGreetingCue={handleIntroGreetingCue}
             onIntroComplete={handleIntroComplete}
+            onPedestalModeCycle={handlePedestalModeCycle}
           />
         </div>
 
-        {/* Subtle Obsidian Depth Atmosphere */}
+        {/* Subtle Obsidian Depth Atmosphere & Outer Cosmic DoF Vignette */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 z-[1] aeon-cosmic-vignette"
+        />
         <div
           aria-hidden="true"
           className="pointer-events-none absolute inset-0 z-[1] uai-ambient-aura"
@@ -4543,7 +5169,20 @@ export default function App() {
               </div>
             )}
 
-            {/* AEON Welcome State & Seamless Active Listening Bottom Control Pill */}
+            {/* Floating Holographic Memory Sparks (IDLE_LANDING only, auto-fades during active voice) */}
+            {isSessionUnlocked && !introActive && activeAeonTab === 'voice' && (
+              <MemorySparksOverlay
+                sparks={memorySparks}
+                visible={assistantState === 'IDLE_LANDING' && authGateStage === null}
+                onPulseDispatched={triggerSparkPulse}
+                onTriggerSpark={(spark) => void handleStartTalking(spark.prompt)}
+              />
+            )}
+
+            {/* Return-Visit "Memory Absorbed" Rising Filament & 2s Floating Toast */}
+            <MemoryFilamentOverlay activeEvent={memoryAbsorbEvent} />
+
+            {/* AEON Flagship Landing & 4-State Live Audio Capsule */}
             {isSessionUnlocked && !introActive && activeAeonTab === 'voice' && (
               <BottomControlDock
                 stageChromeDimmed={stageChromeDimmed}
@@ -4554,6 +5193,17 @@ export default function App() {
                 voiceMuted={voiceMuted}
                 voicePaused={voicePaused}
                 chatOpen={chatOverlayOpen}
+                userSentence={liveUserLine}
+                curiosityStatusLine={curiosityStatusLine}
+                savedMessageCount={messages.filter((m) => m.id !== 'welcome-1').length}
+                audioSpectrumRef={audioSpectrumRef}
+                hasProjectionCard={Boolean(projectionCard)}
+                projectionCardSlot={
+                  <LiveProjectionCard
+                    card={projectionCard}
+                    onDismiss={() => setProjectionCard(null)}
+                  />
+                }
                 voiceDialogueSlot={
                   isVoiceLive || voiceStatus === 'error' ? (
                     <LiveSentenceCaptionCard
@@ -4580,6 +5230,47 @@ export default function App() {
                 onToggleVoiceMute={handleToggleMute}
                 onToggleVoicePause={handleToggleVoicePause}
                 onKeyboardHandoff={handleKeyboardHandoff}
+                onBargeIn={handleBargeIn}
+                onOpenBeyondSuite={() => setChatOverlayOpen(true)}
+              />
+            )}
+
+            {/* Toggleable Bottom-Left Avatar Facial Debug HUD */}
+            {isSessionUnlocked && facialDebugHudOpen && activeAeonTab === 'voice' && (
+              <AvatarFacialDebugHud
+                open={facialDebugHudOpen}
+                telemetry={facialTelemetry}
+                fallbackFilename={
+                  customAvatarAsset?.name || defaultModelFilename || 'aeon-avatar.glb'
+                }
+                emotionOverride={emotionOverride}
+                activeViseme={activeDebugViseme}
+                eyeTrackingEnabled={eyeTrackingEnabled}
+                testPhraseBusy={testPhraseBusy}
+                onSelectEmotion={setEmotionOverride}
+                onPulseViseme={handleDebugVisemePulse}
+                onTestFullSpeechPhrase={() => void handleTestFullSpeechPhrase()}
+                onTriggerBlink={handleTriggerBlink}
+                onToggleEyeTracking={setEyeTrackingEnabled}
+                onTestMemoryFilament={() =>
+                  triggerMemoryAbsorbedPayoff('Morning focus priority')
+                }
+                onTestProjectionCard={() =>
+                  setProjectionCard({
+                    id: `test-proj-${Date.now()}`,
+                    title: 'Morning Executive Brief',
+                    badge: PEDESTAL_MODE_META[pedestalMode].label,
+                    body: 'Three high-leverage priorities distilled from your active context:',
+                    bullets: [
+                      'Triage priority unread thread before 11:00 AM',
+                      'Protect 60-minute deep-work block for your top deliverable',
+                      'Review tomorrow’s schedule conflicts before evening wrap-up',
+                    ],
+                    copyText:
+                      'Morning Executive Brief\n• Triage priority unread thread before 11:00 AM\n• Protect 60-minute deep-work block for your top deliverable\n• Review tomorrow’s schedule conflicts before evening wrap-up',
+                  })
+                }
+                onClose={() => setFacialDebugHudOpen(false)}
               />
             )}
           </div>
@@ -4845,6 +5536,9 @@ export default function App() {
         glbError={glbError}
         avatarMorphInfo={avatarMorphInfo}
         autoplayBlocked={musicAutoplayBlocked}
+        facialDebugHudOpen={facialDebugHudOpen}
+        isAutoRiggingGlb={isAutoRiggingGlb}
+        canDownloadRiggedGlb={Boolean(customAvatarAsset?.autoRigged)}
         onClose={() => setSecretVisualDrawerOpen(false)}
         onUpdateSettings={updateSettings}
         onPatchPreset={handlePatchPreset}
@@ -4855,6 +5549,8 @@ export default function App() {
         onUploadGlb={handleUploadGlb}
         onLoadGlbUrl={handleLoadGlbUrl}
         onResetGlb={handleResetGlb}
+        onDownloadRiggedGlb={handleDownloadRiggedGlb}
+        onToggleFacialDebugHud={setFacialDebugHudOpen}
         onSelectAmbientTrack={(trackId) => {
           updateSettings({ ambientTrack: trackId, musicEnabled: true, musicMuted: false });
           void musicCtrlRef.current?.setTrack(trackId, true);

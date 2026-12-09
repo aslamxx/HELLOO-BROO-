@@ -2,11 +2,11 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
-  --background: #08080a;
-  --background-recessed: #0b0c0e;
-  --surface: rgba(18, 18, 22, 0.65);
-  --surface-solid: #121216;
-  --surface-elevated: rgba(22, 22, 27, 0.78);
+  --background: #060609;
+  --background-recessed: #09090d;
+  --surface: rgba(16, 16, 22, 0.68);
+  --surface-solid: #101016;
+  --surface-elevated: rgba(20, 20, 27, 0.8);
   --border: rgba(255, 255, 255, 0.08);
   --border-subtle: rgba(255, 255, 255, 0.08);
   --border-hover: rgba(255, 255, 255, 0.16);
@@ -83,43 +83,105 @@
   border-bottom: 1px solid rgba(255, 255, 255, 0.06);
 }
 
-/* Primary Smoked-Glass Pill CTA ("Start Talking") */
+/* Subtle depth-of-field radial vignette softening outer cosmic wireframe & stars */
+.aeon-cosmic-vignette {
+  background: radial-gradient(
+    ellipse 66% 62% at 50% 42%,
+    rgba(6, 6, 9, 0) 38%,
+    rgba(6, 6, 9, 0.44) 76%,
+    rgba(6, 6, 9, 0.86) 100%
+  );
+}
+
+/* Elevated Primary Flagship Pill CTA ("Start Talking") */
 .aeon-start-pill {
-  padding: 14px 32px;
+  padding: 13px 28px;
   border-radius: 9999px;
-  background: rgba(18, 18, 22, 0.72);
-  -webkit-backdrop-filter: blur(24px) saturate(120%);
-  backdrop-filter: blur(24px) saturate(120%);
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: linear-gradient(
+    135deg,
+    rgba(168, 85, 247, 0.22) 0%,
+    rgba(16, 15, 24, 0.82) 48%,
+    rgba(217, 70, 239, 0.2) 100%
+  );
+  -webkit-backdrop-filter: blur(24px) saturate(130%);
+  backdrop-filter: blur(24px) saturate(130%);
+  border: 1px solid rgba(217, 70, 239, 0.34);
   color: #f4f4f6;
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.12),
-    0 0 0 0 rgba(168, 85, 247, 0);
+    inset 0 1px 0 rgba(255, 255, 255, 0.2),
+    inset 0 0 24px rgba(168, 85, 247, 0.16),
+    0 10px 30px rgba(6, 6, 9, 0.55),
+    0 0 28px rgba(168, 85, 247, 0.16);
   transition:
-    background-color 280ms cubic-bezier(0.16, 1, 0.3, 1),
-    border-color 280ms cubic-bezier(0.16, 1, 0.3, 1),
-    box-shadow 320ms cubic-bezier(0.16, 1, 0.3, 1),
-    transform 220ms cubic-bezier(0.16, 1, 0.3, 1);
+    background 380ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 380ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 420ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 360ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .aeon-start-pill:hover:not(:disabled) {
-  background: rgba(24, 24, 30, 0.84);
-  border-color: rgba(255, 255, 255, 0.24);
+  transform: scale(1.02);
+  background: linear-gradient(
+    135deg,
+    rgba(168, 85, 247, 0.32) 0%,
+    rgba(22, 18, 32, 0.88) 48%,
+    rgba(217, 70, 239, 0.3) 100%
+  );
+  border-color: rgba(217, 70, 239, 0.56);
   box-shadow:
-    inset 0 0 24px rgba(168, 85, 247, 0.2),
-    inset 0 1px 0 rgba(255, 255, 255, 0.22),
-    0 0 24px rgba(168, 85, 247, 0.12);
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    inset 0 0 28px rgba(217, 70, 239, 0.22),
+    0 12px 36px rgba(6, 6, 9, 0.62),
+    0 0 38px rgba(168, 85, 247, 0.28);
 }
 
 .aeon-start-pill:active:not(:disabled) {
-  transform: scale(0.98);
+  transform: scale(0.985);
 }
 
-/* Seamless 400ms compositor-only cross-fade between AEON Welcome and Active Voice */
+/* Ultra-minimal borderless whisper prompt chips */
+.aeon-whisper-chip {
+  background: rgba(255, 255, 255, 0.04);
+  border: none;
+  border-radius: 9999px;
+  color: rgba(212, 212, 224, 0.78);
+  transition:
+    background-color 350ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 350ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 350ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.aeon-whisper-chip:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.09);
+  color: #f4f4f6;
+  transform: translate3d(0, -1px, 0);
+}
+
+/* Live Audio Readiness micro-dot inside Start Talking pill */
+@keyframes aeonReadyPulse {
+  0%,
+  100% {
+    opacity: 0.6;
+    transform: scale(0.88);
+    box-shadow: 0 0 0 0 rgba(168, 85, 247, 0.45);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.08);
+    box-shadow: 0 0 0 4px rgba(168, 85, 247, 0);
+  }
+}
+
+.aeon-ready-dot {
+  animation: aeonReadyPulse 2.4s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  will-change: transform, opacity;
+}
+
+/* Seamless 440ms compositor-only cross-fade between AEON Landing and Active Voice */
 .aeon-welcome-layer {
   transition:
-    opacity 400ms cubic-bezier(0.16, 1, 0.3, 1),
-    transform 400ms cubic-bezier(0.16, 1, 0.3, 1);
+    opacity 440ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 440ms cubic-bezier(0.22, 1, 0.36, 1);
   will-change: opacity, transform;
 }
 
@@ -131,14 +193,14 @@
 
 .aeon-welcome-hidden {
   opacity: 0;
-  transform: translate3d(0, -8px, 0);
+  transform: translate3d(0, 8px, 0);
   pointer-events: none;
 }
 
 .aeon-active-dock-layer {
   transition:
-    opacity 400ms cubic-bezier(0.16, 1, 0.3, 1),
-    transform 400ms cubic-bezier(0.16, 1, 0.3, 1);
+    opacity 440ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 440ms cubic-bezier(0.22, 1, 0.36, 1);
   will-change: opacity, transform;
 }
 
@@ -154,9 +216,109 @@
   pointer-events: none;
 }
 
+/* Compact Live Audio Capsule with smooth 4-state luminous borders */
+.aeon-live-capsule {
+  position: relative;
+  background: rgba(12, 12, 18, 0.76);
+  -webkit-backdrop-filter: blur(24px) saturate(130%);
+  backdrop-filter: blur(24px) saturate(130%);
+  border-radius: 9999px;
+  transition:
+    border-color 480ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 480ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 380ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 350ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.aeon-live-capsule-listening {
+  border: 1px solid rgba(56, 189, 248, 0.36);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    inset 0 0 18px rgba(56, 189, 248, 0.1),
+    0 8px 28px rgba(6, 6, 9, 0.56);
+}
+
+.aeon-live-capsule-thinking {
+  border: 1px solid rgba(168, 85, 247, 0.44);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    inset 0 0 22px rgba(168, 85, 247, 0.14),
+    0 8px 28px rgba(6, 6, 9, 0.56);
+}
+
+.aeon-live-capsule-speaking {
+  border: 1px solid rgba(217, 70, 239, 0.48);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    inset 0 0 24px rgba(217, 70, 239, 0.16),
+    0 8px 32px rgba(217, 70, 239, 0.14);
+}
+
+/* Smooth horizontal liquid shimmer wave (#D946EF -> #A855F7) for THINKING state */
+@keyframes aeonLiquidShimmer {
+  0% {
+    background-position: 0% 50%;
+  }
+  100% {
+    background-position: 200% 50%;
+  }
+}
+
+.aeon-liquid-shimmer {
+  background: linear-gradient(
+    90deg,
+    rgba(217, 70, 239, 0.35) 0%,
+    #d946ef 25%,
+    #a855f7 50%,
+    #d946ef 75%,
+    rgba(217, 70, 239, 0.35) 100%
+  );
+  background-size: 200% 100%;
+  animation: aeonLiquidShimmer 1.6s linear infinite;
+  will-change: background-position;
+}
+
+/* Thin outer breath/progress ring around Live Audio Capsule during SPEAKING */
+@keyframes aeonCapsuleBreath {
+  0%,
+  100% {
+    opacity: 0.45;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.9;
+    transform: scale(1.03, 1.09);
+  }
+}
+
+.aeon-capsule-breath-ring {
+  border: 1px solid rgba(217, 70, 239, 0.52);
+  box-shadow: 0 0 18px rgba(217, 70, 239, 0.22);
+  animation: aeonCapsuleBreath 2.2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  will-change: transform, opacity;
+}
+
+/* Soft top/bottom gradient dissolve mask for 2-line floating subtitles */
+.aeon-subtitle-mask {
+  mask-image: linear-gradient(
+    to bottom,
+    rgba(0, 0, 0, 0.65) 0%,
+    #000 18%,
+    #000 84%,
+    rgba(0, 0, 0, 0.55) 100%
+  );
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    rgba(0, 0, 0, 0.65) 0%,
+    #000 18%,
+    #000 84%,
+    rgba(0, 0, 0, 0.55) 100%
+  );
+}
+
 /* VisionOS / macOS Smoked-Glass Floating Capsule (border-radius: 9999px + 1px hairline) */
 .eon-floating-capsule {
-  background: rgba(18, 18, 22, 0.65);
+  background: rgba(16, 16, 22, 0.68);
   -webkit-backdrop-filter: blur(24px) saturate(120%);
   backdrop-filter: blur(24px) saturate(120%);
   border: 1px solid rgba(255, 255, 255, 0.08);
@@ -562,8 +724,8 @@
 
 .obsidian-studio {
   background:
-    radial-gradient(56% 32% at 50% 0%, rgba(168, 85, 247, 0.05) 0%, rgba(11, 12, 14, 0) 74%),
-    #08080a;
+    radial-gradient(56% 32% at 50% 0%, rgba(168, 85, 247, 0.05) 0%, rgba(9, 9, 13, 0) 74%),
+    #060609;
 }
 
 .obsidian-card {

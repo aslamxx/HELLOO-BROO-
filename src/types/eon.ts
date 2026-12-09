@@ -14,6 +14,55 @@ export type ActiveView = 'hologram' | 'planner' | 'brain' | 'explore';
 
 export type VoiceSessionStatus = 'idle' | 'connecting' | 'listening' | 'speaking' | 'error';
 
+export type AssistantChoreographyState =
+  | 'IDLE_LANDING'
+  | 'LISTENING'
+  | 'THINKING'
+  | 'SPEAKING';
+
+export type AeonPedestalMode = 'pulse' | 'unknot' | 'spark';
+
+export interface MemorySparkItem {
+  id: string;
+  label: string;
+  count?: number | string;
+  accentHex: string;
+  prompt: string;
+  kind: 'inbox' | 'planner' | 'thread';
+}
+
+export interface ProjectionCardPayload {
+  id: string;
+  title: string;
+  badge?: string;
+  body?: string;
+  bullets?: string[];
+  copyText: string;
+}
+
+export interface AssistantChoreographySnapshot {
+  state: AssistantChoreographyState;
+  /** Active conversational pedestal vibe mode */
+  pedestalMode: AeonPedestalMode;
+  /** performance.now() timestamp when pedestal mode was last cycled */
+  pedestalModeChangedAtMs: number;
+  /** True while pointer is hovering the 3D circular emitter pedestal */
+  pedestalHovered: boolean;
+  /** performance.now() timestamp of the most recent THINKING upward pulse */
+  thinkingPulseAtMs: number;
+  /** performance.now() timestamp when a Memory Spark pulse hit the pedestal */
+  sparkPulseAtMs: number;
+  /** performance.now() timestamp when a Memory Absorbed filament rose into the hex frame */
+  memoryFilamentAtMs: number;
+  /** Incremented whenever hybrid barge-in interrupts AEON mid-speech */
+  bargeInNonce: number;
+  /** True while AEON's speaker output is muted from the top-corner toggle */
+  speakerMuted: boolean;
+  /** Latest viewport screen X/Y of the 3D circular emitter pedestal center (updated in rAF, zero React re-renders) */
+  pedestalScreenX: number;
+  pedestalScreenY: number;
+}
+
 export type AvatarBehaviorState =
   | 'idle'
   | 'listening'
@@ -27,7 +76,28 @@ export type AvatarSentiment =
   | 'curious'
   | 'focused'
   | 'empathetic'
+  | 'listening'
+  | 'speaking'
   | 'excited';
+
+export type AvatarDebugEmotionMode =
+  | 'auto'
+  | 'neutral'
+  | 'happy'
+  | 'curious'
+  | 'empathetic'
+  | 'focused'
+  | 'listening'
+  | 'speaking';
+
+export type AvatarDebugVisemeId = 'AH' | 'OH' | 'OO' | 'EE' | 'MBP';
+
+export interface AvatarFacialTelemetry {
+  filename: string;
+  morphCount: number;
+  activeEmotion: string;
+  topShapes: Array<{ name: string; weight: number }>;
+}
 
 export type ChatMode = 'companion' | 'fast' | 'think' | 'pulse_format';
 
@@ -59,6 +129,14 @@ export interface AudioSpectrumFrame {
   agentMid: number;
   agentTreble: number;
   sibilance: number;
+  /** Formant band: 300-900 Hz open vowels (AH) */
+  openVowel?: number;
+  /** Formant band: 400-800 Hz with low HF ratio rounded vowels (O / U) */
+  roundVowel?: number;
+  /** Formant band: 1.5-3.5 kHz wide vowels (E / I) */
+  wideVowel?: number;
+  /** Formant band: >3.5 kHz bilabial / sibilant consonant bursts (M / B / P / S) */
+  consonantBurst?: number;
   bins: number[];
 }
 
@@ -140,6 +218,8 @@ export interface EonSettings {
   musicMuted: boolean;
   musicEnabled: boolean;
   musicDuckMode: 'duck' | 'pause';
+  /** Subtle Web Audio tactile UI sounds (mode ticks, mic engage, memory shimmer) */
+  uiSoundEffects?: boolean;
 }
 
 export interface HologramPreset {

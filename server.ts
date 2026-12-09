@@ -1,10 +1,14 @@
 import 'dotenv/config';
+import { execFile } from 'child_process';
+import crypto from 'crypto';
 import express from 'express';
 import fs from 'fs';
 import { promises as dns } from 'dns';
 import http from 'http';
 import net from 'net';
+import os from 'os';
 import path from 'path';
+import { promisify } from 'util';
 import { WebSocketServer, WebSocket } from 'ws';
 import { type LiveServerMessage, Modality, ThinkingLevel } from '@google/genai';
 import {
@@ -24,6 +28,7 @@ import {
 import { store } from './server/store.ts';
 import type {
   AdaptivePreference,
+  AeonPedestalMode,
   CalendarEventItem,
   ConversationToneMode,
   EonVoiceName,
@@ -114,6 +119,110 @@ async function startServer() {
       modelName: 'aeon-bust-textured',
     });
   });
+
+  // --- Custom .GLB 52-ARKit + Chest/Neck/Head Auto-Rigger (Session Preview + Download) ---
+  const execFileAsync = promisify(execFile);
+  app.post(
+    '/api/models/auto-rig',
+    express.raw({
+      type: ['application/octet-stream', 'model/gltf-binary', '*/*'],
+      limit: '35mb',
+    }),
+    async (req, res) => {
+      const body = req.body;
+      if (!Buffer.isBuffer(body) || body.length < 20) {
+        res.status(400).json({ error: 'Upload a valid binary .glb file (minimum 20 bytes).' });
+        return;
+      }
+      if (body.length > 35 * 1024 * 1024) {
+        res.status(413).json({ error: 'GLB upload exceeds 35 MB limit.' });
+        return;
+      }
+
+      // Verify glTF 2.0 binary magic header ("glTF", version 2)
+      const magic = body.subarray(0, 4).toString('ascii');
+      const version = body.readUInt32LE(4);
+      if (magic !== 'glTF' || version !== 2) {
+        res.status(400).json({ error: 'Invalid glTF 2.0 binary (.glb) header.' });
+        return;
+      }
+
+      // Inspect embedded JSON chunk to check existing morph target count
+      const jsonLen = body.readUInt32LE(12);
+      const jsonType = body.subarray(16, 20).toString('ascii');
+      if (jsonType !== 'JSON' || jsonLen === 0 || jsonLen > 8 * 1024 * 1024 || 20 + jsonLen > body.length) {
+        res.status(400).json({ error: 'Malformed glTF 2.0 JSON chunk.' });
+        return;
+      }
+
+      let existingMorphCount = 0;
+      let hasSkin = false;
+      try {
+        const gltfJson = JSON.parse(body.subarray(20, 20 + jsonLen).toString('utf8')) as {
+          meshes?: Array<{ primitives?: Array<{ targets?: unknown[] }> }>;
+          skins?: unknown[];
+        };
+        const firstPrim = gltfJson.meshes?.[0]?.primitives?.[0];
+        existingMorphCount = Array.isArray(firstPrim?.targets) ? firstPrim.targets.length : 0;
+        hasSkin = Array.isArray(gltfJson.skins) && gltfJson.skins.length > 0;
+      } catch {
+        res.status(400).json({ error: 'Could not parse embedded glTF JSON metadata.' });
+        return;
+      }
+
+      // Already has >= 52 morph targets and a skin — return untouched
+      if (existingMorphCount >= 52 && hasSkin) {
+        res.setHeader('Content-Type', 'model/gltf-binary');
+        res.setHeader('X-AEON-Auto-Rigged', 'false');
+        res.setHeader('X-AEON-Morph-Count', String(existingMorphCount));
+        res.send(body);
+        return;
+      }
+
+      const scriptPath = path.resolve(process.cwd(), 'scripts', 'rig_aeon_avatar.py');
+      if (!fs.existsSync(scriptPath)) {
+        res.status(500).json({ error: 'Auto-rigger script is unavailable on the server.' });
+        return;
+      }
+
+      const tmpRoot = path.resolve(os.tmpdir());
+      const token = crypto.randomBytes(12).toString('hex');
+      const inPath = path.resolve(tmpRoot, `aeon-in-${token}.glb`);
+      const outPath = path.resolve(tmpRoot, `aeon-out-${token}.glb`);
+      if (
+        !inPath.startsWith(tmpRoot + path.sep) ||
+        !outPath.startsWith(tmpRoot + path.sep)
+      ) {
+        res.status(500).json({ error: 'Temporary file path validation failed.' });
+        return;
+      }
+
+      try {
+        await fs.promises.writeFile(inPath, body);
+        await execFileAsync(
+          'python3',
+          [scriptPath, '--input', inPath, '--output', outPath, '--verify'],
+          {
+            timeout: 30_000,
+            maxBuffer: 4 * 1024 * 1024,
+          }
+        );
+        const riggedBuffer = await fs.promises.readFile(outPath);
+        res.setHeader('Content-Type', 'model/gltf-binary');
+        res.setHeader('X-AEON-Auto-Rigged', 'true');
+        res.setHeader('X-AEON-Morph-Count', '52');
+        res.send(riggedBuffer);
+      } catch (err) {
+        console.error('[AEON Auto-Rig] Failed to rig custom GLB:', err);
+        res.status(500).json({
+          error: 'Auto-rigging failed for this GLB model.',
+        });
+      } finally {
+        void fs.promises.unlink(inPath).catch(() => {});
+        void fs.promises.unlink(outPath).catch(() => {});
+      }
+    }
+  );
 
   // --- Presets API ---
   app.get('/api/presets', (_req, res) => {
@@ -1165,6 +1274,11 @@ export class ErrorOverlay extends HTMLElement {
     const rawTone = (reqUrl.searchParams.get('tone') || 'adaptive') as ConversationToneMode;
     const allowedTones = new Set<ConversationToneMode>(['adaptive', 'funny', 'genz', 'serious']);
     const safeTone: ConversationToneMode = allowedTones.has(rawTone) ? rawTone : 'adaptive';
+    const rawPedestalMode = (reqUrl.searchParams.get('pedestalMode') || 'unknot') as AeonPedestalMode;
+    const allowedPedestalModes = new Set<AeonPedestalMode>(['pulse', 'unknot', 'spark']);
+    const safePedestalMode: AeonPedestalMode = allowedPedestalModes.has(rawPedestalMode)
+      ? rawPedestalMode
+      : 'unknot';
 
     let session: Awaited<ReturnType<ReturnType<typeof createGeminiClient>['live']['connect']>> | null = null;
     let isClosing = false;
@@ -1201,6 +1315,7 @@ export class ErrorOverlay extends HTMLElement {
         routines: memory.routines,
         mode: 'voice',
         tone: safeTone,
+        pedestalMode: safePedestalMode,
       });
 
       const connectedSession = await ai.live.connect({

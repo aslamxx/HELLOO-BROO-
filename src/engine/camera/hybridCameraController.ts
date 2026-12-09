@@ -1,6 +1,10 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import type { CameraLodTier, CameraPreset } from '../../types/eon';
+import type {
+  AssistantChoreographyState,
+  CameraLodTier,
+  CameraPreset,
+} from '../../types/eon';
 
 interface CameraGoal {
   position: THREE.Vector3;
@@ -47,6 +51,10 @@ export class HybridCameraController {
   private parallaxTargetY = 0;
   private readonly appliedParallax = new THREE.Vector3();
   private readonly desiredParallax = new THREE.Vector3();
+  private assistantState: AssistantChoreographyState = 'IDLE_LANDING';
+  private dollyTargetMul = 1.0;
+  private dollyCurrentMul = 1.0;
+  private readonly dollyScratchOffset = new THREE.Vector3();
   private readonly presetViews: Record<
     CameraPreset,
     { pos: [number, number, number]; target: [number, number, number] }
@@ -296,8 +304,44 @@ export class HybridCameraController {
     this.goal = { position: pos, target };
   }
 
+  private buildScaledHeroGoal(mul: number): CameraGoal {
+    const view = this.presetViews.hero;
+    const baseTarget = new THREE.Vector3(...view.target);
+    const basePos = new THREE.Vector3(...view.pos);
+    const offset = basePos.sub(baseTarget).multiplyScalar(mul);
+    // Subtle vertical lift when dollying in 12% so portrait framing centers cleanly above the Live Audio Capsule
+    const portraitLift = Math.max(0, 1 - mul) * 1.15;
+    baseTarget.y += portraitLift;
+    const scaledPos = baseTarget.clone().add(offset);
+    return { position: scaledPos, target: baseTarget };
+  }
+
+  /**
+   * 4-state portrait dolly choreography:
+   * Moves ~12% closer (0.88x relative zoom multiplier) in active voice states,
+   * pauses auto-damping while the user is dragging/orbiting, and gently recenters
+   * on IDLE_LANDING <-> active session transitions or double-click reset.
+   */
+  setAssistantChoreographyState(state: AssistantChoreographyState) {
+    if (state === this.assistantState) return;
+    const wasIdle = this.assistantState === 'IDLE_LANDING';
+    const isIdle = state === 'IDLE_LANDING';
+    this.assistantState = state;
+    this.dollyTargetMul = isIdle ? 1.0 : 0.88;
+
+    if (wasIdle !== isIdle && !this.manualActive && !this.touchGestureActive && !this.locked) {
+      this.touchGoalActive = false;
+      this.idleOrbit = false;
+      this.goal = this.buildScaledHeroGoal(this.dollyTargetMul);
+      this.dollyCurrentMul = this.dollyTargetMul;
+    }
+  }
+
   reset() {
-    this.applyPreset('hero');
+    this.touchGoalActive = false;
+    this.idleOrbit = false;
+    this.goal = this.buildScaledHeroGoal(this.dollyTargetMul);
+    this.dollyCurrentMul = this.dollyTargetMul;
   }
 
   setImmediatePose(pos: THREE.Vector3, target: THREE.Vector3) {
@@ -382,6 +426,30 @@ export class HybridCameraController {
     }
 
     if (!this.touchGestureActive && !this.touchGoalActive) {
+      // Apply relative zoom multiplier around OrbitControls if state changed while user was dragging
+      if (
+        !this.manualActive &&
+        !this.goal &&
+        !this.locked &&
+        Math.abs(this.dollyCurrentMul - this.dollyTargetMul) > 0.0005
+      ) {
+        const prevMul = this.dollyCurrentMul;
+        this.dollyCurrentMul = reducedMotion
+          ? this.dollyTargetMul
+          : THREE.MathUtils.damp(this.dollyCurrentMul, this.dollyTargetMul, 3.6, safeDt);
+        const ratio = this.dollyCurrentMul / Math.max(0.2, prevMul);
+        this.dollyScratchOffset.copy(this.camera.position).sub(this.controls.target);
+        const curDist = this.dollyScratchOffset.length();
+        const nextDist = THREE.MathUtils.clamp(
+          curDist * ratio,
+          this.controls.minDistance,
+          this.controls.maxDistance
+        );
+        if (curDist > 1e-4) {
+          this.dollyScratchOffset.multiplyScalar(nextDist / curDist);
+          this.camera.position.copy(this.controls.target).add(this.dollyScratchOffset);
+        }
+      }
       this.controls.update();
     }
 

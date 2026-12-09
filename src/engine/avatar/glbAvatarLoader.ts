@@ -2,7 +2,12 @@ import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
-import type { AudioSpectrumFrame, CameraLodTier } from '../../types/eon';
+import type {
+  AssistantChoreographySnapshot,
+  AudioSpectrumFrame,
+  AvatarFacialTelemetry,
+  CameraLodTier,
+} from '../../types/eon';
 import type { AvatarExpressionOutput } from './avatarVoiceDriver';
 import type { AvatarGazeInput, AvatarIntroReveal, EonAvatarHandle } from './avatarTypes';
 
@@ -74,16 +79,37 @@ export async function discoverDefaultAvatarUrl(
 
 interface BoundMorphTarget {
   influences: number[];
+  nameByIndex: string[];
+  // Lip-sync viseme channels
   jawOpenIndices: number[];
-  mouthWideIndices: number[];
+  mouthLowerDownIndices: number[];
+  mouthUpperUpIndices: number[];
+  mouthStretchIndices: number[];
   mouthFunnelIndices: number[];
+  mouthPuckerIndices: number[];
   mouthCloseIndices: number[];
+  mouthPressIndices: number[];
   visemeAAIndices: number[];
   visemeEEIndices: number[];
   visemeOOIndices: number[];
-  blinkIndices: number[];
-  browIndices: number[];
-  browFurrowIndices: number[];
+  // Bilateral eye blink & expression channels
+  blinkLeftIndices: number[];
+  blinkRightIndices: number[];
+  eyeWideIndices: number[];
+  eyeSquintIndices: number[];
+  // 8 ARKit eye-look gaze morph channels
+  eyeLookInLeftIndices: number[];
+  eyeLookOutLeftIndices: number[];
+  eyeLookUpLeftIndices: number[];
+  eyeLookDownLeftIndices: number[];
+  eyeLookInRightIndices: number[];
+  eyeLookOutRightIndices: number[];
+  eyeLookUpRightIndices: number[];
+  eyeLookDownRightIndices: number[];
+  // Brows, cheeks & mouth emotion channels
+  browInnerUpIndices: number[];
+  browOuterUpIndices: number[];
+  browDownIndices: number[];
   cheekSquintIndices: number[];
   mouthFrownIndices: number[];
   smileIndices: number[];
@@ -105,6 +131,7 @@ interface HoloShaderUniforms {
   uHeight: { value: number };
   uBottomFadeHeight: { value: number };
   uStaticFaceDeform: { value: number };
+  uJawOpen: { value: number };
   uMouthOpen: { value: number };
   uMouthWide: { value: number };
   uBlinkWeight: { value: number };
@@ -150,48 +177,6 @@ function createContactShadowTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-function createEmitterDiscTexture(): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 256;
-  const ctx = canvas.getContext('2d');
-  if (ctx) {
-    const grad = ctx.createRadialGradient(128, 128, 6, 128, 128, 124);
-    grad.addColorStop(0.0, 'rgba(56, 189, 248, 0.62)');
-    grad.addColorStop(0.32, 'rgba(168, 85, 247, 0.36)');
-    grad.addColorStop(0.68, 'rgba(56, 189, 248, 0.12)');
-    grad.addColorStop(0.92, 'rgba(139, 92, 246, 0.03)');
-    grad.addColorStop(1.0, 'rgba(8, 8, 10, 0.0)');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, 256, 256);
-  }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-function createEmitterSkirtTexture(): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 64;
-  canvas.height = 256;
-  const ctx = canvas.getContext('2d');
-  if (ctx) {
-    const grad = ctx.createLinearGradient(0, 256, 0, 0);
-    grad.addColorStop(0.0, 'rgba(56, 189, 248, 0.0)');
-    grad.addColorStop(0.14, 'rgba(56, 189, 248, 0.55)');
-    grad.addColorStop(0.42, 'rgba(168, 85, 247, 0.24)');
-    grad.addColorStop(0.78, 'rgba(139, 92, 246, 0.05)');
-    grad.addColorStop(1.0, 'rgba(8, 8, 10, 0.0)');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, 64, 256);
-  }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = THREE.ClampToEdgeWrapping;
-  tex.wrapT = THREE.ClampToEdgeWrapping;
-  return tex;
-}
-
 /**
  * Normalizes albedo texture color space, enables crisp anisotropic filtering,
  * and enhances MeshStandardMaterial / MeshPhysicalMaterial with a silhouette-only
@@ -200,7 +185,8 @@ function createEmitterSkirtTexture(): THREE.CanvasTexture {
 function enhanceAvatarMaterial(
   mat: THREE.Material,
   uniforms: HoloShaderUniforms,
-  isSoftwareGl: boolean
+  isSoftwareGl: boolean,
+  hasMouthSeamAttr = false
 ): void {
   const stdMat = mat as THREE.MeshStandardMaterial;
 
@@ -230,7 +216,6 @@ function enhanceAvatarMaterial(
     !isSoftwareGl &&
     (mat instanceof THREE.MeshStandardMaterial || mat instanceof THREE.MeshPhysicalMaterial)
   ) {
-    // Enable clean alpha fade-out on the bottom edge of sculpted busts while keeping z-sorting crisp
     if (uniforms.uBottomFadeHeight.value > 0.001) {
       mat.transparent = true;
       mat.depthWrite = true;
@@ -248,6 +233,7 @@ function enhanceAvatarMaterial(
       shader.uniforms.uHeight = uniforms.uHeight;
       shader.uniforms.uBottomFadeHeight = uniforms.uBottomFadeHeight;
       shader.uniforms.uStaticFaceDeform = uniforms.uStaticFaceDeform;
+      shader.uniforms.uJawOpen = uniforms.uJawOpen;
       shader.uniforms.uMouthOpen = uniforms.uMouthOpen;
       shader.uniforms.uMouthWide = uniforms.uMouthWide;
       shader.uniforms.uBlinkWeight = uniforms.uBlinkWeight;
@@ -258,6 +244,7 @@ function enhanceAvatarMaterial(
         .replace(
           '#include <common>',
           `#include <common>
+          ${hasMouthSeamAttr ? 'attribute float _aeon_mouth_mask;' : ''}
           uniform float uMinY;
           uniform float uHeight;
           uniform float uStaticFaceDeform;
@@ -268,7 +255,8 @@ function enhanceAvatarMaterial(
           uniform float uBrowLift;
           varying vec3 vEonWorldPos;
           varying vec3 vEonWorldNormal;
-          varying float vEonEyeMask;`
+          varying float vEonEyeMask;
+          varying float vEonMouthSeam;`
         )
         .replace(
           '#include <begin_vertex>',
@@ -276,22 +264,19 @@ function enhanceAvatarMaterial(
           vec4 eonPreWorld = modelMatrix * vec4(transformed, 1.0);
           float eonYNorm = clamp((eonPreWorld.y - uMinY) / max(0.001, uHeight), 0.0, 1.0);
           float eonFrontFace = smoothstep(0.0, 0.35, eonPreWorld.z) * smoothstep(0.55, 0.0, abs(eonPreWorld.x));
-          // Anatomically localized facial zones for unrigged textured busts (zero effect on rigged/morph GLBs)
           float eonMouthZone = exp(-pow((eonYNorm - 0.56) / 0.062, 2.0)) * smoothstep(0.32, 0.0, abs(eonPreWorld.x)) * eonFrontFace;
           float eonCheekZone = exp(-pow((eonYNorm - 0.62) / 0.065, 2.0)) * smoothstep(0.05, 0.24, abs(eonPreWorld.x)) * smoothstep(0.45, 0.2, abs(eonPreWorld.x)) * eonFrontFace;
           float eonBrowZone = exp(-pow((eonYNorm - 0.745) / 0.045, 2.0)) * smoothstep(0.38, 0.0, abs(eonPreWorld.x)) * eonFrontFace;
           float eonEyeZone = exp(-pow((eonYNorm - 0.695) / 0.026, 2.0)) * smoothstep(0.05, 0.16, abs(eonPreWorld.x)) * smoothstep(0.34, 0.18, abs(eonPreWorld.x)) * eonFrontFace;
           vEonEyeMask = eonEyeZone * uStaticFaceDeform;
+          vEonMouthSeam = ${hasMouthSeamAttr ? 'clamp(_aeon_mouth_mask, 0.0, 1.0)' : '0.0'};
 
           if (uStaticFaceDeform > 0.5) {
-            // Frequency-driven lip-sync jaw/mouth articulation
             transformed.y -= eonMouthZone * uMouthOpen * 0.026;
             transformed.z += eonMouthZone * (uMouthOpen * 0.012 + uMouthWide * 0.008);
             transformed.x *= 1.0 + eonMouthZone * (uMouthWide * 0.032 + uSmileWeight * 0.022);
-            // Sentiment micro-expressions (cheek smile lift + brow lift)
             transformed.y += eonCheekZone * uSmileWeight * 0.014;
             transformed.y += eonBrowZone * uBrowLift * 0.012;
-            // Subtle upper-eyelid blink dip
             transformed.y -= eonEyeZone * uBlinkWeight * 0.009;
           }`
         )
@@ -314,10 +299,12 @@ function enhanceAvatarMaterial(
           uniform float uMinY;
           uniform float uHeight;
           uniform float uBottomFadeHeight;
+          uniform float uJawOpen;
           uniform float uBlinkWeight;
           varying vec3 vEonWorldPos;
           varying vec3 vEonWorldNormal;
-          varying float vEonEyeMask;`
+          varying float vEonEyeMask;
+          varying float vEonMouthSeam;`
         )
         .replace(
           '#include <dithering_fragment>',
@@ -325,7 +312,6 @@ function enhanceAvatarMaterial(
           vec3 eonViewDir = normalize(cameraPosition - vEonWorldPos);
           vec3 eonNorm = normalize(vEonWorldNormal);
           float eonNdotV = clamp(dot(eonNorm, eonViewDir), 0.0, 1.0);
-          // Cool violet (left) to cyan (right) grazing silhouette Fresnel separates hair & shoulders from dark obsidian
           float eonRim = pow(1.0 - eonNdotV, 3.2);
           float eonUpperRimBoost = smoothstep(0.28, 0.85, clamp((vEonWorldPos.y - uMinY) / max(0.001, uHeight), 0.0, 1.0));
           float eonSideMix = clamp(eonNorm.x * 0.55 + 0.5, 0.0, 1.0);
@@ -334,7 +320,6 @@ function enhanceAvatarMaterial(
           float eonSweepBand = smoothstep(0.14, 0.0, abs(eonHeightNorm - uMaterialize)) * (1.0 - step(0.995, uMaterialize));
           float eonRevealMask = smoothstep(uMaterialize + 0.04, uMaterialize - 0.02, eonHeightNorm);
 
-          // Smooth vertical torso alpha fade-out at the bottom hem (eliminates hard mesh cutoff)
           float eonBottomFade = uBottomFadeHeight > 0.001
             ? smoothstep(0.015, uBottomFadeHeight, eonHeightNorm)
             : 1.0;
@@ -342,7 +327,11 @@ function enhanceAvatarMaterial(
             ? smoothstep(uBottomFadeHeight + 0.08, 0.04, eonHeightNorm) * eonBottomFade
             : 0.0;
 
-          // Subtle soft-lid blink shadow on static sculpted bust eyes
+          // Dynamic inner lip-seam oral cavity shading when jawOpen > 0.1
+          float eonSeamDepth = smoothstep(0.10, 0.50, uJawOpen) * vEonMouthSeam;
+          vec3 eonSeamTint = mix(vec3(1.0), vec3(0.30, 0.22, 0.24), eonSeamDepth);
+          gl_FragColor.rgb *= eonSeamTint;
+
           gl_FragColor.rgb *= 1.0 - clamp(vEonEyeMask * uBlinkWeight * 0.42, 0.0, 0.48);
           gl_FragColor.rgb += eonRimCol * eonRim * (0.30 + uRimStrength * 0.68) * (0.72 + eonUpperRimBoost * 0.45);
           gl_FragColor.rgb += mix(uRimCyanColor, uRimVioletColor, 0.48) * eonBottomGlowBand * 0.34;
@@ -352,7 +341,8 @@ function enhanceAvatarMaterial(
           #include <dithering_fragment>`
         );
     };
-    mat.customProgramCacheKey = () => 'eon-aeon-bust-fresnel-fade-v3';
+    mat.customProgramCacheKey = () =>
+      hasMouthSeamAttr ? 'eon-aeon-bust-fresnel-fade-v4-seam' : 'eon-aeon-bust-fresnel-fade-v4';
     mat.needsUpdate = true;
   }
 }
@@ -362,43 +352,100 @@ function collectMorphBindings(mesh: THREE.Mesh): BoundMorphTarget | null {
   const influences = mesh.morphTargetInfluences;
   if (!dict || !influences) return null;
 
+  const nameByIndex: string[] = new Array<string>(influences.length).fill('');
   const entry: BoundMorphTarget = {
     influences,
+    nameByIndex,
     jawOpenIndices: [],
-    mouthWideIndices: [],
+    mouthLowerDownIndices: [],
+    mouthUpperUpIndices: [],
+    mouthStretchIndices: [],
     mouthFunnelIndices: [],
+    mouthPuckerIndices: [],
     mouthCloseIndices: [],
+    mouthPressIndices: [],
     visemeAAIndices: [],
     visemeEEIndices: [],
     visemeOOIndices: [],
-    blinkIndices: [],
-    browIndices: [],
-    browFurrowIndices: [],
+    blinkLeftIndices: [],
+    blinkRightIndices: [],
+    eyeWideIndices: [],
+    eyeSquintIndices: [],
+    eyeLookInLeftIndices: [],
+    eyeLookOutLeftIndices: [],
+    eyeLookUpLeftIndices: [],
+    eyeLookDownLeftIndices: [],
+    eyeLookInRightIndices: [],
+    eyeLookOutRightIndices: [],
+    eyeLookUpRightIndices: [],
+    eyeLookDownRightIndices: [],
+    browInnerUpIndices: [],
+    browOuterUpIndices: [],
+    browDownIndices: [],
     cheekSquintIndices: [],
     mouthFrownIndices: [],
     smileIndices: [],
   };
 
   for (const [rawName, idx] of Object.entries(dict)) {
+    if (idx >= 0 && idx < nameByIndex.length) {
+      nameByIndex[idx] = rawName;
+    }
     const n = rawName.toLowerCase();
-    if (/jaw.?open|mouth.?open|vrc\.v_aa|viseme_aa|^aa$|^a$|open_mouth/.test(n)) {
+
+    if (n === 'jawopen' || /jaw.?open|mouth.?open|vrc\.v_aa|viseme_aa|^aa$|^a$|open_mouth/.test(n)) {
       entry.jawOpenIndices.push(idx);
       if (/aa|^a$/.test(n)) entry.visemeAAIndices.push(idx);
-    } else if (/viseme_e|viseme_ih|vrc\.v_e|vrc\.v_ih|mouth.?stretch|mouth.?wide|^e$/.test(n)) {
-      entry.mouthWideIndices.push(idx);
+    } else if (/mouth.?lower.?down/.test(n)) {
+      entry.mouthLowerDownIndices.push(idx);
+    } else if (/mouth.?upper.?up/.test(n)) {
+      entry.mouthUpperUpIndices.push(idx);
+    } else if (/mouth.?stretch|viseme_e|viseme_ih|vrc\.v_e|vrc\.v_ih|mouth.?wide|^e$/.test(n)) {
+      entry.mouthStretchIndices.push(idx);
       entry.visemeEEIndices.push(idx);
-    } else if (/viseme_o|viseme_u|vrc\.v_oh|vrc\.v_ou|mouth.?funnel|mouth.?pucker|^o$/.test(n)) {
+    } else if (/mouth.?funnel|viseme_o|vrc\.v_oh|^o$/.test(n)) {
       entry.mouthFunnelIndices.push(idx);
       entry.visemeOOIndices.push(idx);
-    } else if (/mouth.?close|viseme_pp|viseme_sil|vrc\.v_pp|mouth.?press/.test(n)) {
+    } else if (/mouth.?pucker|viseme_u|vrc\.v_ou/.test(n)) {
+      entry.mouthPuckerIndices.push(idx);
+    } else if (/mouth.?close|viseme_pp|viseme_sil|vrc\.v_pp/.test(n)) {
       entry.mouthCloseIndices.push(idx);
-    } else if (/eyeblinkleft|eyeblinkright|eyesclosed|blink_left|blink_right|blink|eye.?close/.test(n)) {
-      entry.blinkIndices.push(idx);
-    } else if (/brow.?inner.?up|brow.?up|brow.?outer.?up/.test(n)) {
-      entry.browIndices.push(idx);
+    } else if (/mouth.?press/.test(n)) {
+      entry.mouthPressIndices.push(idx);
+    } else if (/eyeblinkleft|blink_left/.test(n)) {
+      entry.blinkLeftIndices.push(idx);
+    } else if (/eyeblinkright|blink_right/.test(n)) {
+      entry.blinkRightIndices.push(idx);
+    } else if (/eyesclosed|blink|eye.?close/.test(n)) {
+      entry.blinkLeftIndices.push(idx);
+      entry.blinkRightIndices.push(idx);
+    } else if (/eyewide/.test(n)) {
+      entry.eyeWideIndices.push(idx);
+    } else if (/eyesquint/.test(n)) {
+      entry.eyeSquintIndices.push(idx);
+    } else if (/eyelookinleft/.test(n)) {
+      entry.eyeLookInLeftIndices.push(idx);
+    } else if (/eyelookoutleft/.test(n)) {
+      entry.eyeLookOutLeftIndices.push(idx);
+    } else if (/eyelookupleft/.test(n)) {
+      entry.eyeLookUpLeftIndices.push(idx);
+    } else if (/eyelookdownleft/.test(n)) {
+      entry.eyeLookDownLeftIndices.push(idx);
+    } else if (/eyelookinright/.test(n)) {
+      entry.eyeLookInRightIndices.push(idx);
+    } else if (/eyelookoutright/.test(n)) {
+      entry.eyeLookOutRightIndices.push(idx);
+    } else if (/eyelookupright/.test(n)) {
+      entry.eyeLookUpRightIndices.push(idx);
+    } else if (/eyelookdownright/.test(n)) {
+      entry.eyeLookDownRightIndices.push(idx);
+    } else if (/brow.?inner.?up/.test(n)) {
+      entry.browInnerUpIndices.push(idx);
+    } else if (/brow.?outer.?up|brow.?up/.test(n)) {
+      entry.browOuterUpIndices.push(idx);
     } else if (/brow.?down|brow.?furrow|frown.?brow/.test(n)) {
-      entry.browFurrowIndices.push(idx);
-    } else if (/cheek.?squint|eye.?squint/.test(n)) {
+      entry.browDownIndices.push(idx);
+    } else if (/cheek.?squint/.test(n)) {
       entry.cheekSquintIndices.push(idx);
     } else if (/mouth.?frown|frown/.test(n)) {
       entry.mouthFrownIndices.push(idx);
@@ -409,17 +456,18 @@ function collectMorphBindings(mesh: THREE.Mesh): BoundMorphTarget | null {
 
   const totalBound =
     entry.jawOpenIndices.length +
-    entry.mouthWideIndices.length +
+    entry.mouthLowerDownIndices.length +
+    entry.mouthUpperUpIndices.length +
+    entry.mouthStretchIndices.length +
     entry.mouthFunnelIndices.length +
+    entry.mouthPuckerIndices.length +
     entry.mouthCloseIndices.length +
-    entry.visemeAAIndices.length +
-    entry.visemeEEIndices.length +
-    entry.visemeOOIndices.length +
-    entry.blinkIndices.length +
-    entry.browIndices.length +
-    entry.browFurrowIndices.length +
-    entry.cheekSquintIndices.length +
-    entry.mouthFrownIndices.length +
+    entry.mouthPressIndices.length +
+    entry.blinkLeftIndices.length +
+    entry.blinkRightIndices.length +
+    entry.eyeLookInLeftIndices.length +
+    entry.eyeLookOutRightIndices.length +
+    entry.browInnerUpIndices.length +
     entry.smileIndices.length;
 
   return totalBound > 0 ? entry : null;
@@ -697,6 +745,7 @@ function buildGlbAvatarHandle(
     uHeight: { value: Math.max(0.5, restWorldBounds.max.y - restWorldBounds.min.y) },
     uBottomFadeHeight: { value: isFullBody ? 0.0 : 0.21 },
     uStaticFaceDeform: { value: 0 },
+    uJawOpen: { value: 0 },
     uMouthOpen: { value: 0 },
     uMouthWide: { value: 0 },
     uBlinkWeight: { value: 0 },
@@ -742,6 +791,7 @@ function buildGlbAvatarHandle(
         totalMorphCount += Object.keys(mesh.morphTargetDictionary).length;
       }
 
+      const hasMouthSeamAttr = Boolean(mesh.geometry?.getAttribute('_aeon_mouth_mask'));
       const mats = Array.isArray(mesh.material)
         ? mesh.material
         : mesh.material
@@ -750,7 +800,7 @@ function buildGlbAvatarHandle(
       for (const m of mats) {
         if (m && !enhancedMats.has(m)) {
           enhancedMats.add(m);
-          enhanceAvatarMaterial(m, shaderUniforms, isSoftwareGl);
+          enhanceAvatarMaterial(m, shaderUniforms, isSoftwareGl, hasMouthSeamAttr);
         }
       }
 
@@ -798,9 +848,13 @@ function buildGlbAvatarHandle(
     (sum, t) =>
       sum +
       t.jawOpenIndices.length +
-      t.mouthWideIndices.length +
+      t.mouthLowerDownIndices.length +
+      t.mouthUpperUpIndices.length +
+      t.mouthStretchIndices.length +
       t.mouthFunnelIndices.length +
-      t.mouthCloseIndices.length,
+      t.mouthPuckerIndices.length +
+      t.mouthCloseIndices.length +
+      t.mouthPressIndices.length,
     0
   );
   const hasJawMorph = boundMorphs.some(
@@ -856,96 +910,181 @@ function buildGlbAvatarHandle(
       .map(([k, v]) => `${k}:${v?.bone.name}`),
   });
 
-  // Grounded obsidian pedestal + glowing holographic emitter rings & soft light curtain beneath the bust
+  // Void-blended emitter foundation + radial #A855F7->#D946EF glow disc, volumetric vertical beam & shoulder hex frame
   const helperDisposables: Array<{ dispose: () => void }> = [];
 
-  const plinthGeo = new THREE.CylinderGeometry(1.12, 1.38, 0.168, isSoftwareGl ? 32 : 64);
+  // Ultra-subtle matte obsidian anchor pad (zero hard silver rim so the bust blends into #060609)
+  const plinthGeo = new THREE.CylinderGeometry(1.06, 1.32, 0.14, isSoftwareGl ? 32 : 64);
   const plinthMat = new THREE.MeshStandardMaterial({
-    color: 0x090910,
-    metalness: 0.82,
-    roughness: 0.24,
-    emissive: 0x120a24,
-    emissiveIntensity: 0.36,
+    color: 0x060609,
+    metalness: 0.12,
+    roughness: 0.92,
+    transparent: true,
+    opacity: 0.36,
+    depthWrite: false,
   });
   const plinthMesh = new THREE.Mesh(plinthGeo, plinthMat);
-  plinthMesh.position.set(0, 0.084, 0);
-  plinthMesh.receiveShadow = true;
+  plinthMesh.position.set(0, 0.07, 0);
   root.add(plinthMesh);
   helperDisposables.push(plinthGeo, plinthMat);
 
   const contactShadowTex = createContactShadowTexture();
-  const contactShadowGeo = new THREE.CircleGeometry(1.06, isSoftwareGl ? 24 : 48);
+  const contactShadowGeo = new THREE.CircleGeometry(1.12, isSoftwareGl ? 24 : 48);
   const contactShadowMat = new THREE.MeshBasicMaterial({
     map: contactShadowTex,
     transparent: true,
-    opacity: isFullBody ? 0.82 : 0.48,
+    opacity: isFullBody ? 0.65 : 0.34,
     depthWrite: false,
   });
   const contactShadow = new THREE.Mesh(contactShadowGeo, contactShadowMat);
   contactShadow.rotation.x = -Math.PI / 2;
-  contactShadow.position.set(0, PLINTH_SURFACE_Y + 0.003, 0);
+  contactShadow.position.set(0, PLINTH_SURFACE_Y + 0.002, 0);
   root.add(contactShadow);
   helperDisposables.push(contactShadowTex, contactShadowGeo, contactShadowMat);
 
-  // Soft glowing holographic emitter pad right beneath the vertically faded lower torso
-  const emitterDiscTex = createEmitterDiscTexture();
-  const emitterDiscGeo = new THREE.CircleGeometry(1.38, isSoftwareGl ? 28 : 56);
-  const emitterDiscMat = new THREE.MeshBasicMaterial({
-    map: emitterDiscTex,
+  // Soft radial alpha-falloff emitter glow disc (#A855F7 -> #D946EF -> transparent into void)
+  const emitterDiscUniforms = {
+    uColorInner: { value: new THREE.Color(0xa855f7) },
+    uColorOuter: { value: new THREE.Color(0xd946ef) },
+    uOpacity: { value: 0.56 },
+    uTime: { value: 0 },
+  };
+  const emitterDiscGeo = new THREE.CircleGeometry(1.95, isSoftwareGl ? 32 : 64);
+  const emitterDiscMat = new THREE.ShaderMaterial({
+    uniforms: emitterDiscUniforms,
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      precision highp float;
+      uniform vec3 uColorInner;
+      uniform vec3 uColorOuter;
+      uniform float uOpacity;
+      uniform float uTime;
+      varying vec2 vUv;
+      void main() {
+        vec2 p = (vUv - 0.5) * 2.0;
+        float r = length(p);
+        if (r >= 1.0) discard;
+        // Soft Gaussian core + feathered outer aura dissolving smoothly to 0.0
+        float core = exp(-r * r * 5.2);
+        float halo = pow(max(0.0, 1.0 - r), 2.35) * 0.68;
+        float softRing = exp(-pow((r - 0.46) / 0.11, 2.0)) * 0.28;
+        float shimmer = 0.94 + 0.06 * sin(uTime * 1.4 - r * 5.0);
+        vec3 col = mix(uColorInner, uColorOuter, smoothstep(0.18, 0.78, r));
+        float alpha = (core * 0.62 + halo * 0.44 + softRing) * smoothstep(1.0, 0.58, r) * shimmer * uOpacity;
+        gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.85));
+      }
+    `,
     transparent: true,
-    opacity: 0.54,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
+    toneMapped: false,
   });
   const emitterDisc = new THREE.Mesh(emitterDiscGeo, emitterDiscMat);
   emitterDisc.rotation.x = -Math.PI / 2;
   emitterDisc.position.set(0, PLINTH_SURFACE_Y + 0.014, 0);
   root.add(emitterDisc);
-  helperDisposables.push(emitterDiscTex, emitterDiscGeo, emitterDiscMat);
+  helperDisposables.push(emitterDiscGeo, emitterDiscMat);
 
-  // Delicate upward holographic emitter light veil dissolving into the bottom edge of the torso
-  const emitterSkirtTex = createEmitterSkirtTexture();
+  // Faint vertical volumetric projection beam + 450ms upward THINKING pulse shader
+  const beamHeight = isFullBody ? 2.6 : 2.35;
+  const beamUniforms = {
+    uColor: { value: new THREE.Color(0xa855f7) },
+    uPulseColor: { value: new THREE.Color(0xd946ef) },
+    uOpacity: { value: isFullBody ? 0.12 : 0.22 },
+    uPulsePos: { value: -0.5 },
+    uPulseStrength: { value: 0 },
+    uTime: { value: 0 },
+  };
   const emitterSkirtGeo = new THREE.CylinderGeometry(
-    1.12,
-    0.88,
-    0.72,
+    1.18,
+    0.94,
+    beamHeight,
     isSoftwareGl ? 28 : 56,
     1,
     true
   );
-  const emitterSkirtMat = new THREE.MeshBasicMaterial({
-    map: emitterSkirtTex,
+  const emitterSkirtMat = new THREE.ShaderMaterial({
+    uniforms: beamUniforms,
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      varying vec3 vNormalView;
+      varying vec3 vViewPos;
+      void main() {
+        vUv = uv;
+        vNormalView = normalize(normalMatrix * normal);
+        vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+        vViewPos = -mvPos.xyz;
+        gl_Position = projectionMatrix * mvPos;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      precision highp float;
+      uniform vec3 uColor;
+      uniform vec3 uPulseColor;
+      uniform float uOpacity;
+      uniform float uPulsePos;
+      uniform float uPulseStrength;
+      uniform float uTime;
+      varying vec2 vUv;
+      varying vec3 vNormalView;
+      varying vec3 vViewPos;
+      void main() {
+        // Soft edge fade using view-facing falloff so cylinder edges never look hard
+        float ndotv = abs(dot(normalize(vNormalView), normalize(vViewPos)));
+        float softSide = pow(ndotv, 1.15);
+        // Smooth vertical fade from emitter pad up into dark void
+        float bottomFade = smoothstep(0.0, 0.14, vUv.y);
+        float topFade = pow(max(0.0, 1.0 - vUv.y), 1.85);
+        float verticalMask = bottomFade * topFade;
+        // Delicate subtle vertical light filaments
+        float streaks = 0.84 + 0.16 * sin(vUv.x * 37.699 + uTime * 0.45);
+        // Single 450ms upward THINKING pulse sweeping vUv.y from 0 -> 1
+        float pulseBand = exp(-pow((vUv.y - uPulsePos) / 0.11, 2.0)) * uPulseStrength * bottomFade * smoothstep(1.0, 0.85, vUv.y);
+        vec3 col = mix(uColor, uPulseColor, clamp(pulseBand * 0.75 + vUv.y * 0.25, 0.0, 1.0));
+        float alpha = (verticalMask * uOpacity * streaks + pulseBand * 0.55) * softSide;
+        gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.75));
+      }
+    `,
     transparent: true,
-    opacity: isFullBody ? 0.08 : 0.22,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
     side: THREE.DoubleSide,
+    toneMapped: false,
   });
   const emitterSkirt = new THREE.Mesh(emitterSkirtGeo, emitterSkirtMat);
-  emitterSkirt.position.set(0, PLINTH_SURFACE_Y + 0.36, 0);
+  emitterSkirt.position.set(0, PLINTH_SURFACE_Y + beamHeight * 0.5, 0);
   root.add(emitterSkirt);
-  helperDisposables.push(emitterSkirtTex, emitterSkirtGeo, emitterSkirtMat);
+  helperDisposables.push(emitterSkirtGeo, emitterSkirtMat);
 
-  const baseRingInnerGeo = new THREE.TorusGeometry(0.96, 0.012, 10, isSoftwareGl ? 40 : 84);
+  // Whisper-soft translucent emitter accent rings (replacing crisp bright rim)
+  const baseRingInnerGeo = new THREE.TorusGeometry(0.98, 0.0065, 8, isSoftwareGl ? 40 : 84);
   const baseRingInnerMat = new THREE.MeshBasicMaterial({
-    color: 0x38bdf8,
+    color: 0xa855f7,
     transparent: true,
-    opacity: 0.72,
+    opacity: 0.34,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
+    toneMapped: false,
   });
   const baseRingInner = new THREE.Mesh(baseRingInnerGeo, baseRingInnerMat);
   baseRingInner.rotation.x = Math.PI / 2;
-  baseRingInner.position.set(0, PLINTH_SURFACE_Y + 0.02, 0);
+  baseRingInner.position.set(0, PLINTH_SURFACE_Y + 0.018, 0);
   root.add(baseRingInner);
 
-  const baseRingOuterGeo = new THREE.TorusGeometry(1.26, 0.01, 10, isSoftwareGl ? 44 : 92);
+  const baseRingOuterGeo = new THREE.TorusGeometry(1.36, 0.0055, 8, isSoftwareGl ? 44 : 92);
   const baseRingOuterMat = new THREE.MeshBasicMaterial({
-    color: 0xa855f7,
+    color: 0xd946ef,
     transparent: true,
-    opacity: 0.58,
+    opacity: 0.24,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
+    toneMapped: false,
   });
   const baseRingOuter = new THREE.Mesh(baseRingOuterGeo, baseRingOuterMat);
   baseRingOuter.rotation.x = Math.PI / 2;
@@ -953,38 +1092,93 @@ function buildGlbAvatarHandle(
   root.add(baseRingOuter);
   helperDisposables.push(baseRingInnerGeo, baseRingInnerMat, baseRingOuterGeo, baseRingOuterMat);
 
-  // Subtle voice-reactive emitter rings near pedestal base (kept well clear of face & chest)
-  const voiceCollarY = PLINTH_SURFACE_Y + 0.16;
-  const vocalRingPalette = [0x38bdf8, 0xa855f7, 0x818cf8];
+  // Shoulder-level holographic hexagonal frame behind AEON (breathes with idle loop, stays crisp in LISTENING, catches THINKING pulse)
+  const createHexLoopGeometry = (radius: number): THREE.BufferGeometry => {
+    const pts: THREE.Vector3[] = [];
+    for (let i = 0; i <= 6; i++) {
+      const a = (i / 6) * Math.PI * 2 + Math.PI / 6;
+      pts.push(new THREE.Vector3(Math.cos(a) * radius, Math.sin(a) * radius, 0));
+    }
+    return new THREE.BufferGeometry().setFromPoints(pts);
+  };
+  const hexFrameGroup = new THREE.Group();
+  const hexFrameCenterY = restWorldBounds.min.y + normSize.y * 0.66;
+  hexFrameGroup.position.set(0, hexFrameCenterY, -0.78);
+
+  const hexOuterGeo = createHexLoopGeometry(1.38);
+  const hexOuterMat = new THREE.LineBasicMaterial({
+    color: 0xa855f7,
+    transparent: true,
+    opacity: 0.22,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    toneMapped: false,
+  });
+  const hexOuterLine = new THREE.Line(hexOuterGeo, hexOuterMat);
+
+  const hexInnerGeo = createHexLoopGeometry(1.25);
+  const hexInnerMat = new THREE.LineBasicMaterial({
+    color: 0xd946ef,
+    transparent: true,
+    opacity: 0.14,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    toneMapped: false,
+  });
+  const hexInnerLine = new THREE.Line(hexInnerGeo, hexInnerMat);
+
+  // Subtle geometric corner accents on the hexagon vertices
+  const hexTickPts: THREE.Vector3[] = [];
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2 + Math.PI / 6;
+    const c = Math.cos(a);
+    const s = Math.sin(a);
+    hexTickPts.push(new THREE.Vector3(c * 1.38, s * 1.38, 0));
+    hexTickPts.push(new THREE.Vector3(c * 1.48, s * 1.48, 0));
+  }
+  const hexTicksGeo = new THREE.BufferGeometry().setFromPoints(hexTickPts);
+  const hexTicksMat = new THREE.LineBasicMaterial({
+    color: 0xa855f7,
+    transparent: true,
+    opacity: 0.26,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    toneMapped: false,
+  });
+  const hexTicks = new THREE.LineSegments(hexTicksGeo, hexTicksMat);
+
+  hexFrameGroup.add(hexOuterLine, hexInnerLine, hexTicks);
+  root.add(hexFrameGroup);
+  helperDisposables.push(hexOuterGeo, hexOuterMat, hexInnerGeo, hexInnerMat, hexTicksGeo, hexTicksMat);
+
+  // Reversible floor emitter ripples: inward-contracting in LISTENING (mic RMS) & outward-radiating in SPEAKING (voice amplitude)
+  const voiceCollarY = PLINTH_SURFACE_Y + 0.024;
   const vocalRings: Array<{
     mesh: THREE.Mesh;
     mat: THREE.MeshBasicMaterial;
     phaseOffset: number;
-    tiltX: number;
-    tiltZ: number;
   }> = [];
 
   for (let i = 0; i < 3; i++) {
     const rGeo = new THREE.TorusGeometry(
-      0.78 + i * 0.18,
-      0.005,
+      1.05,
+      0.0055,
       8,
-      isSoftwareGl ? 32 : 64
+      isSoftwareGl ? 36 : 72
     );
     const rMat = new THREE.MeshBasicMaterial({
-      color: vocalRingPalette[i],
+      color: 0xa855f7,
       transparent: true,
       opacity: 0,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
+      toneMapped: false,
     });
     const rMesh = new THREE.Mesh(rGeo, rMat);
-    const tiltX = Math.PI / 2 + (i - 1) * 0.04;
-    const tiltZ = (i - 1) * 0.03;
-    rMesh.rotation.set(tiltX, 0, tiltZ);
+    rMesh.rotation.x = Math.PI / 2;
     rMesh.position.set(0, voiceCollarY, 0);
     root.add(rMesh);
-    vocalRings.push({ mesh: rMesh, mat: rMat, phaseOffset: i * 0.33, tiltX, tiltZ });
+    vocalRings.push({ mesh: rMesh, mat: rMat, phaseOffset: i / 3 });
     helperDisposables.push(rGeo, rMat);
   }
 
@@ -1026,6 +1220,15 @@ function buildGlbAvatarHandle(
   root.add(hitProxy);
   helperDisposables.push(hitProxyGeo, hitProxyMat);
 
+  // Invisible clickable ring proxy covering the full circular emitter pedestal for Mode Cycling (Pulse / Unknot / Spark)
+  const pedestalHitGeo = new THREE.CylinderGeometry(1.42, 1.48, 0.36, 24);
+  const pedestalHitMat = new THREE.MeshBasicMaterial({ visible: false });
+  const pedestalHitProxy = new THREE.Mesh(pedestalHitGeo, pedestalHitMat);
+  pedestalHitProxy.position.set(0, PLINTH_SURFACE_Y + 0.04, 0);
+  pedestalHitProxy.name = 'EonPedestalModeHitProxy';
+  root.add(pedestalHitProxy);
+  helperDisposables.push(pedestalHitGeo, pedestalHitMat);
+
   // Neural anchor nodes for Synaptic Nebula Network tethering
   const neuralAnchors: THREE.Object3D[] = [];
   const addAnchor = (parent: THREE.Object3D, localPos: [number, number, number]) => {
@@ -1066,25 +1269,43 @@ function buildGlbAvatarHandle(
   }
 
   const violetDefault = new THREE.Color(0xa855f7);
-  const magentaDefault = new THREE.Color(0xd946ef);
   const cyanIridescent = new THREE.Color(0x38bdf8);
+  const magentaSpeaking = new THREE.Color(0xd946ef);
+  const cyanVioletListen = new THREE.Color(0x38bdf8).lerp(violetDefault, 0.42);
   const happyRose = new THREE.Color(0xf472b6);
   const focusedIndigo = new THREE.Color(0x6366f1);
   const empatheticLavender = new THREE.Color(0xc084fc);
   const sentimentTargetColor = new THREE.Color(0xd946ef);
   const sentimentCurrentColor = new THREE.Color(0xd946ef);
-  const accentScratch = new THREE.Color(0xd946ef);
+  const accentScratch = new THREE.Color(0xa855f7);
+
+  // Damped 4-state choreography light & emitter state (zero GC in rAF)
+  const statePrimaryCurrent = new THREE.Color(0xa855f7);
+  const stateSecondaryCurrent = new THREE.Color(0xd946ef);
+  const statePrimaryTarget = new THREE.Color(0xa855f7);
+  const stateSecondaryTarget = new THREE.Color(0xd946ef);
+  let dampedSpeakRimAmp = 0;
+  let dampedMicRippleAmp = 0;
+  let dampedListeningTilt = 0;
+  let ripplePhase = 0;
+  let rippleDirection = 1; // -1 = inward (LISTENING), +1 = outward (SPEAKING)
+
+  const displayFilename =
+    sourceUrl.startsWith('blob:')
+      ? 'custom-avatar.glb'
+      : decodeURIComponent(sourceUrl.split('/').pop() || 'aeon-avatar.glb');
 
   let smoothedSpeak = 0;
-  let smoothedAudio = 0;
   let mouthSyncWasActive = false;
   let targetManualYaw = 0;
   let currentManualYaw = 0;
+  const smoothedEyeLook = { x: 0, y: 0 };
   const smoothedLook = { x: 0, y: 0 };
   const blinkState = {
     nextBlinkTime: 3.1,
     blinkProgress: -1,
     isDoubleBlink: false,
+    manualTriggered: false,
   };
 
   const addManualRotation = (deltaYaw: number) => {
@@ -1099,6 +1320,59 @@ function buildGlbAvatarHandle(
     targetManualYaw = 0;
   };
 
+  const triggerBlink = () => {
+    blinkState.blinkProgress = 0;
+    blinkState.isDoubleBlink = false;
+    blinkState.manualTriggered = true;
+  };
+
+  const getFacialTelemetry = (activeEmotion: string): AvatarFacialTelemetry => {
+    let top1Name = '—';
+    let top1Val = 0;
+    let top2Name = '—';
+    let top2Val = 0;
+    let top3Name = '—';
+    let top3Val = 0;
+
+    for (const target of boundMorphs) {
+      const inf = target.influences;
+      const names = target.nameByIndex;
+      for (let i = 0; i < inf.length; i++) {
+        const w = inf[i];
+        if (w <= 0.005) continue;
+        const n = names[i] || `morph_${i}`;
+        if (w > top1Val) {
+          top3Name = top2Name;
+          top3Val = top2Val;
+          top2Name = top1Name;
+          top2Val = top1Val;
+          top1Name = n;
+          top1Val = w;
+        } else if (w > top2Val) {
+          top3Name = top2Name;
+          top3Val = top2Val;
+          top2Name = n;
+          top2Val = w;
+        } else if (w > top3Val) {
+          top3Name = n;
+          top3Val = w;
+        }
+      }
+    }
+
+    const topShapes: Array<{ name: string; weight: number }> = [];
+    if (top1Val > 0.005) topShapes.push({ name: top1Name, weight: top1Val });
+    if (top2Val > 0.005) topShapes.push({ name: top2Name, weight: top2Val });
+    if (top3Val > 0.005) topShapes.push({ name: top3Name, weight: top3Val });
+
+    return {
+      filename: displayFilename,
+      morphCount: totalMorphCount,
+      activeEmotion,
+      topShapes,
+    };
+  };
+
   const getNeuralAnchors = (out: THREE.Vector3[]): number => {
     root.updateMatrixWorld(false);
     for (let i = 0; i < neuralAnchors.length; i++) {
@@ -1109,6 +1383,10 @@ function buildGlbAvatarHandle(
   };
 
   const getAvatarBounds = (out: THREE.Box3): THREE.Box3 => out.copy(restWorldBounds);
+  const getPedestalWorldCenter = (out: THREE.Vector3): THREE.Vector3 => {
+    root.updateMatrixWorld(false);
+    return out.set(0, PLINTH_SURFACE_Y + 0.06, 0).applyMatrix4(root.matrixWorld);
+  };
 
   const update = (
     dt: number,
@@ -1121,10 +1399,12 @@ function buildGlbAvatarHandle(
     introReveal?: AvatarIntroReveal,
     _cameraPos?: THREE.Vector3,
     syncMouthToVoice = true,
-    gaze?: AvatarGazeInput
+    gaze?: AvatarGazeInput,
+    choreography?: AssistantChoreographySnapshot
   ) => {
     const safeDt = Math.min(0.05, Math.max(0.001, dt));
     const motion = reducedMotion ? 0.18 : 1.0;
+    const choreoState = choreography?.state ?? 'IDLE_LANDING';
 
     if (mixer && !reducedMotion) {
       mixer.update(safeDt);
@@ -1150,63 +1430,79 @@ function buildGlbAvatarHandle(
     const syllablePulse = expr.syllablePulse;
     const isSpeaking =
       syncMouthToVoice &&
-      (speechEnergy > 0.03 || expr.jawOpen > 0.03 || spectrum.agent > 0.03);
+      (speechEnergy > 0.02 ||
+        expr.jawOpen > 0.02 ||
+        expr.mouthFunnel > 0.02 ||
+        expr.mouthStretch > 0.02 ||
+        expr.mouthClose > 0.02 ||
+        spectrum.agent > 0.02);
     const targetSpeak = isSpeaking ? 1 : 0;
     smoothedSpeak += (targetSpeak - smoothedSpeak) * Math.min(1, safeDt * 8.0);
 
-    // --- A. REAL-TIME VOICE LIP-SYNC ENVELOPE (fast attack, natural decay + syllable wave) ---
-    const targetLevel = isSpeaking
-      ? THREE.MathUtils.clamp(Math.max(spectrum.agent, speechEnergy) * 1.35, 0, 1)
-      : 0;
-    const audioLerpSpeed = targetLevel > smoothedAudio ? 22 : 12;
-    smoothedAudio = THREE.MathUtils.lerp(
-      smoothedAudio,
-      targetLevel,
-      1 - Math.exp(-audioLerpSpeed * safeDt)
-    );
-    const syllableWave = isSpeaking
-      ? 0.75 + 0.25 * Math.sin(elapsed * 19.0) * Math.cos(elapsed * 11.3)
-      : 0;
-    const mouthValue = smoothedAudio * syllableWave;
+    // Subtle attentive 2.5° micro-head tilt in LISTENING state
+    const targetListenTilt = choreoState === 'LISTENING' ? 0.044 * motion : 0;
+    dampedListeningTilt = THREE.MathUtils.damp(dampedListeningTilt, targetListenTilt, 4.2, safeDt);
 
-    // --- B. NATURAL PROCEDURAL EYE BLINKING (150ms, 3.0-5.0s randomized interval, 18% double-blink) ---
-    let blinkWeight = 0;
-    if (!reducedMotion) {
-      if (blinkState.blinkProgress < 0 && elapsed >= blinkState.nextBlinkTime) {
+    // --- A. NATURAL 3-5s ASYMMETRIC EYE BLINKING (slightly faster 2.1-3.6s cadence while LISTENING) ---
+    let blinkWeightLeft = 0;
+    let blinkWeightRight = 0;
+    if (!reducedMotion || blinkState.manualTriggered) {
+      if (blinkState.blinkProgress < 0 && !reducedMotion && elapsed >= blinkState.nextBlinkTime) {
         blinkState.blinkProgress = 0;
-        blinkState.isDoubleBlink = Math.random() < 0.18;
+        blinkState.isDoubleBlink = Math.random() < 0.16;
       }
       if (blinkState.blinkProgress >= 0) {
-        const blinkDuration = 0.15;
+        const blinkDuration = 0.155;
         blinkState.blinkProgress += safeDt / blinkDuration;
-        if (blinkState.blinkProgress <= 1) {
-          blinkWeight = Math.sin(blinkState.blinkProgress * Math.PI);
-        } else if (blinkState.isDoubleBlink && blinkState.blinkProgress <= 2.3) {
-          const secondPhase = blinkState.blinkProgress - 1.3;
-          if (secondPhase > 0 && secondPhase <= 1) {
-            blinkWeight = Math.sin(secondPhase * Math.PI) * 0.92;
-          }
+        const pL = blinkState.blinkProgress;
+        // Subtle 16ms organic asymmetry between left & right upper eyelids
+        const pR = blinkState.blinkProgress - 0.10;
+
+        if (pL <= 1.12) {
+          if (pL >= 0 && pL <= 1) blinkWeightLeft = Math.sin(pL * Math.PI);
+          if (pR >= 0 && pR <= 1) blinkWeightRight = Math.sin(pR * Math.PI);
+        } else if (blinkState.isDoubleBlink && pL <= 2.45) {
+          const sL = pL - 1.32;
+          const sR = pR - 1.32;
+          if (sL >= 0 && sL <= 1) blinkWeightLeft = Math.sin(sL * Math.PI) * 0.92;
+          if (sR >= 0 && sR <= 1) blinkWeightRight = Math.sin(sR * Math.PI) * 0.92;
         } else {
           blinkState.blinkProgress = -1;
           blinkState.isDoubleBlink = false;
-          blinkState.nextBlinkTime = elapsed + 3.0 + Math.random() * 2.0;
+          blinkState.manualTriggered = false;
+          const minGap = choreoState === 'LISTENING' ? 2.1 : 3.0;
+          const spanGap = choreoState === 'LISTENING' ? 1.5 : 2.0;
+          blinkState.nextBlinkTime = elapsed + minGap + Math.random() * spanGap;
         }
       }
     }
+    const blinkWeight = Math.max(blinkWeightLeft, blinkWeightRight);
 
-    // --- C. DAMPED POINTER / TOUCH HEAD & NECK TRACKING (natural human limits) ---
-    const rawGazeX = gaze?.active ? gaze.x : 0;
-    const rawGazeY = gaze?.active ? gaze.y : 0;
-    const gazeDamping = 1 - Math.exp(-4.5 * safeDt);
-    smoothedLook.x = THREE.MathUtils.lerp(smoothedLook.x, rawGazeX, gazeDamping);
-    smoothedLook.y = THREE.MathUtils.lerp(smoothedLook.y, rawGazeY, gazeDamping);
+    // --- B. EYES-FIRST MOUSE TRACKING + DAMPED HEAD/NECK PARALLAX (±12° yaw, ±8° pitch) ---
+    const rawGazeX = gaze?.active ? THREE.MathUtils.clamp(gaze.x, -1, 1) : 0;
+    const rawGazeY = gaze?.active ? THREE.MathUtils.clamp(gaze.y, -1, 1) : 0;
 
-    // Constrained natural angles: ±16 deg yaw (0.28 rad), ±10 deg pitch (0.17 rad)
-    const targetYaw = smoothedLook.x * 0.28 * motion;
-    const targetPitch = -smoothedLook.y * 0.17 * motion;
+    // Fast eye saccade damping (eyes lead cursor first)
+    const eyeDamp = 1 - Math.exp(-14.0 * safeDt);
+    smoothedEyeLook.x = THREE.MathUtils.lerp(smoothedEyeLook.x, rawGazeX, eyeDamp);
+    smoothedEyeLook.y = THREE.MathUtils.lerp(smoothedEyeLook.y, rawGazeY, eyeDamp);
+
+    // Softer head & neck follow-through damping
+    const headDamp = 1 - Math.exp(-4.2 * safeDt);
+    smoothedLook.x = THREE.MathUtils.lerp(smoothedLook.x, rawGazeX, headDamp);
+    smoothedLook.y = THREE.MathUtils.lerp(smoothedLook.y, rawGazeY, headDamp);
+
+    // Strict anatomical head+neck limits: ±12° yaw (0.2094 rad), ±8° pitch (0.1396 rad)
+    const MAX_YAW_RAD = (12 * Math.PI) / 180;
+    const MAX_PITCH_RAD = (8 * Math.PI) / 180;
+    const targetYaw = THREE.MathUtils.clamp(smoothedLook.x * MAX_YAW_RAD * motion, -MAX_YAW_RAD, MAX_YAW_RAD);
+    const targetPitch = THREE.MathUtils.clamp(
+      -smoothedLook.y * MAX_PITCH_RAD * motion,
+      -MAX_PITCH_RAD,
+      MAX_PITCH_RAD
+    );
 
     if (!hasSkeletonRig) {
-      // Unrigged sculpted model: grounded procedural breathing & subtle gaze/sway anchored at feet (y = 0)
       motionPivot.position.set(
         0,
         (isFullBody ? Math.sin(elapsed * 1.6) * 0.012 : expr.breathOffset * 0.65) * motion,
@@ -1222,26 +1518,27 @@ function buildGlbAvatarHandle(
       motionPivot.scale.set(scaleX, scaleY, scaleZ);
 
       const pitchGesture = THREE.MathUtils.clamp(
-        (targetPitch * 0.4 + expr.headPitch * 0.25 + mouthValue * 0.035) * motion,
-        -0.08,
-        0.09
+        (targetPitch * 0.55 + expr.headPitch * 0.3 + expr.jawOpen * 0.025) * motion,
+        -MAX_PITCH_RAD,
+        MAX_PITCH_RAD
       );
       const yawGesture = THREE.MathUtils.clamp(
-        (targetYaw * 0.55 + Math.sin(elapsed * 0.45) * 0.04) * motion,
-        -0.18,
-        0.18
+        (targetYaw * 0.72 + Math.sin(elapsed * 0.45) * 0.03) * motion,
+        -MAX_YAW_RAD,
+        MAX_YAW_RAD
       );
       const rollGesture = THREE.MathUtils.clamp(
-        (Math.cos(elapsed * 0.8) * 0.016 - smoothedLook.x * 0.03) * motion,
-        -0.05,
-        0.05
+        (expr.headRoll + dampedListeningTilt + Math.cos(elapsed * 0.8) * 0.014 - smoothedLook.x * 0.025) * motion,
+        -0.075,
+        0.075
       );
       motionPivot.rotation.set(pitchGesture, yawGesture, rollGesture);
     } else {
       motionPivot.scale.setScalar(scaleEmergence);
-      motionPivot.position.y = Math.sin(elapsed * 1.6) * 0.012 * motion;
-      motionPivot.rotation.set(0, Math.sin(elapsed * 0.45) * 0.04 * motion + targetYaw * 0.25, 0);
+      motionPivot.position.y = Math.sin(elapsed * 1.6) * 0.010 * motion;
+      motionPivot.rotation.set(0, Math.sin(elapsed * 0.42) * 0.025 * motion, 0);
 
+      // Total neck (35%) + head (65%) gaze rotation stays strictly within ±12° yaw & ±8° pitch
       if (bones.neck) {
         const neckYaw = targetYaw * 0.35;
         const neckPitch = targetPitch * 0.35;
@@ -1255,10 +1552,27 @@ function buildGlbAvatarHandle(
       }
 
       if (bones.head) {
-        const headYaw = targetYaw * 0.65;
-        const headPitch =
-          targetPitch * 0.65 + Math.sin(elapsed * 1.2) * 0.02 * motion + mouthValue * 0.045 * motion;
-        const headRoll = Math.cos(elapsed * 0.8) * 0.018 * motion - smoothedLook.x * 0.04 * motion;
+        const headYaw = THREE.MathUtils.clamp(
+          targetYaw * 0.65 + expr.headYaw * 0.32,
+          -MAX_YAW_RAD * 0.85,
+          MAX_YAW_RAD * 0.85
+        );
+        const headPitch = THREE.MathUtils.clamp(
+          targetPitch * 0.65 +
+            expr.headPitch * 0.45 +
+            Math.sin(elapsed * 1.15) * 0.012 * motion +
+            expr.nodImpulse * 0.45,
+          -MAX_PITCH_RAD * 0.85,
+          MAX_PITCH_RAD * 0.85
+        );
+        const headRoll = THREE.MathUtils.clamp(
+          expr.headRoll * 0.75 +
+            dampedListeningTilt * motion +
+            Math.cos(elapsed * 0.75) * 0.012 * motion -
+            smoothedLook.x * 0.028 * motion,
+          -0.085,
+          0.085
+        );
         if (mixer && !reducedMotion) {
           bones.head.bone.rotation.y += headYaw;
           bones.head.bone.rotation.x += headPitch;
@@ -1271,7 +1585,7 @@ function buildGlbAvatarHandle(
       }
 
       if (bones.chest) {
-        const chestBreath = ((breathWave - 0.5) * 0.03 + expr.torsoLean * 0.4) * motion;
+        const chestBreath = ((breathWave - 0.5) * 0.024 + expr.torsoLean * 0.32) * motion;
         if (mixer && !reducedMotion) {
           bones.chest.bone.rotation.x += chestBreath;
         } else {
@@ -1279,7 +1593,7 @@ function buildGlbAvatarHandle(
           bones.chest.bone.rotation.z = bones.chest.restZ + expr.bodySway * motion;
         }
       } else if (bones.spine) {
-        const spineBreath = ((breathWave - 0.5) * 0.022 + expr.torsoLean * 0.35) * motion;
+        const spineBreath = ((breathWave - 0.5) * 0.018 + expr.torsoLean * 0.28) * motion;
         if (mixer && !reducedMotion) {
           bones.spine.bone.rotation.x += spineBreath;
         } else {
@@ -1289,7 +1603,7 @@ function buildGlbAvatarHandle(
 
       if (bones.jaw && !hasJawMorph) {
         if (syncMouthToVoice) {
-          const jawOpenRad = THREE.MathUtils.clamp(Math.max(mouthValue, expr.jawOpen), 0, 1) * 0.28;
+          const jawOpenRad = THREE.MathUtils.clamp(expr.jawOpen, 0, 0.72) * 0.26;
           if (mixer && !reducedMotion) {
             bones.jaw.bone.rotation.x += jawOpenRad;
           } else {
@@ -1301,68 +1615,98 @@ function buildGlbAvatarHandle(
       }
     }
 
-    // Drive morph targets strictly from real audio envelope & randomized eye blinking
+    // --- C. APPLY ALL 52 ARKIT MORPH TARGETS (Formants + 8 Eye-Look + Blinks + 7 Emotions) ---
     const shouldDriveMouthMorphs = syncMouthToVoice || mouthSyncWasActive;
     let maxMouthWeight = 0;
+    let activeJawWeight = 0;
     if (syncMouthToVoice) {
       mouthSyncWasActive = true;
     }
 
+    // Taper eye-look morphs cleanly while eyelids are blinking shut
+    const eyeGazeOpenFactor = (1 - blinkWeight * 0.85) * motion;
+    // Viewer right (smoothedEyeLook.x > 0) => character's left (+u): eyeLookOutLeft + eyeLookInRight
+    // Viewer left  (smoothedEyeLook.x < 0) => character's right (-u): eyeLookInLeft + eyeLookOutRight
+    const lookViewerRight = Math.max(0, smoothedEyeLook.x) * 0.72 * eyeGazeOpenFactor;
+    const lookViewerLeft = Math.max(0, -smoothedEyeLook.x) * 0.72 * eyeGazeOpenFactor;
+    const lookUp = Math.max(0, smoothedEyeLook.y) * 0.62 * eyeGazeOpenFactor;
+    const lookDown = Math.max(0, -smoothedEyeLook.y) * 0.62 * eyeGazeOpenFactor;
+
     for (const target of boundMorphs) {
       if (shouldDriveMouthMorphs) {
-        const jawVal = THREE.MathUtils.clamp(Math.max(mouthValue, expr.jawOpen * 0.9), 0, 1);
-        const wideVal = THREE.MathUtils.clamp(Math.max(mouthValue * 0.45, expr.mouthWide * 0.7), 0, 1);
-        const funnelVal = THREE.MathUtils.clamp(Math.max(mouthValue * 0.45, expr.mouthFunnel * 0.7), 0, 0.88);
-        const closeVal = THREE.MathUtils.clamp(expr.mouthClose, 0, 0.65);
-        const aaVal = THREE.MathUtils.clamp(Math.max(mouthValue, expr.visemeAA), 0, 1);
-        const eeVal = THREE.MathUtils.clamp(Math.max(mouthValue * 0.45, expr.visemeEE * 0.8), 0, 0.92);
-        const ooVal = THREE.MathUtils.clamp(Math.max(mouthValue * 0.45, expr.visemeOO * 0.8), 0, 0.88);
+        const wJaw = syncMouthToVoice ? THREE.MathUtils.clamp(expr.jawOpen, 0, 0.72) : 0;
+        const wLowerDown = syncMouthToVoice ? THREE.MathUtils.clamp(expr.mouthLowerDown, 0, 0.62) : 0;
+        const wUpperUp = syncMouthToVoice ? THREE.MathUtils.clamp(expr.mouthUpperUp, 0, 0.34) : 0;
+        const wStretch = syncMouthToVoice ? THREE.MathUtils.clamp(expr.mouthStretch, 0, 0.65) : 0;
+        const wFunnel = syncMouthToVoice ? THREE.MathUtils.clamp(expr.mouthFunnel, 0, 0.68) : 0;
+        const wPucker = syncMouthToVoice ? THREE.MathUtils.clamp(expr.mouthPucker, 0, 0.68) : 0;
+        const wClose = syncMouthToVoice ? THREE.MathUtils.clamp(expr.mouthClose, 0, 0.65) : 0;
+        const wPress = syncMouthToVoice ? THREE.MathUtils.clamp(expr.mouthPress, 0, 0.62) : 0;
 
-        const releaseSnap =
-          !syncMouthToVoice &&
-          jawVal < 0.002 &&
-          wideVal < 0.002 &&
-          funnelVal < 0.002 &&
-          closeVal < 0.002 &&
-          aaVal < 0.002 &&
-          eeVal < 0.002 &&
-          ooVal < 0.002;
-
-        const wJaw = releaseSnap ? 0 : jawVal;
-        const wWide = releaseSnap ? 0 : wideVal;
-        const wFunnel = releaseSnap ? 0 : funnelVal;
-        const wClose = releaseSnap ? 0 : closeVal;
-        const wAA = releaseSnap ? 0 : aaVal;
-        const wEE = releaseSnap ? 0 : eeVal;
-        const wOO = releaseSnap ? 0 : ooVal;
-
-        maxMouthWeight = Math.max(maxMouthWeight, wJaw, wWide, wFunnel, wClose, wAA, wEE, wOO);
+        activeJawWeight = Math.max(activeJawWeight, wJaw);
+        maxMouthWeight = Math.max(
+          maxMouthWeight,
+          wJaw,
+          wLowerDown,
+          wUpperUp,
+          wStretch,
+          wFunnel,
+          wPucker,
+          wClose,
+          wPress
+        );
 
         for (const idx of target.jawOpenIndices) target.influences[idx] = wJaw;
-        for (const idx of target.mouthWideIndices) target.influences[idx] = wWide;
+        for (const idx of target.mouthLowerDownIndices) target.influences[idx] = wLowerDown;
+        for (const idx of target.mouthUpperUpIndices) target.influences[idx] = wUpperUp;
+        for (const idx of target.mouthStretchIndices) target.influences[idx] = wStretch;
         for (const idx of target.mouthFunnelIndices) target.influences[idx] = wFunnel;
+        for (const idx of target.mouthPuckerIndices) target.influences[idx] = wPucker;
         for (const idx of target.mouthCloseIndices) target.influences[idx] = wClose;
-        for (const idx of target.visemeAAIndices) target.influences[idx] = wAA;
-        for (const idx of target.visemeEEIndices) target.influences[idx] = wEE;
-        for (const idx of target.visemeOOIndices) target.influences[idx] = wOO;
+        for (const idx of target.mouthPressIndices) target.influences[idx] = wPress;
+        for (const idx of target.visemeAAIndices) target.influences[idx] = wJaw;
+        for (const idx of target.visemeEEIndices) target.influences[idx] = wStretch;
+        for (const idx of target.visemeOOIndices) target.influences[idx] = Math.max(wFunnel, wPucker);
       }
-      for (const idx of target.blinkIndices) {
-        target.influences[idx] = THREE.MathUtils.clamp(blinkWeight, 0, 1);
+
+      // Asymmetric blinks
+      const wBlinkL = THREE.MathUtils.clamp(blinkWeightLeft, 0, 1);
+      const wBlinkR = THREE.MathUtils.clamp(blinkWeightRight, 0, 1);
+      for (const idx of target.blinkLeftIndices) target.influences[idx] = wBlinkL;
+      for (const idx of target.blinkRightIndices) target.influences[idx] = wBlinkR;
+
+      // 8 ARKit eye-look gaze morphs (eyes lead cursor first)
+      for (const idx of target.eyeLookInLeftIndices) target.influences[idx] = lookViewerLeft;
+      for (const idx of target.eyeLookOutRightIndices) target.influences[idx] = lookViewerLeft;
+      for (const idx of target.eyeLookOutLeftIndices) target.influences[idx] = lookViewerRight;
+      for (const idx of target.eyeLookInRightIndices) target.influences[idx] = lookViewerRight;
+      for (const idx of target.eyeLookUpLeftIndices) target.influences[idx] = lookUp;
+      for (const idx of target.eyeLookUpRightIndices) target.influences[idx] = lookUp;
+      for (const idx of target.eyeLookDownLeftIndices) target.influences[idx] = lookDown;
+      for (const idx of target.eyeLookDownRightIndices) target.influences[idx] = lookDown;
+
+      // Expressive sentiment & emotion preset weights (0.6s cross-faded, balanced non-clipping)
+      const wEyeWide = THREE.MathUtils.clamp(expr.eyeWide * (1 - blinkWeight), 0, 0.40);
+      const wEyeSquint = THREE.MathUtils.clamp(expr.eyeSquint * (1 - blinkWeight * 0.6), 0, 0.42);
+      for (const idx of target.eyeWideIndices) target.influences[idx] = wEyeWide;
+      for (const idx of target.eyeSquintIndices) target.influences[idx] = wEyeSquint;
+      for (const idx of target.browInnerUpIndices) {
+        target.influences[idx] = THREE.MathUtils.clamp(expr.browInnerUp, 0, 0.56);
       }
-      for (const idx of target.browIndices) {
-        target.influences[idx] = THREE.MathUtils.clamp(expr.browLift, 0, 0.85);
+      for (const idx of target.browOuterUpIndices) {
+        target.influences[idx] = THREE.MathUtils.clamp(expr.browOuterUp, 0, 0.52);
       }
-      for (const idx of target.browFurrowIndices) {
-        target.influences[idx] = THREE.MathUtils.clamp(expr.browFurrow, 0, 0.75);
+      for (const idx of target.browDownIndices) {
+        target.influences[idx] = THREE.MathUtils.clamp(expr.browFurrow, 0, 0.48);
       }
       for (const idx of target.cheekSquintIndices) {
-        target.influences[idx] = THREE.MathUtils.clamp(expr.cheekSquint, 0, 0.7);
+        target.influences[idx] = THREE.MathUtils.clamp(expr.cheekSquint, 0, 0.50);
       }
       for (const idx of target.mouthFrownIndices) {
-        target.influences[idx] = THREE.MathUtils.clamp(expr.mouthFrown, 0, 0.55);
+        target.influences[idx] = THREE.MathUtils.clamp(expr.mouthFrown, 0, 0.28);
       }
       for (const idx of target.smileIndices) {
-        target.influences[idx] = THREE.MathUtils.clamp(expr.smileSubtle, 0, 0.85);
+        target.influences[idx] = THREE.MathUtils.clamp(expr.smileSubtle, 0, 0.58);
       }
     }
 
@@ -1370,115 +1714,299 @@ function buildGlbAvatarHandle(
       mouthSyncWasActive = false;
     }
 
-    // Drive GPU facial shader uniforms for sculpted busts (Web Audio frequency lip-sync, 3-5s blink, sentiment expressions)
-    const staticMouthOpen = syncMouthToVoice
-      ? THREE.MathUtils.clamp(Math.max(mouthValue, expr.jawOpen * 0.95), 0, 1)
-      : 0;
-    const staticMouthWide = syncMouthToVoice
-      ? THREE.MathUtils.clamp(Math.max(mouthValue * 0.45, expr.mouthWide * 0.85), 0, 1)
-      : 0;
-    shaderUniforms.uMouthOpen.value = staticMouthOpen;
-    shaderUniforms.uMouthWide.value = staticMouthWide;
+    // Drive dynamic inner lip-seam darkening uniform (activates smoothly when jawOpen > 0.1)
+    shaderUniforms.uJawOpen.value = activeJawWeight;
+    shaderUniforms.uMouthOpen.value = syncMouthToVoice ? THREE.MathUtils.clamp(expr.jawOpen, 0, 0.72) : 0;
+    shaderUniforms.uMouthWide.value = syncMouthToVoice ? THREE.MathUtils.clamp(expr.mouthStretch, 0, 0.68) : 0;
     shaderUniforms.uBlinkWeight.value = THREE.MathUtils.clamp(blinkWeight, 0, 1);
-    shaderUniforms.uSmileWeight.value = THREE.MathUtils.clamp(expr.smileSubtle, 0, 0.9);
+    shaderUniforms.uSmileWeight.value = THREE.MathUtils.clamp(expr.smileSubtle, 0, 0.65);
     shaderUniforms.uBrowLift.value = THREE.MathUtils.clamp(
       expr.browLift - expr.browFurrow * 0.65,
       -0.45,
-      0.85
+      0.65
     );
 
-    // Sentiment-tinted cool violet (#A855F7) & cyan (#38BDF8) shoulder/hair rim lights
-    const micVoiceEnergy = Math.min(1, spectrum.mic * 1.45 + spectrum.micMid * 0.55);
+    // --- D. UNIFIED 4-STATE LIGHTING, EMITTER DISC, BEAM PULSE, HEX FRAME & RIPPLES (THREE.MathUtils.damp) ---
+    const micVoiceEnergy = Math.min(1, spectrum.mic * 1.55 + spectrum.micMid * 0.55);
     const agentVoiceEnergy = Math.min(
       1,
       Math.max(speechEnergy, spectrum.agent * 1.35 + spectrum.agentMid * 0.45)
     );
-    const voiceRimPulse = Math.min(
-      1.35,
-      agentVoiceEnergy * 0.95 + syllablePulse * 0.55 + micVoiceEnergy * 0.78
-    );
+    // Heavily damped amplitude for SPEAKING rim modulation (silky smooth, never strobing)
+    dampedSpeakRimAmp = THREE.MathUtils.damp(dampedSpeakRimAmp, agentVoiceEnergy, 3.6, safeDt);
+    dampedMicRippleAmp = THREE.MathUtils.damp(dampedMicRippleAmp, micVoiceEnergy, 6.2, safeDt);
+
+    const activePedestalMode = choreography?.pedestalMode ?? 'unknot';
+    const modeColorPrimary =
+      activePedestalMode === 'pulse'
+        ? cyanIridescent
+        : activePedestalMode === 'spark'
+          ? magentaSpeaking
+          : violetDefault;
+    const modeColorSecondary =
+      activePedestalMode === 'pulse'
+        ? violetDefault
+        : activePedestalMode === 'spark'
+          ? violetDefault
+          : magentaSpeaking;
+
+    if (choreoState === 'LISTENING') {
+      statePrimaryTarget.copy(cyanIridescent).lerp(modeColorPrimary, 0.26);
+      stateSecondaryTarget.copy(cyanVioletListen).lerp(modeColorSecondary, 0.24);
+    } else if (choreoState === 'SPEAKING') {
+      statePrimaryTarget.copy(magentaSpeaking).lerp(modeColorPrimary, 0.26);
+      stateSecondaryTarget.copy(violetDefault).lerp(modeColorSecondary, 0.24);
+    } else {
+      // IDLE_LANDING & THINKING adopt the active Pedestal Mode Ring accent (Pulse Cyan, Unknot Violet, Spark Magenta)
+      statePrimaryTarget.copy(modeColorPrimary);
+      stateSecondaryTarget.copy(modeColorSecondary);
+    }
+
+    const colorDampAlpha = 1 - Math.exp(-3.8 * safeDt);
+    statePrimaryCurrent.lerp(statePrimaryTarget, colorDampAlpha);
+    stateSecondaryCurrent.lerp(stateSecondaryTarget, colorDampAlpha);
 
     if (expr.sentiment === 'happy' || expr.sentiment === 'excited') {
       sentimentTargetColor.copy(happyRose);
-    } else if (expr.sentiment === 'curious') {
+    } else if (expr.sentiment === 'curious' || expr.sentiment === 'listening') {
       sentimentTargetColor.copy(cyanIridescent);
     } else if (expr.sentiment === 'focused') {
       sentimentTargetColor.copy(focusedIndigo);
     } else if (expr.sentiment === 'empathetic') {
       sentimentTargetColor.copy(empatheticLavender);
     } else {
-      sentimentTargetColor.copy(cyanIridescent);
+      sentimentTargetColor.copy(statePrimaryTarget);
     }
-    sentimentCurrentColor.lerp(sentimentTargetColor, 1 - Math.exp(-3.5 * safeDt));
+    sentimentCurrentColor.lerp(sentimentTargetColor, 1 - Math.exp(-3.2 * safeDt));
 
-    accentScratch.set(accentHex || '#38BDF8');
+    accentScratch.set(accentHex || '#A855F7');
     shaderUniforms.uRimVioletColor.value
-      .copy(violetDefault)
-      .lerp(sentimentCurrentColor, 0.22);
+      .copy(statePrimaryCurrent)
+      .lerp(sentimentCurrentColor, 0.14);
     shaderUniforms.uRimCyanColor.value
-      .copy(cyanIridescent)
-      .lerp(sentimentCurrentColor, 0.25)
-      .lerp(accentScratch, 0.12 + agentVoiceEnergy * 0.1);
-    shaderUniforms.uRimStrength.value =
-      (0.38 +
-        expr.rimIntensity * 0.36 +
-        voiceRimPulse * 0.52 +
-        spectrum.agentTreble * 0.24 +
-        spectrum.micBass * 0.14) *
-      revealMul;
+      .copy(stateSecondaryCurrent)
+      .lerp(accentScratch, 0.08);
 
-    faceFillLight.intensity = (0.5 + smoothedSpeak * 0.08) * revealMul;
+    const stateRimBoost =
+      choreoState === 'SPEAKING'
+        ? 0.24 + dampedSpeakRimAmp * 0.48
+        : choreoState === 'LISTENING'
+          ? 0.16 + dampedMicRippleAmp * 0.34
+          : choreoState === 'THINKING'
+            ? 0.22
+            : 0.06;
+
+    shaderUniforms.uRimStrength.value = THREE.MathUtils.damp(
+      shaderUniforms.uRimStrength.value,
+      (0.36 + expr.rimIntensity * 0.28 + stateRimBoost) * revealMul,
+      4.5,
+      safeDt
+    );
+
+    faceFillLight.intensity = THREE.MathUtils.damp(
+      faceFillLight.intensity,
+      (0.5 + dampedSpeakRimAmp * 0.07) * revealMul,
+      4.5,
+      safeDt
+    );
     violetRimLight.color.copy(shaderUniforms.uRimVioletColor.value);
-    violetRimLight.intensity =
-      (1.45 +
-        expr.rimIntensity * 0.42 +
-        agentVoiceEnergy * 0.72 +
-        syllablePulse * 0.48 +
-        micVoiceEnergy * 0.58) *
-      revealMul;
+    violetRimLight.intensity = THREE.MathUtils.damp(
+      violetRimLight.intensity,
+      (1.42 + stateRimBoost * 1.35 + expr.rimIntensity * 0.24) * revealMul,
+      4.0,
+      safeDt
+    );
     cyanRimLight.color.copy(shaderUniforms.uRimCyanColor.value);
-    cyanRimLight.intensity =
-      (1.38 +
-        expr.rimIntensity * 0.38 +
-        agentVoiceEnergy * 0.68 +
-        syllablePulse * 0.46 +
-        micVoiceEnergy * 0.44) *
-      revealMul;
+    cyanRimLight.intensity = THREE.MathUtils.damp(
+      cyanRimLight.intensity,
+      (1.28 + stateRimBoost * 1.15 + expr.rimIntensity * 0.22) * revealMul,
+      4.0,
+      safeDt
+    );
 
-    // Grounding holographic emitter pad, light skirt & concentric rings synced to voice energy
-    contactShadowMat.opacity = (isFullBody ? 0.82 : 0.48) * revealMul;
-    emitterDiscMat.opacity = (0.48 + audioEnergy * 0.22 + syllablePulse * 0.18) * revealMul;
-    emitterSkirtMat.opacity =
-      (isFullBody ? 0.08 : 0.2 + audioEnergy * 0.12 + syllablePulse * 0.08) * revealMul;
-    emitterSkirt.rotation.y += safeDt * 0.12 * motion;
-    baseRingInner.rotation.z += safeDt * (0.24 + speechEnergy * 0.55) * motion;
-    baseRingOuter.rotation.z -= safeDt * (0.18 + speechEnergy * 0.42) * motion;
-    baseRingInner.scale.setScalar(1 + (speechEnergy * 0.055 + syllablePulse * 0.065) * motion);
-    baseRingOuter.scale.setScalar(1 + (speechEnergy * 0.04 + syllablePulse * 0.05) * motion);
-    baseRingInnerMat.color.copy(shaderUniforms.uRimCyanColor.value);
-    baseRingOuterMat.color.copy(shaderUniforms.uRimVioletColor.value);
-    baseRingInnerMat.opacity =
-      (0.56 + audioEnergy * 0.24 + syllablePulse * 0.24) * Math.max(0.2, revealMul);
-    baseRingOuterMat.opacity =
-      (0.48 + audioEnergy * 0.26 + syllablePulse * 0.22) * Math.max(0.2, revealMul);
+    // 450ms upward THINKING light pulse along the vertical emitter beam & through the hex frame
+    const nowPerf = performance.now();
+    const pulseElapsedMs = choreography ? nowPerf - choreography.thinkingPulseAtMs : 10_000;
+    const pulseNorm = pulseElapsedMs >= 0 && pulseElapsedMs <= 450 ? pulseElapsedMs / 450 : -1;
+    const pulseEnvelope = pulseNorm >= 0 ? Math.sin(pulseNorm * Math.PI) : 0;
 
-    const collarVoiceVis = Math.max(smoothedSpeak * 0.42, speechEnergy);
+    // Tactile envelopes for Pedestal Mode Ring cycle, hover, Memory Spark hit, and Memory Absorbed filament arrival
+    const modeElapsedMs = choreography ? nowPerf - choreography.pedestalModeChangedAtMs : 10_000;
+    const modeFlash =
+      modeElapsedMs >= 0 && modeElapsedMs <= 520 ? Math.sin((modeElapsedMs / 520) * Math.PI) : 0;
+    const sparkElapsedMs = choreography ? nowPerf - choreography.sparkPulseAtMs : 10_000;
+    const sparkFlash =
+      sparkElapsedMs >= 0 && sparkElapsedMs <= 560 ? Math.sin((sparkElapsedMs / 560) * Math.PI) : 0;
+    const filamentElapsedMs = choreography ? nowPerf - choreography.memoryFilamentAtMs : 10_000;
+    const filamentNorm =
+      filamentElapsedMs >= 0 && filamentElapsedMs <= 1250 ? filamentElapsedMs / 1250 : -1;
+    const filamentHexGlow =
+      filamentNorm >= 0 ? Math.exp(-Math.pow((filamentNorm - 0.72) / 0.2, 2)) : 0;
+    const pedestalHoverBoost = choreography?.pedestalHovered ? 0.18 : 0;
+
+    // Update radial emitter glow disc & volumetric beam uniforms
+    contactShadowMat.opacity = (isFullBody ? 0.62 : 0.32) * revealMul;
+    emitterDiscUniforms.uTime.value = elapsed;
+    emitterDiscUniforms.uColorInner.value.copy(statePrimaryCurrent);
+    emitterDiscUniforms.uColorOuter.value.copy(stateSecondaryCurrent);
+    const targetDiscOpacity =
+      (choreoState === 'LISTENING'
+        ? 0.56 + dampedMicRippleAmp * 0.26
+        : choreoState === 'SPEAKING'
+          ? 0.58 + dampedSpeakRimAmp * 0.26
+          : choreoState === 'THINKING'
+            ? 0.58 + pulseEnvelope * 0.24
+            : 0.46 + breathWave * 0.08 + pedestalHoverBoost * 0.7) *
+        revealMul +
+      (modeFlash * 0.26 + sparkFlash * 0.32) * revealMul;
+    emitterDiscUniforms.uOpacity.value = THREE.MathUtils.damp(
+      emitterDiscUniforms.uOpacity.value,
+      Math.min(0.95, targetDiscOpacity),
+      4.5,
+      safeDt
+    );
+
+    beamUniforms.uTime.value = elapsed;
+    beamUniforms.uColor.value.copy(statePrimaryCurrent);
+    beamUniforms.uPulseColor.value.copy(
+      choreoState === 'THINKING' ? violetDefault : stateSecondaryCurrent
+    );
+    const targetBeamOpacity =
+      (isFullBody ? 0.08 : 0.16) +
+      (choreoState === 'SPEAKING'
+        ? dampedSpeakRimAmp * 0.11
+        : choreoState === 'LISTENING'
+          ? dampedMicRippleAmp * 0.10
+          : breathWave * 0.035) +
+      modeFlash * 0.09 +
+      sparkFlash * 0.14;
+    beamUniforms.uOpacity.value = THREE.MathUtils.damp(
+      beamUniforms.uOpacity.value,
+      targetBeamOpacity * revealMul,
+      4.2,
+      safeDt
+    );
+    const activePulsePos =
+      pulseNorm >= 0 ? pulseNorm : filamentNorm >= 0 ? Math.min(1, filamentNorm * 1.15) : -0.5;
+    const activePulseStr = Math.max(
+      pulseEnvelope,
+      filamentNorm >= 0 ? Math.sin(filamentNorm * Math.PI) * 0.85 : 0
+    );
+    beamUniforms.uPulsePos.value = activePulsePos;
+    beamUniforms.uPulseStrength.value = activePulseStr;
+
+    // Whisper-soft base accent rings (brighten gently on pedestal hover & mode switch)
+    baseRingInner.rotation.z += safeDt * (0.16 + dampedSpeakRimAmp * 0.32 + modeFlash * 0.8) * motion;
+    baseRingOuter.rotation.z -= safeDt * (0.11 + dampedMicRippleAmp * 0.26 + sparkFlash * 0.7) * motion;
+    baseRingInnerMat.color.copy(statePrimaryCurrent);
+    baseRingOuterMat.color.copy(stateSecondaryCurrent);
+    baseRingInnerMat.opacity = THREE.MathUtils.damp(
+      baseRingInnerMat.opacity,
+      Math.min(
+        0.92,
+        (0.28 +
+          dampedMicRippleAmp * 0.24 +
+          dampedSpeakRimAmp * 0.24 +
+          pulseEnvelope * 0.24 +
+          pedestalHoverBoost +
+          modeFlash * 0.34 +
+          sparkFlash * 0.36) *
+          revealMul
+      ),
+      5.5,
+      safeDt
+    );
+    baseRingOuterMat.opacity = THREE.MathUtils.damp(
+      baseRingOuterMat.opacity,
+      Math.min(
+        0.78,
+        (0.18 +
+          dampedMicRippleAmp * 0.18 +
+          dampedSpeakRimAmp * 0.20 +
+          pedestalHoverBoost * 0.8 +
+          modeFlash * 0.26 +
+          sparkFlash * 0.28) *
+          revealMul
+      ),
+      5.5,
+      safeDt
+    );
+
+    // Shoulder-level holographic hexagonal frame: idle breathing pulse, crisp in LISTENING, catches THINKING & Memory Filament
+    const hexPulseCatch = Math.max(
+      pulseNorm >= 0 ? Math.exp(-Math.pow((pulseNorm - 0.62) / 0.18, 2)) : 0,
+      filamentHexGlow
+    );
+    const targetHexOuterOpacity =
+      (choreoState === 'IDLE_LANDING'
+        ? 0.14 + breathWave * 0.16 + hexPulseCatch * 0.44
+        : choreoState === 'LISTENING'
+          ? 0.36 + dampedMicRippleAmp * 0.12 + hexPulseCatch * 0.3
+          : choreoState === 'THINKING'
+            ? 0.28 + hexPulseCatch * 0.38
+            : 0.26 + dampedSpeakRimAmp * 0.16 + hexPulseCatch * 0.25) * revealMul;
+    hexOuterMat.color.copy(statePrimaryCurrent);
+    hexInnerMat.color.copy(stateSecondaryCurrent);
+    hexTicksMat.color.copy(statePrimaryCurrent);
+    hexOuterMat.opacity = THREE.MathUtils.damp(hexOuterMat.opacity, targetHexOuterOpacity, 5.2, safeDt);
+    hexInnerMat.opacity = THREE.MathUtils.damp(
+      hexInnerMat.opacity,
+      targetHexOuterOpacity * 0.62,
+      5.2,
+      safeDt
+    );
+    hexTicksMat.opacity = THREE.MathUtils.damp(
+      hexTicksMat.opacity,
+      targetHexOuterOpacity * 1.12,
+      5.2,
+      safeDt
+    );
+    const hexBreathScale = 1 + (breathWave - 0.5) * 0.024 * motion + hexPulseCatch * 0.036;
+    hexFrameGroup.scale.setScalar(hexBreathScale);
+    hexFrameGroup.rotation.z = Math.sin(elapsed * 0.22) * 0.035 * motion;
+
+    // Reversible Floor Ripples: inward-contracting in LISTENING (mic RMS) & outward-radiating in SPEAKING (voice amplitude)
+    const targetDir = choreoState === 'LISTENING' ? -1 : 1;
+    rippleDirection = THREE.MathUtils.damp(rippleDirection, targetDir, 6.0, safeDt);
+    const rippleSpeed =
+      choreoState === 'LISTENING'
+        ? 0.42 + dampedMicRippleAmp * 0.45
+        : choreoState === 'SPEAKING'
+          ? 0.46 + dampedSpeakRimAmp * 0.42
+          : 0.22;
+    ripplePhase = (ripplePhase + safeDt * rippleSpeed * motion) % 1;
+
+    const rippleVisTarget =
+      choreoState === 'LISTENING'
+        ? 0.20 + dampedMicRippleAmp * 0.58
+        : choreoState === 'SPEAKING'
+          ? 0.22 + dampedSpeakRimAmp * 0.56
+          : 0.0;
+
     for (const vr of vocalRings) {
-      const cycle = (elapsed * (0.62 + speechEnergy * 0.34) + vr.phaseOffset) % 1;
-      const ringScale = 0.86 + cycle * (0.58 + speechEnergy * 0.32 + syllablePulse * 0.22);
+      const cycle = (ripplePhase + vr.phaseOffset) % 1;
+      // Inward contraction (1.62 -> 0.58) when LISTENING; outward radiation (0.70 -> 1.92) when SPEAKING
+      const inwardScale = 1.62 - cycle * 1.04;
+      const outwardScale = 0.70 + cycle * 1.22;
+      const mixDir = THREE.MathUtils.clamp((rippleDirection + 1) * 0.5, 0, 1);
+      const ringScale = THREE.MathUtils.lerp(inwardScale, outwardScale, mixDir);
+
       vr.mesh.scale.setScalar(ringScale);
-      vr.mesh.position.y = voiceCollarY + cycle * 0.28;
-      vr.mesh.rotation.set(
-        vr.tiltX + Math.sin(elapsed * 1.1 + vr.phaseOffset * 6.28) * 0.025 * motion,
-        0,
-        vr.tiltZ + Math.cos(elapsed * 1.0 + vr.phaseOffset * 6.28) * 0.025 * motion
-      );
-      vr.mat.opacity =
-        (1 - cycle) * collarVoiceVis * (0.18 + speechEnergy * 0.18 + syllablePulse * 0.22) * revealMul;
+      vr.mesh.position.y = voiceCollarY + (1 - cycle) * 0.012;
+      vr.mat.color.copy(choreoState === 'LISTENING' ? cyanIridescent : statePrimaryCurrent);
+      // Smooth bell fade so rings enter and exit gracefully with zero pop
+      const edgeEnv = Math.sin(cycle * Math.PI);
+      const targetRingOp = edgeEnv * rippleVisTarget * 0.52 * revealMul;
+      vr.mat.opacity = THREE.MathUtils.damp(vr.mat.opacity, targetRingOp, 7.5, safeDt);
     }
 
-    auraMat.opacity = (0.24 + expr.energyIntensity * 0.08 + audioEnergy * 0.12) * revealMul;
-    const auraScale = 1 + (breathWave - 0.5) * 0.04 * motion + audioEnergy * 0.08;
+    auraMat.opacity = THREE.MathUtils.damp(
+      auraMat.opacity,
+      (0.20 + expr.energyIntensity * 0.06 + audioEnergy * 0.08 + pulseEnvelope * 0.08) * revealMul,
+      4.0,
+      safeDt
+    );
+    const auraScale = 1 + (breathWave - 0.5) * 0.04 * motion + dampedSpeakRimAmp * 0.06;
     backAura.scale.set(4.1 * auraScale, 4.3 * auraScale, 1);
   };
 
@@ -1495,7 +2023,10 @@ function buildGlbAvatarHandle(
   return {
     group: root,
     hitProxy,
+    pedestalHitProxy,
+    getPedestalWorldCenter,
     isCustomGlb: true,
+    filename: displayFilename,
     morphSyncInfo: {
       source: 'glb',
       boundMouthMorphCount,
@@ -1504,6 +2035,8 @@ function buildGlbAvatarHandle(
     },
     addManualRotation,
     resetPose,
+    triggerBlink,
+    getFacialTelemetry,
     getNeuralAnchors,
     getAvatarBounds,
     update,

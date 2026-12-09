@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type {
+  AssistantChoreographySnapshot,
   AudioSpectrumFrame,
   CameraLodTier,
   ProjectedNodeAnchor,
@@ -561,22 +562,22 @@ function createPlinthReticleTexture(): THREE.CanvasTexture {
     const cx = 256;
     const cy = 256;
 
-    const grad = ctx.createRadialGradient(cx, cy, 18, cx, cy, 248);
-    grad.addColorStop(0, 'rgba(56, 189, 248, 0.22)');
-    grad.addColorStop(0.42, 'rgba(139, 92, 246, 0.14)');
-    grad.addColorStop(0.75, 'rgba(12, 16, 32, 0.04)');
-    grad.addColorStop(1, 'rgba(8, 8, 10, 0)');
+    const grad = ctx.createRadialGradient(cx, cy, 12, cx, cy, 246);
+    grad.addColorStop(0, 'rgba(168, 85, 247, 0.24)');
+    grad.addColorStop(0.36, 'rgba(217, 70, 239, 0.14)');
+    grad.addColorStop(0.68, 'rgba(168, 85, 247, 0.04)');
+    grad.addColorStop(1, 'rgba(6, 6, 9, 0)');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, 512, 512);
 
-    const rings = [58, 112, 168, 218, 244];
+    const rings = [72, 134, 192];
     rings.forEach((r, idx) => {
       ctx.beginPath();
       ctx.arc(cx, cy, r, 0, Math.PI * 2);
       ctx.strokeStyle =
-        idx % 2 === 0 ? 'rgba(56, 189, 248, 0.38)' : 'rgba(168, 85, 247, 0.28)';
-      ctx.lineWidth = idx === 0 || idx === 3 ? 1.6 : 1;
-      if (idx === 2) ctx.setLineDash([6, 10]);
+        idx % 2 === 0 ? 'rgba(168, 85, 247, 0.16)' : 'rgba(217, 70, 239, 0.12)';
+      ctx.lineWidth = 1;
+      if (idx === 1) ctx.setLineDash([4, 12]);
       else ctx.setLineDash([]);
       ctx.stroke();
     });
@@ -632,6 +633,16 @@ export class NeuralCosmosManager {
   private earthBaseY = -24.48;
   private earthBaseZ = -1.6;
   private earthBaseTiltZ = 0.16;
+
+  // 4-state damped choreography state (zero GC allocations per frame)
+  private globeDimMul = 1.0;
+  private readonly dampedAccentA = new THREE.Color('#A855F7');
+  private readonly dampedAccentB = new THREE.Color('#D946EF');
+  private readonly targetAccentA = new THREE.Color('#A855F7');
+  private readonly targetAccentB = new THREE.Color('#D946EF');
+  private readonly colorViolet = new THREE.Color('#A855F7');
+  private readonly colorMagenta = new THREE.Color('#D946EF');
+  private readonly colorCyan = new THREE.Color('#38BDF8');
 
   constructor(isSoftwareGl: boolean) {
     const hash = (s: number) => {
@@ -718,61 +729,60 @@ export class NeuralCosmosManager {
       this.earthGraticuleMat
     );
 
-    // Sleek Obsidian Sanctuary Plinth directly beneath AEON's Avatar Stage
-    const plinthGeo = new THREE.CylinderGeometry(1.88, 2.26, 0.16, 64);
-    const plinthMat = new THREE.MeshPhysicalMaterial({
-      color: new THREE.Color(0x08080c),
-      roughness: 0.14,
-      metalness: 0.86,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.08,
-      emissive: new THREE.Color(0x140a24),
-      emissiveIntensity: 0.22,
+    // Void-blended soft emitter shadow anchor (zero crisp silver/metallic edge separating bust from cosmic globe)
+    const plinthGeo = new THREE.CylinderGeometry(1.75, 2.35, 0.08, 64);
+    const plinthMat = new THREE.MeshStandardMaterial({
+      color: new THREE.Color(0x060609),
+      roughness: 0.96,
+      metalness: 0.04,
+      transparent: true,
+      opacity: 0.2,
+      depthWrite: false,
     });
     this.disposables.push(plinthGeo, plinthMat);
     const plinth = new THREE.Mesh(plinthGeo, plinthMat);
-    plinth.position.y = 0.08;
-    plinth.receiveShadow = true;
-    plinth.castShadow = !isSoftwareGl;
+    plinth.position.y = 0.04;
+    plinth.receiveShadow = false;
+    plinth.castShadow = false;
     this.group.add(plinth);
 
     const plinthTex = createPlinthReticleTexture();
-    const holoPadGeo = new THREE.CircleGeometry(1.82, 64);
+    const holoPadGeo = new THREE.CircleGeometry(2.05, 64);
     const holoPadMat = new THREE.MeshBasicMaterial({
       map: plinthTex,
-      color: new THREE.Color(0x38bdf8),
+      color: new THREE.Color(0xa855f7),
       transparent: true,
-      opacity: 0.36,
+      opacity: 0.34,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       toneMapped: false,
       polygonOffset: true,
       polygonOffsetFactor: -2,
     });
-    const bevelGeo = new THREE.RingGeometry(1.84, 1.9, 64);
+    const bevelGeo = new THREE.RingGeometry(1.78, 1.84, 64);
     const bevelMat = new THREE.MeshBasicMaterial({
       color: new THREE.Color(0xa855f7),
       transparent: true,
-      opacity: 0.5,
+      opacity: 0.14,
       side: THREE.DoubleSide,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       toneMapped: false,
     });
-    const ringGeoA = new THREE.TorusGeometry(2.28, 0.011, 12, 96);
+    const ringGeoA = new THREE.TorusGeometry(2.26, 0.006, 12, 96);
     const ringMatA = new THREE.MeshBasicMaterial({
-      color: new THREE.Color(0x38bdf8),
+      color: new THREE.Color(0xd946ef),
       transparent: true,
-      opacity: 0.42,
+      opacity: 0.16,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       toneMapped: false,
     });
-    const ringGeoB = new THREE.TorusGeometry(3.22, 0.009, 12, 112);
+    const ringGeoB = new THREE.TorusGeometry(3.22, 0.005, 12, 112);
     const ringMatB = new THREE.MeshBasicMaterial({
-      color: new THREE.Color(0x8b5cf6),
+      color: new THREE.Color(0xa855f7),
       transparent: true,
-      opacity: 0.3,
+      opacity: 0.12,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       toneMapped: false,
@@ -1131,11 +1141,53 @@ export class NeuralCosmosManager {
     spectrum: AudioSpectrumFrame,
     _lodTier: CameraLodTier,
     reducedMotion: boolean,
-    visibilityMul = 1
+    visibilityMul = 1,
+    choreography?: AssistantChoreographySnapshot
   ) {
     const motion = reducedMotion ? 0.15 : 1.0;
     const vis = Math.max(0, Math.min(1, visibilityMul));
     const energy = Math.max(spectrum.agent, spectrum.mic);
+    const choreoState = choreography?.state ?? 'IDLE_LANDING';
+
+    // Dim the outer cosmic wireframe globe ~30% during active voice states so AEON & her inner hex frame take focus
+    const targetGlobeDim =
+      choreoState === 'LISTENING' || choreoState === 'SPEAKING'
+        ? 0.68
+        : choreoState === 'THINKING'
+          ? 0.78
+          : 1.0;
+    this.globeDimMul = THREE.MathUtils.damp(this.globeDimMul, targetGlobeDim, 3.2, dt);
+
+    const pedestalMode = choreography?.pedestalMode ?? 'unknot';
+    const modeColorA =
+      pedestalMode === 'pulse'
+        ? this.colorCyan
+        : pedestalMode === 'spark'
+          ? this.colorMagenta
+          : this.colorViolet;
+    const modeColorB =
+      pedestalMode === 'pulse'
+        ? this.colorViolet
+        : pedestalMode === 'spark'
+          ? this.colorViolet
+          : this.colorMagenta;
+
+    if (choreoState === 'LISTENING') {
+      this.targetAccentA.copy(this.colorCyan).lerp(modeColorA, 0.25);
+      this.targetAccentB.copy(this.colorViolet).lerp(modeColorB, 0.25);
+    } else if (choreoState === 'SPEAKING') {
+      this.targetAccentA.copy(this.colorMagenta).lerp(modeColorA, 0.25);
+      this.targetAccentB.copy(this.colorViolet).lerp(modeColorB, 0.25);
+    } else {
+      this.targetAccentA.copy(modeColorA);
+      this.targetAccentB.copy(modeColorB);
+    }
+    this.dampedAccentA.r = THREE.MathUtils.damp(this.dampedAccentA.r, this.targetAccentA.r, 3.6, dt);
+    this.dampedAccentA.g = THREE.MathUtils.damp(this.dampedAccentA.g, this.targetAccentA.g, 3.6, dt);
+    this.dampedAccentA.b = THREE.MathUtils.damp(this.dampedAccentA.b, this.targetAccentA.b, 3.6, dt);
+    this.dampedAccentB.r = THREE.MathUtils.damp(this.dampedAccentB.r, this.targetAccentB.r, 3.6, dt);
+    this.dampedAccentB.g = THREE.MathUtils.damp(this.dampedAccentB.g, this.targetAccentB.g, 3.6, dt);
+    this.dampedAccentB.b = THREE.MathUtils.damp(this.dampedAccentB.b, this.targetAccentB.b, 3.6, dt);
 
     // 1. Update Base Layer: Slowly revolving Holographic 3D Earth with smooth spatial parallax
     const parallaxDamp = reducedMotion ? 10 : 4.8;
@@ -1160,29 +1212,41 @@ export class NeuralCosmosManager {
     this.earthGroup.position.z = this.earthBaseZ - Math.abs(this.currentOrbitalTilt) * 0.6 * motion;
 
     this.earthSurfaceUniforms.uTime.value = elapsed * motion;
-    this.earthSurfaceUniforms.uEnergy.value = energy;
-    this.earthSurfaceUniforms.uOpacity.value = 0.9 * Math.max(0.25, vis);
-    this.earthAtmoUniforms.uOpacity.value = 0.84 * Math.max(0.25, vis);
-    this.earthAtmoUniforms.uEnergy.value = energy;
-    this.earthGraticuleMat.opacity = (0.12 + energy * 0.05) * Math.max(0.2, vis);
+    this.earthSurfaceUniforms.uEnergy.value = energy * 0.65;
+    this.earthSurfaceUniforms.uOpacity.value = 0.86 * Math.max(0.25, vis) * this.globeDimMul;
+    this.earthAtmoUniforms.uOpacity.value = 0.78 * Math.max(0.25, vis) * this.globeDimMul;
+    this.earthAtmoUniforms.uEnergy.value = energy * 0.6;
+    this.earthGraticuleMat.opacity = (0.11 + energy * 0.03) * Math.max(0.2, vis) * this.globeDimMul;
 
-    // Subtle grounding plinth rings beneath AEON's Avatar Stage
-    this.emitterRingA.rotation.z += dt * 0.18 * motion;
-    this.emitterRingB.rotation.z -= dt * 0.11 * motion;
-    this.centerHoloPad.rotation.z += dt * 0.24 * motion;
-    this.plinthBevelRing.rotation.z -= dt * 0.14 * motion;
-    (this.centerHoloPad.material as THREE.MeshBasicMaterial).opacity = (0.34 + energy * 0.2) * vis;
-    (this.plinthBevelRing.material as THREE.MeshBasicMaterial).opacity = (0.46 + energy * 0.22) * vis;
-    (this.emitterRingA.material as THREE.MeshBasicMaterial).opacity = (0.38 + energy * 0.2) * vis;
-    (this.emitterRingB.material as THREE.MeshBasicMaterial).opacity = (0.26 + energy * 0.18) * vis;
+    // Soft void-blended emitter halo rings beneath AEON's Avatar Stage
+    this.emitterRingA.rotation.z += dt * 0.14 * motion;
+    this.emitterRingB.rotation.z -= dt * 0.09 * motion;
+    this.centerHoloPad.rotation.z += dt * 0.18 * motion;
+    this.plinthBevelRing.rotation.z -= dt * 0.11 * motion;
+
+    const padMat = this.centerHoloPad.material as THREE.MeshBasicMaterial;
+    const bevelMat = this.plinthBevelRing.material as THREE.MeshBasicMaterial;
+    const ringAMat = this.emitterRingA.material as THREE.MeshBasicMaterial;
+    const ringBMat = this.emitterRingB.material as THREE.MeshBasicMaterial;
+
+    padMat.color.copy(this.dampedAccentA);
+    bevelMat.color.copy(this.dampedAccentB);
+    ringAMat.color.copy(this.dampedAccentA);
+    ringBMat.color.copy(this.dampedAccentB);
+
+    const calmEnergy = Math.min(0.45, energy * 0.55);
+    padMat.opacity = (0.3 + calmEnergy * 0.16) * vis;
+    bevelMat.opacity = (0.12 + calmEnergy * 0.1) * vis;
+    ringAMat.opacity = (0.15 + calmEnergy * 0.12) * vis;
+    ringBMat.opacity = (0.1 + calmEnergy * 0.08) * vis;
 
     // 2. Update Outer Layer: Crisp Twinkling Milky Way Galaxy Starfield
     this.milkyWayGroup.rotation.y += dt * (0.004 + this.scrollSpinImpulse * 0.05) * motion;
     this.milkyWayGroup.rotation.x = 0.32 - this.currentScrollParallax * 0.025 * motion;
     this.milkyWayGroup.rotation.z = -0.52 - this.currentOrbitalTilt * 0.16 * motion;
     this.milkyWayUniforms.uTime.value = elapsed * motion;
-    this.milkyWayUniforms.uOpacity.value = 0.92 * Math.max(0.45, vis);
-    this.galacticDustMat.opacity = (0.13 + energy * 0.04) * Math.max(0.35, vis);
+    this.milkyWayUniforms.uOpacity.value = 0.9 * Math.max(0.45, vis) * (0.85 + 0.15 * this.globeDimMul);
+    this.galacticDustMat.opacity = (0.12 + energy * 0.03) * Math.max(0.35, vis) * this.globeDimMul;
 
     // 3. Update Mid-Layer: Ethereal Atmospheric Cosmic Dust Clouds (gentle slow rotation)
     this.dustCloudsGroup.rotation.y =

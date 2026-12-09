@@ -335,6 +335,32 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 />
               </button>
             </div>
+
+            <div className="rounded-xl border border-white/[0.08] bg-[#0B0C0E] px-4 py-3 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2 text-xs font-medium text-[#F4F4F6]">
+                <Volume2 className="h-3.5 w-3.5 text-[#A855F7]" />
+                <span>UI Sound Effects</span>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={settings.uiSoundEffects !== false}
+                onClick={() =>
+                  onUpdateSettings({
+                    uiSoundEffects: !(settings.uiSoundEffects !== false),
+                  })
+                }
+                className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${
+                  settings.uiSoundEffects !== false ? 'bg-[#A855F7]' : 'bg-white/15'
+                }`}
+              >
+                <span
+                  className={`block h-5 w-5 rounded-full bg-white shadow transition-transform ${
+                    settings.uiSoundEffects !== false ? 'translate-x-[22px]' : 'translate-x-0.5'
+                  }`}
+                />
+              </button>
+            </div>
           </section>
 
           {/* 2. Conversation Tone */}

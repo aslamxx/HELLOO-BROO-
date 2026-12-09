@@ -4,6 +4,14 @@ export interface FrequencyBands {
   mid: number;
   treble: number;
   sibilance: number;
+  /** 300-900 Hz open vowel formant energy (jawOpen + mouthLowerDown) */
+  openVowel: number;
+  /** 400-800 Hz rounded vowel energy with low high-frequency ratio (mouthFunnel + mouthPucker) */
+  roundVowel: number;
+  /** 1.5-3.5 kHz wide vowel formant energy (mouthStretch + subtle mouthSmile) */
+  wideVowel: number;
+  /** >3.5 kHz sibilant/bilabial consonant burst energy (mouthClose + mouthPress) */
+  consonantBurst: number;
   bins: number[];
 }
 
@@ -15,8 +23,9 @@ export class MultiBandFftAnalyzer {
 
   constructor(analyser: AnalyserNode, sampleRate: number, displayBinCount = 16) {
     this.analyser = analyser;
-    this.analyser.fftSize = 256;
-    this.analyser.smoothingTimeConstant = 0.72;
+    // Calibrated Web Audio AnalyserNode settings for crisp formant lip-sync
+    this.analyser.fftSize = 512;
+    this.analyser.smoothingTimeConstant = 0.42;
     this.sampleRate = sampleRate;
     this.freqData = new Uint8Array(new ArrayBuffer(this.analyser.frequencyBinCount));
     this.displayBins = new Array<number>(displayBinCount).fill(0);
@@ -25,6 +34,7 @@ export class MultiBandFftAnalyzer {
   private averageHzRange(minHz: number, maxHz: number, gain = 1.0): number {
     const binCount = this.freqData.length;
     const nyquist = this.sampleRate / 2;
+    if (nyquist <= 0 || binCount === 0) return 0;
     const startIdx = Math.max(0, Math.floor((minHz / nyquist) * binCount));
     const endIdx = Math.min(binCount - 1, Math.ceil((maxHz / nyquist) * binCount));
     if (endIdx < startIdx) return 0;
@@ -49,6 +59,10 @@ export class MultiBandFftAnalyzer {
         mid: 0,
         treble: 0,
         sibilance: 0,
+        openVowel: 0,
+        roundVowel: 0,
+        wideVowel: 0,
+        consonantBurst: 0,
         bins: this.displayBins,
       };
     }
@@ -58,10 +72,21 @@ export class MultiBandFftAnalyzer {
     const bass = this.averageHzRange(60, 260, 1.55);
     const mid = this.averageHzRange(260, 2000, 1.85);
     const treble = this.averageHzRange(2000, 6200, 2.2);
-    const sibilance = this.averageHzRange(4200, 8000, 2.6);
-    const overall = Math.min(1, bass * 0.32 + mid * 0.46 + treble * 0.22);
+    const sibilance = this.averageHzRange(3500, 8000, 2.5);
+    const overall = Math.min(1, bass * 0.30 + mid * 0.48 + treble * 0.22);
 
-    const usableBins = Math.min(64, this.freqData.length);
+    // Multi-band formant extraction mapped directly to ARKit visemes
+    const openVowel = this.averageHzRange(300, 900, 1.95);
+    const rawRound = this.averageHzRange(400, 800, 2.05);
+    const wideVowel = this.averageHzRange(1500, 3500, 2.35);
+    const consonantBurst = this.averageHzRange(3500, Math.min(8000, this.sampleRate * 0.48), 2.65);
+
+    // Rounded vowels ("O / U") dominate when 400-800 Hz is strong while high-frequency ratio is low
+    const hfRatio = (wideVowel * 0.6 + consonantBurst * 0.4) / Math.max(0.12, rawRound + 0.12);
+    const lowHfGate = Math.max(0, Math.min(1, 1.15 - hfRatio * 0.95));
+    const roundVowel = Math.min(1, rawRound * lowHfGate * 1.15);
+
+    const usableBins = Math.min(96, this.freqData.length);
     const stride = Math.max(1, Math.floor(usableBins / this.displayBins.length));
     for (let i = 0; i < this.displayBins.length; i++) {
       let acc = 0;
@@ -77,6 +102,10 @@ export class MultiBandFftAnalyzer {
       mid,
       treble,
       sibilance,
+      openVowel,
+      roundVowel,
+      wideVowel,
+      consonantBurst,
       bins: this.displayBins,
     };
   }
