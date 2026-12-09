@@ -53,10 +53,10 @@ async function startServer() {
   app.get('/api/models/avatar', (_req, res) => {
     const modelsRoot = path.resolve(process.cwd(), 'public', 'models');
     const relCandidates = [
-      'aeon-bust-textured.glb',
       'aeon-avatar.glb',
-      'aeon-bust-textured.gltf',
+      'aeon-bust-textured.glb',
       'aeon-avatar.gltf',
+      'aeon-bust-textured.gltf',
     ];
 
     for (const rel of relCandidates) {

@@ -370,7 +370,7 @@ export const SecretVisualDrawer: React.FC<SecretVisualDrawerProps> = ({
             </h3>
 
             <div className="text-xs text-[#A1A1AA] truncate">
-              {customGlbName || defaultModelFilename || 'Stylized Holographic Bust'}
+              {customGlbName || defaultModelFilename || 'aeon-avatar.glb'}
             </div>
 
             <div className="flex items-center gap-2">
@@ -411,6 +411,9 @@ export const SecretVisualDrawer: React.FC<SecretVisualDrawerProps> = ({
                   <Link2 className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-[#71717A]" />
                   <input
                     type="url"
+                    name="aeon_glb_model_url"
+                    autoComplete="off"
+                    spellCheck={false}
                     value={glbUrlDraft}
                     onChange={(e) => setGlbUrlDraft(e.target.value)}
                     onKeyDown={(e) => {
@@ -418,7 +421,7 @@ export const SecretVisualDrawer: React.FC<SecretVisualDrawerProps> = ({
                         onLoadGlbUrl(glbUrlDraft.trim());
                       }
                     }}
-                    placeholder="https://.../avatar.glb"
+                    placeholder="/models/aeon-avatar.glb"
                     className="w-full h-9 rounded-xl border border-white/[0.08] bg-[#0B0C0E] pl-8 pr-3 text-xs text-[#F4F4F6] placeholder-[#71717A] outline-none focus:border-[#A855F7]/60"
                   />
                 </div>

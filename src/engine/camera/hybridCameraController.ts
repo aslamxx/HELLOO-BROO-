@@ -11,11 +11,11 @@ const DEFAULT_PRESET_VIEWS: Record<
   CameraPreset,
   { pos: [number, number, number]; target: [number, number, number] }
 > = {
-  overview: { pos: [0, 4.35, 11.2], target: [0, 2.32, 0] },
-  hero: { pos: [0, 2.46, 5.72], target: [0, 2.34, 0] },
-  closeup: { pos: [0, 3.86, 2.94], target: [0, 3.84, 0] },
-  top: { pos: [0.01, 10.8, 3.4], target: [0, 2.2, 0] },
-  orbit: { pos: [3.2, 2.65, 5.85], target: [0, 2.34, 0] },
+  overview: { pos: [0, 4.35, 11.2], target: [0, 2.05, 0] },
+  hero: { pos: [0, 1.98, 5.95], target: [0, 1.24, 0] },
+  closeup: { pos: [0, 3.25, 2.94], target: [0, 3.1, 0] },
+  top: { pos: [0.01, 10.8, 3.4], target: [0, 2.0, 0] },
+  orbit: { pos: [3.2, 2.35, 6.0], target: [0, 1.45, 0] },
 };
 
 export class HybridCameraController {
@@ -42,6 +42,11 @@ export class HybridCameraController {
   private readonly panCamRight = new THREE.Vector3();
   private readonly panCamUp = new THREE.Vector3();
   private readonly panDeltaVec = new THREE.Vector3();
+  private userHasInteracted = false;
+  private parallaxTargetX = 0;
+  private parallaxTargetY = 0;
+  private readonly appliedParallax = new THREE.Vector3();
+  private readonly desiredParallax = new THREE.Vector3();
   private readonly presetViews: Record<
     CameraPreset,
     { pos: [number, number, number]; target: [number, number, number] }
@@ -87,6 +92,7 @@ export class HybridCameraController {
     // Strict manual-priority override: user interaction immediately cancels automated transitions & idle orbit
     this.controls.addEventListener('start', () => {
       this.manualActive = true;
+      this.userHasInteracted = true;
       this.goal = null;
       this.touchGoalActive = false;
       if (this.idleOrbit) {
@@ -226,16 +232,40 @@ export class HybridCameraController {
       target: [cx, focusY, cz],
     };
 
-    // Full-body hero framing centered on mid-upper figure
-    const heroY = box.min.y + h * 0.52;
-    const heroDist = Math.max(5.55, (h * 0.58) / Math.max(0.15, halfTanV));
+    // Upper-center stage framing: aim lower along the torso/emitter pedestal so the entire bust
+    // sits cleanly in the upper two-thirds with the lower-third glass dock 100% unobstructed
+    const heroTargetY = box.min.y + h * 0.28;
+    const heroCamY = box.min.y + h * 0.50;
+    const heroDist = Math.max(5.85, (h * 0.68) / Math.max(0.15, halfTanV));
     this.presetViews.hero = {
-      pos: [cx, heroY + 0.12, cz + heroDist],
-      target: [cx, heroY, cz],
+      pos: [cx, heroCamY, cz + heroDist],
+      target: [cx, heroTargetY, cz],
     };
 
     // Prevent manual OrbitControls zoom from clipping through the avatar mesh
     this.controls.minDistance = Math.max(1.45, d * 0.5 + 0.92);
+  }
+
+  /** Applies calibrated upper-center hero framing once on initial model mount if user hasn't orbited */
+  applyCalibratedHeroIfIdle() {
+    if (this.userHasInteracted || this.manualActive || this.touchGestureActive) return;
+    const view = this.presetViews.hero;
+    this.camera.position.sub(this.appliedParallax);
+    this.appliedParallax.set(0, 0, 0);
+    this.camera.position.set(...view.pos);
+    this.controls.target.set(...view.target);
+    this.syncControlsSilently();
+  }
+
+  /** Feed normalized pointer coordinates (-1..1) for subtle, drift-free camera parallax */
+  setPointerParallax(nx: number, ny: number, active: boolean) {
+    if (!active) {
+      this.parallaxTargetX = 0;
+      this.parallaxTargetY = 0;
+      return;
+    }
+    this.parallaxTargetX = THREE.MathUtils.clamp(nx, -1, 1);
+    this.parallaxTargetY = THREE.MathUtils.clamp(ny, -1, 1);
   }
 
   applyPreset(preset: CameraPreset) {
@@ -305,6 +335,11 @@ export class HybridCameraController {
   update(dt: number, reducedMotion: boolean): CameraLodTier {
     const safeDt = Math.min(0.05, Math.max(0.001, dt));
 
+    // Remove previous frame's parallax offset cleanly before OrbitControls / goal interpolation
+    if (this.appliedParallax.lengthSq() > 1e-10) {
+      this.camera.position.sub(this.appliedParallax);
+    }
+
     if (this.touchGoalActive) {
       if (reducedMotion || this.isSoftwareGl) {
         this.camera.position.copy(this.touchGoalPos);
@@ -348,6 +383,21 @@ export class HybridCameraController {
 
     if (!this.touchGestureActive && !this.touchGoalActive) {
       this.controls.update();
+    }
+
+    // Subtle damped mouse-tracking camera parallax (zero drift, automatically paused during drags)
+    const allowParallax =
+      !this.manualActive && !this.touchGestureActive && !this.touchGoalActive && !this.locked && !reducedMotion;
+    this.desiredParallax.set(
+      allowParallax ? this.parallaxTargetX * 0.24 : 0,
+      allowParallax ? this.parallaxTargetY * 0.11 : 0,
+      0
+    );
+    const parallaxAlpha = 1 - Math.exp(-4.2 * safeDt);
+    this.appliedParallax.lerp(this.desiredParallax, parallaxAlpha);
+    if (this.appliedParallax.lengthSq() > 1e-10) {
+      this.camera.position.add(this.appliedParallax);
+      this.camera.lookAt(this.controls.target);
     }
 
     const tier = this.getLodTier();

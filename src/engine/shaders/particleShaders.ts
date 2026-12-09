@@ -93,9 +93,24 @@ const VERTEX_SHADER = /* glsl */ `
 
     vec3 pos = rotated + swirl;
 
+    // Outer-aura confinement: smoothly push particles outside the central bust/face cylinder
+    // so ambient stardust forms a serene outer halo and never floats across her face or chest
+    vec2 horiz = pos.xz;
+    float horizDist = length(horiz);
+    float inBustBand = smoothstep(-0.4, 0.5, pos.y) * smoothstep(5.4, 3.9, pos.y);
+    float minAuraRadius = 2.65;
+    if (horizDist < minAuraRadius && inBustBand > 0.001) {
+      vec2 pushDir = horizDist > 0.001
+        ? horiz / horizDist
+        : vec2(cos(aSeed * 6.2831), sin(aSeed * 6.2831));
+      float targetR = mix(horizDist, minAuraRadius + aSeed * 0.85, inBustBand);
+      pos.xz = pushDir * targetR;
+      horizDist = targetR;
+    }
+
     // Radial breathing impulse during speech / bass hits
-    vec3 radialDir = normalize(pos - vec3(0.0, 2.38, 0.0) + vec3(0.0001));
-    pos += radialDir * (bassEnergy * 0.28 + midEnergy * 0.14) * motionScale;
+    vec3 radialDir = normalize(pos - vec3(0.0, 2.15, 0.0) + vec3(0.0001));
+    pos += radialDir * (bassEnergy * 0.24 + midEnergy * 0.12) * motionScale;
 
     // 6-slot simultaneous collaborative GPU ripple ring buffer
     vec3 rippleColorBoost = vec3(0.0);
@@ -109,17 +124,17 @@ const VERTEX_SHADER = /* glsl */ `
         float ring = exp(-pow((dist - waveRadius) * 2.2, 2.0));
         float decay = 1.0 - smoothstep(0.4, 2.8, age);
         float force = ring * decay;
-        pos += normalize(diff + vec3(0.0001)) * force * 0.65 * motionScale;
-        rippleColorBoost += uRippleColors[i] * force * 1.35;
+        pos += normalize(diff + vec3(0.0001)) * force * 0.55 * motionScale;
+        rippleColorBoost += uRippleColors[i] * force * 1.25;
         rippleGlow += force;
       }
     }
 
-    // HELLO EON Obsidian/Cyan/Ultraviolet/Magenta/Lime harmonic palette
-    vec3 cCyan = vec3(0.133, 0.827, 0.933);
+    // AEON Obsidian/Cyan/Ultraviolet harmonic palette
+    vec3 cCyan = vec3(0.220, 0.741, 0.973);
     vec3 cUv = vec3(0.545, 0.361, 0.965);
-    vec3 cMag = vec3(0.878, 0.251, 0.627);
-    vec3 cLime = vec3(0.706, 0.973, 0.165);
+    vec3 cMag = vec3(0.753, 0.518, 0.988);
+    vec3 cLime = vec3(0.380, 0.840, 0.960);
 
     float wSum = max(0.01, uCyanWeight + uUvWeight + uMagWeight + uLimeWeight);
     float pCyan = uCyanWeight / wSum;
@@ -128,35 +143,42 @@ const VERTEX_SHADER = /* glsl */ `
 
     vec3 col;
     if (aSeed < pCyan) {
-      col = mix(cCyan, cUv, 0.22);
+      col = mix(cCyan, cUv, 0.24);
     } else if (aSeed < pUv) {
-      col = mix(cUv, cCyan, 0.18);
+      col = mix(cUv, cCyan, 0.22);
     } else if (aSeed < pMag) {
-      col = mix(cMag, cUv, 0.25);
+      col = mix(cMag, cUv, 0.30);
     } else {
-      col = mix(cLime, cCyan, 0.28);
+      col = mix(cLime, cCyan, 0.35);
     }
 
-    // Harmonize peripheral dust with the deep cosmic nebula palette so particles & sky feel like one picture
+    // Harmonize peripheral dust with the deep cosmic nebula palette
     vec3 nebulaTwilight = mix(vec3(0.09, 0.24, 0.42), vec3(0.28, 0.16, 0.46), fract(aSeed * 7.13));
-    float radialDistFromEon = length(pos - vec3(0.0, 2.38, 0.0));
-    float ambientBlend = smoothstep(2.4, 9.2, radialDistFromEon) * 0.42;
+    float radialDistFromEon = length(pos - vec3(0.0, 2.15, 0.0));
+    float ambientBlend = smoothstep(2.6, 9.2, radialDistFromEon) * 0.44;
     col = mix(col, nebulaTwilight, ambientBlend);
 
-    col = mix(col, uBulbTint, clamp(uBulbMix * 0.24, 0.0, 0.32));
-    col += vec3(0.32, 0.56, 0.68) * bandEnergy * 0.65;
+    col = mix(col, uBulbTint, clamp(uBulbMix * 0.20, 0.0, 0.28));
+    col += vec3(0.28, 0.52, 0.68) * bandEnergy * 0.55;
     col += rippleColorBoost;
 
     vec4 mvPosition = modelViewMatrix * vec4(pos, 1.0);
     float distCam = max(1.0, -mvPosition.z);
 
-    float baseSize = mix(11.0, 28.0, aSeed) + bandEnergy * 12.0 + rippleGlow * 16.0;
-    gl_PointSize = clamp((baseSize * uPixelRatio) / distCam, 1.5, 38.0);
+    // Delicate, small outer-aura stardust (never oversized blobs)
+    float baseSize = mix(3.4, 8.8, aSeed) + bandEnergy * 4.4 + rippleGlow * 7.2;
+    gl_PointSize = clamp((baseSize * uPixelRatio) / distCam, 1.1, 13.5);
     gl_Position = projectionMatrix * mvPosition;
 
-    // Smooth atmospheric depth fade so distant cosmic dust dissolves organically into the nebula
+    // Face-corridor clearance + smooth atmospheric depth fade so her face stays 100% unobstructed
+    float frontCorridorMask = 1.0 - (
+      smoothstep(2.9, 1.65, length(pos.xz)) *
+      smoothstep(-0.3, 0.7, pos.z) *
+      smoothstep(-0.2, 0.6, pos.y) *
+      smoothstep(5.0, 3.8, pos.y)
+    );
     float depthFade = 1.0 - smoothstep(9.0, 25.0, distCam);
-    vAlpha = clamp((0.28 + aSeed * 0.40 + bandEnergy * 0.34 + rippleGlow * 0.45) * depthFade, 0.05, 0.94);
+    vAlpha = clamp((0.18 + aSeed * 0.30 + bandEnergy * 0.26 + rippleGlow * 0.40) * depthFade * frontCorridorMask, 0.0, 0.76);
     vColor = col;
   }
 `;

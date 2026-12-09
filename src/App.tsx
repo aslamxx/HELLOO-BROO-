@@ -18,6 +18,7 @@ import {
 } from './components/HologramCanvas';
 import type { CustomAvatarAsset } from './engine/avatar/avatarTypes';
 import { detectAvatarSentiment } from './engine/avatar/avatarVoiceDriver';
+import { isValidGlbAvatarUrl } from './engine/avatar/glbAvatarLoader';
 import { AdaptiveBrainPanel } from './components/AdaptiveBrainPanel';
 import { BottomControlDock } from './components/BottomControlDock';
 import { ChatDrawer } from './components/ChatDrawer';
@@ -195,19 +196,12 @@ function extractAvatarLabelFromUrl(rawUrl: string): string {
 
 function loadInitialCustomAvatarAsset(): CustomAvatarAsset | null {
   try {
-    const saved = window.localStorage.getItem(CUSTOM_GLB_URL_STORAGE_KEY)?.trim();
-    if (!saved) return null;
-    if (/^(https?:\/\/|\/)/i.test(saved)) {
-      return {
-        url: saved,
-        name: extractAvatarLabelFromUrl(saved),
-        source: 'url',
-      };
-    }
-    return null;
+    // Clear any stale cached avatar URL override so public/models/aeon-avatar.glb renders by default
+    window.localStorage.removeItem(CUSTOM_GLB_URL_STORAGE_KEY);
   } catch {
-    return null;
+    // ignore storage errors
   }
+  return null;
 }
 
 function loadInitialLocationAutoCapture(): boolean {
@@ -3596,8 +3590,8 @@ export default function App() {
 
   const handleLoadGlbUrl = (rawUrl: string) => {
     const trimmed = rawUrl.trim();
-    if (!/^(https?:\/\/|\/)/i.test(trimmed)) {
-      const errMsg = 'Enter a valid http(s):// or /path URL to a .glb or .gltf model.';
+    if (!isValidGlbAvatarUrl(trimmed)) {
+      const errMsg = 'Enter a valid .glb or .gltf URL (e.g. /models/aeon-avatar.glb).';
       setGlbError(errMsg);
       showToast(errMsg);
       return;
@@ -3626,7 +3620,7 @@ export default function App() {
       // ignore storage errors
     }
     setCustomAvatarAsset(null);
-    showToast('Restored stylized holographic bust');
+    showToast('Restored default AEON avatar');
   };
 
   const handleOpenOrbFeature = (target: NonNullable<SpatialNode['actionTarget']>) => {

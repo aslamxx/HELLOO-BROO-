@@ -386,7 +386,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
               <div className="flex items-center justify-between gap-2 rounded-xl border border-white/[0.08] bg-[#0B0C0E] px-3.5 py-2.5 text-xs">
                 <span className="text-[#F4F4F6] truncate">
-                  {customGlbName || defaultModelFilename || 'Stylized Holographic Bust'}
+                  {customGlbName || defaultModelFilename || 'aeon-avatar.glb'}
                 </span>
                 {avatarMorphInfo && avatarMorphInfo.boundMouthMorphCount > 0 && (
                   <span className="font-mono text-[10px] text-[#C084FC] shrink-0">
@@ -426,12 +426,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <Link2 className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[#71717A]" />
                     <input
                       type="url"
+                      name="aeon_glb_model_url"
+                      autoComplete="off"
+                      spellCheck={false}
                       value={glbUrlDraft}
                       onChange={(e) => setGlbUrlDraft(e.target.value)}
                       onKeyDown={(e) => {
                         if (e.key === 'Enter') commitGlbUrl();
                       }}
-                      placeholder="https://.../avatar.glb"
+                      placeholder="/models/aeon-avatar.glb"
                       className="w-full h-9 rounded-xl border border-white/[0.08] bg-[#0B0C0E] pl-8 pr-3 text-xs text-[#F4F4F6] placeholder-[#71717A] outline-none focus:border-[#A855F7]/60"
                     />
                   </div>

@@ -55,18 +55,18 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
 
   return (
     <>
-      {/* Overlaid Layer A: AEON Welcome State (Idle View — dissolves smoothly with zero layout shift) */}
+      {/* Overlaid Layer A: AEON Welcome State (Open, unboxed floating lower-third — dissolves smoothly with zero layout shift) */}
       <div
         aria-hidden={isSessionActive}
-        className={`pointer-events-none fixed inset-x-0 bottom-[calc(34px+env(safe-area-inset-bottom))] sm:bottom-[calc(48px+env(safe-area-inset-bottom))] z-20 flex flex-col items-center px-5 text-center aeon-welcome-layer ${
+        className={`pointer-events-none fixed inset-x-0 bottom-[calc(22px+env(safe-area-inset-bottom))] sm:bottom-[calc(32px+env(safe-area-inset-bottom))] z-20 flex flex-col items-center px-5 text-center aeon-welcome-layer ${
           isSessionActive ? 'aeon-welcome-hidden' : 'aeon-welcome-visible'
         }`}
       >
         <div className="max-w-lg flex flex-col items-center pointer-events-none">
-          <h1 className="font-display text-[24px] leading-[1.22] font-light tracking-[-0.02em] text-[#F4F4F6] uai-text-shadow-display">
+          <h1 className="font-display text-[22px] sm:text-[24px] leading-[1.22] font-light tracking-[-0.02em] text-[#F4F4F6] uai-text-shadow-display [text-wrap:balance]">
             Unlimited voice. Living memory.
           </h1>
-          <p className="mt-2.5 text-[13px] leading-relaxed text-[#71717A] uai-text-shadow">
+          <p className="mt-2 text-[13px] leading-relaxed text-[#A1A1AA] uai-text-shadow">
             No timers. No clutter. Just speak whenever you’re ready.
           </p>
 
@@ -74,22 +74,22 @@ export const BottomControlDock: React.FC<BottomControlDockProps> = ({
             type="button"
             disabled={isSessionActive}
             onClick={() => onStartTalking()}
-            className={`mt-6 aeon-start-pill inline-flex items-center justify-center gap-2.5 text-[13.5px] font-medium tracking-[0.01em] whitespace-nowrap select-none touch-manipulation ${
+            className={`mt-5 aeon-start-pill inline-flex items-center justify-center gap-2.5 text-[13.5px] font-medium tracking-[0.01em] whitespace-nowrap select-none touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#A855F7]/70 ${
               isSessionActive ? 'pointer-events-none' : 'pointer-events-auto'
             }`}
           >
-            <Mic className="w-4 h-4 text-[#A855F7]" />
+            <Mic className="w-4 h-4 text-[#A855F7] shrink-0" />
             <span>Start Talking</span>
           </button>
 
-          <div className="mt-5 flex flex-wrap items-center justify-center gap-x-5 gap-y-2 max-w-xl">
+          <div className="mt-4 flex flex-wrap items-center justify-center gap-x-5 gap-y-2 max-w-xl">
             {AEON_STARTER_WHISPERS.map((whisper) => (
               <button
                 key={whisper}
                 type="button"
                 disabled={isSessionActive}
                 onClick={() => onStartTalking(whisper)}
-                className={`text-[11px] leading-snug text-[#71717A] hover:text-[#F4F4F6] transition-colors duration-200 py-1 px-1.5 rounded-full hover:bg-white/[0.04] touch-manipulation ${
+                className={`text-[11.5px] leading-snug text-[#A1A1AA] hover:text-[#F4F4F6] transition-colors duration-200 py-1 px-2 rounded-full hover:bg-white/[0.05] whitespace-nowrap touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#A855F7]/70 ${
                   isSessionActive ? 'pointer-events-none' : 'pointer-events-auto'
                 }`}
               >

@@ -20,7 +20,6 @@ import type {
 } from '../types/eon';
 import { AvatarVoiceDriver } from '../engine/avatar/avatarVoiceDriver';
 import type { CustomAvatarAsset, EonAvatarHandle } from '../engine/avatar/avatarTypes';
-import { createHoloCoreStandby } from '../engine/avatar/holoCoreStandby';
 import {
   loadCustomGlbAvatar,
   loadDefaultGlbAvatar,
@@ -388,15 +387,16 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
       envRT = null;
     }
 
-    // Three-Point Luxury Stage Lighting:
-    // 1. Soft alabaster key light (#F4F4F6, 1.6)
-    // 2. Amethyst rim spotlight (#A855F7, 3.2, angle 0.5, penumbra 0.8)
-    // 3. Holographic Earth pedestal cyan uplight (#38BDF8, 1.1)
+    // Three-Point + Dual-Tone Shoulder Rim Studio Lighting:
+    // 1. Soft alabaster key light (#F4F4F6, 1.45)
+    // 2. Left-rear cool violet rim spotlight (#A855F7) separating hair & shoulder from obsidian
+    // 3. Right-rear cool cyan rim spotlight (#38BDF8) carving crisp silhouette separation
+    // 4. Holographic emitter pedestal cyan uplight (#38BDF8, 1.15)
     const hemiLight = new THREE.HemisphereLight(0xf4f4f6, 0x0b0a14, 0.34);
 
-    const shadowKeyLight = new THREE.DirectionalLight(0xf4f4f6, 1.6);
-    shadowKeyLight.position.set(1.5, 4.2, 3.2);
-    shadowKeyLight.target.position.set(0, 2.2, 0);
+    const shadowKeyLight = new THREE.DirectionalLight(0xf4f4f6, 1.45);
+    shadowKeyLight.position.set(1.4, 4.1, 3.3);
+    shadowKeyLight.target.position.set(0, 2.0, 0);
     shadowKeyLight.castShadow = !isSoftwareGl && !isIOS;
     shadowKeyLight.shadow.mapSize.set(isMobileGpu ? 512 : 1024, isMobileGpu ? 512 : 1024);
     shadowKeyLight.shadow.camera.near = 1;
@@ -408,12 +408,16 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
     shadowKeyLight.shadow.bias = -0.0005;
     shadowKeyLight.shadow.normalBias = 0.02;
 
-    const rimSpotLight = new THREE.SpotLight(0xa855f7, 3.2, 16, 0.5, 0.8, 1.2);
-    rimSpotLight.position.set(-2.0, 4.6, -2.2);
-    rimSpotLight.target.position.set(0, 2.3, 0);
+    const rimSpotLight = new THREE.SpotLight(0xa855f7, 3.6, 16, 0.55, 0.85, 1.2);
+    rimSpotLight.position.set(-2.35, 4.15, -2.4);
+    rimSpotLight.target.position.set(0, 2.2, 0);
 
-    const pedestalUpLight = new THREE.PointLight(0x38bdf8, 1.1, 6, 1.4);
-    pedestalUpLight.position.set(0, 0.55, 0.8);
+    const cyanRimSpotLight = new THREE.SpotLight(0x38bdf8, 2.8, 16, 0.55, 0.85, 1.2);
+    cyanRimSpotLight.position.set(2.4, 3.85, -2.35);
+    cyanRimSpotLight.target.position.set(0, 2.15, 0);
+
+    const pedestalUpLight = new THREE.PointLight(0x38bdf8, 1.15, 6, 1.4);
+    pedestalUpLight.position.set(0, 0.45, 0.75);
 
     scene.add(
       hemiLight,
@@ -421,6 +425,8 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
       shadowKeyLight.target,
       rimSpotLight,
       rimSpotLight.target,
+      cyanRimSpotLight,
+      cyanRimSpotLight.target,
       pedestalUpLight
     );
 
@@ -453,6 +459,9 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
           camera.fov,
           camera.aspect
         );
+        if (!introCtrlRef.current?.isActive()) {
+          cameraCtrlRef.current?.applyCalibratedHeroIfIdle();
+        }
       }
     };
 
@@ -558,7 +567,7 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
         }
       }
 
-      // 2. Primary default model: aeon-bust-textured.glb / aeon-avatar.glb in /public/models/ (zero-404 discovery)
+      // 2. Primary default model: public/models/aeon-avatar.glb (built from aeon-bust-textured.glb with 52 ARKit morphs + rig)
       try {
         const loadedDefault = await loadDefaultGlbAvatar(isSoftwareGl, controller.signal);
         if (isStale()) {
@@ -571,15 +580,15 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
           return;
         }
         onDefaultAvatarDetectedRef.current?.(null);
-      } catch {
+      } catch (err) {
         if (isStale()) return;
+        console.error('[AEON Avatar] Failed to load default GLB avatar:', err);
         onDefaultAvatarDetectedRef.current?.(null);
-      }
-
-      // 3. Minimal holographic pedestal core standby when default AEON avatar model is not placed or uploaded
-      if (!avatarHandleRef.current || avatarHandleRef.current.isCustomGlb) {
-        const standbyCore = createHoloCoreStandby(isSoftwareGl);
-        mountAvatarHandle(standbyCore);
+        onGlbErrorRef.current?.(
+          err instanceof Error
+            ? `AEON avatar GLB failed to load: ${err.message}`
+            : 'AEON avatar GLB failed to load.'
+        );
       }
     };
 
@@ -1176,7 +1185,9 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
           onIntroProgressRef.current?.(1, 'Universe Ready');
           onIntroCompleteRef.current?.();
         }
-        // 1. Update Hybrid Camera & detect 3-tier LOD
+        // 1. Update Hybrid Camera with subtle mouse-tracking parallax & detect 3-tier LOD
+        const parallaxActive = gazeState.lastActiveMs > 0 && now - gazeState.lastActiveMs < 4000;
+        cameraCtrl.setPointerParallax(gazeState.x, gazeState.y, parallaxActive);
         lodTier = cameraCtrl.update(dt, curSettings.reducedMotion);
       }
 
@@ -1283,10 +1294,11 @@ export const HologramCanvas: React.FC<HologramCanvasProps> = ({
       // 8. Update Interactive Synaptic Nebula Network, Cinematic Backdrop, Cosmic Events, Visual Modes & Peer Beacons
       const audioEnergy = Math.max(spectrum.agent, spectrum.mic);
 
-      // Live audio-reactive amethyst rim spotlight (#A855F7) & cyan pedestal uplight (#38BDF8) choreography
+      // Live audio-reactive cool violet (#A855F7) & cyan (#38BDF8) shoulder rim spotlights + pedestal uplight
       const voiceRimLift = Math.min(1, spectrum.agent * 1.45 + spectrum.mic * 1.15);
-      rimSpotLight.intensity = 3.2 + voiceRimLift * 1.45 + spectrum.agentMid * 0.45;
-      pedestalUpLight.intensity = 1.1 + voiceRimLift * 0.6 + spectrum.micTreble * 0.25;
+      rimSpotLight.intensity = 3.6 + voiceRimLift * 1.45 + spectrum.agentMid * 0.45;
+      cyanRimSpotLight.intensity = 2.8 + voiceRimLift * 1.15 + spectrum.agentTreble * 0.42;
+      pedestalUpLight.intensity = 1.15 + voiceRimLift * 0.6 + spectrum.micTreble * 0.25;
 
       // Project AEON's 3D torso/core anchor to screen coordinates (zero GC) for magnetic Mic drop ring
       const screenTargetRef = avatarScreenRef.current;
